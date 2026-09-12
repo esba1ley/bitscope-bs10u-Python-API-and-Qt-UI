@@ -161,7 +161,7 @@ ratio, three clock generators, EEPROM access, and PLL prescale/multiplier.
 | Project | Language | Notes |
 |---|---|---|
 | [`jonathanhogg/scopething`](https://github.com/jonathanhogg/scopething) | Python (asyncio + pyserial) | **Best reference.** Full VM register map plus `VM registers.xlsx`. Written against a BS05; BS10 is the same BSNG VM family. Last touched 2021. |
-| [`rveen/bitscope`](https://github.com/rveen/bitscope) | Go, BSD | Explicitly targets BS10/BS05. Partial (6 commits, 2014), but an independent read of the same registers — useful as a cross-check. |
+| [`rveen/bitscope`](https://github.com/rveen/bitscope) | Go, ISC-style | Explicitly targets BS10/BS05. Partial (6 commits, 2014), but an independent read of the same registers — useful as a cross-check. |
 | [`kahache7/bitscope-micro-pulseview-proxy`](https://github.com/kahache7/bitscope-micro-pulseview-proxy) | Python | Bridges a BitScope into sigrok PulseView via an SCPI proxy. |
 | [`codenio/python3-bindings-2.0-DC01L`](https://github.com/codenio/python3-bindings-2.0-DC01L) | C | Official `bitlibmodule.c` Python binding **source**, plus every `bitscope-library` binary package. |
 | [`pbek/bitscope-mirror`](https://github.com/pbek/bitscope-mirror) | — | amd64 `.deb`s, Windows `.zip`s, mirrored docs. |

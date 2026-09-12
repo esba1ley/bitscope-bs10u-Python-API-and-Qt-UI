@@ -74,11 +74,11 @@ reimplements) and the verbatim licence. Treat the header as a **specification of
 intent**, not as an ABI to match — see DECISIONS.md D-0004.
 
 The de facto protocol reference is `jonathanhogg/scopething` (pure-Python asyncio,
-MIT): its `vm.py` carries the ~70-entry VM register map and `VM registers.xlsx`
+BSD-2-Clause): its `vm.py` carries the ~70-entry VM register map and `VM registers.xlsx`
 documents the encodings. It was written against a BS05; the BS10 shares the BSNG
 virtual machine but **this has not been verified against real BS10U hardware** —
 treat every register semantic as provisional until confirmed on the bench.
-`rveen/bitscope` (Go, BSD) is an independent read of the same registers and is
+`rveen/bitscope` (Go, ISC-style permissive) is an independent read of the same registers and is
 useful for cross-checking a suspect encoding.
 
 ## Conventions specific to this repo
