@@ -9,7 +9,7 @@ generator as a first-class feature, clock generation and streaming are v1.1+.
 
 ---
 
-## Phase 0 — Bench contact
+## Phase 0 — Bench contact  ✅ COMPLETE (2026-09-12)
 
 **Entry:** a BS10U plugged into the arm64 host.
 
@@ -32,6 +32,19 @@ generator as a first-class feature, clock generation and streaming are v1.1+.
 
 **Why first.** Highest information per unit effort in the whole project, and it
 gates every later phase. Do nothing else until it is done.
+
+### Outcome
+
+All exit criteria met on the first run. Revision `BS001003`; echo and reply
+framing confirmed; transcripts committed as
+`tests/fixtures/phase0_bench_contact.txt` and
+`tests/fixtures/phase0b_register_read.txt`.
+
+A read-only register probe was added beyond the original scope
+(`spike/probe_registers.py`) because it validates the `<addr>@p` / `np`
+addressing that all of Phase 1 rests on. It works — so the BS10 shares the
+addressing idiom with the BS05, and the Phase 1 encoder can be written against
+the upstream register table with more confidence than was assumed.
 
 ---
 

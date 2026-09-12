@@ -211,11 +211,12 @@ and no aarch64 build was ever produced.
   `ConverterHi` as a continuous ADC window clamped to 0.07 .. 0.88. Probably two
   views of one PGA-plus-offset-DAC mechanism. Decidable by sweeping the converter
   registers and checking whether the four range values fall out. Phase 4.
-- **BS10 vs BS05 register divergence.** `scopething` is BS05-tested; unknown which
-  of the ~70 registers differ. The prior has shifted toward "mostly the same" now
-  that both are known to be POD-only pocket units on the same BSNG virtual
-  machine, differing mainly in analog bandwidth. Still every register to confirm.
-  Phases 2–3.
+- **BS10 vs BS05 register divergence.** Narrowed by Phase 0: the transport and
+  addressing layers are confirmed identical — echo discipline, `\r<payload>\r`
+  reply framing, `<addr>@p` / `np` walking and little-endian multi-byte registers
+  all behave on `BS001003` exactly as upstream encodes them for `BS000501`. What
+  remains unverified is *semantic*: whether individual registers mean the same
+  thing, and the per-model constants. Phases 2–3.
 - **Whether per-unit calibration lives in device EEPROM.** `scopething` does not
   use it — it self-calibrates through the AWG and stores results host-side. A
   read-only EEPROM sweep in Phase 2 settles this either way. Not on the critical
