@@ -13,7 +13,14 @@ Linux (x86_64 and aarch64) as a secondary target.
 Read `RESEARCH_RESULTS.md` before doing anything substantial — it records the
 hardware, protocol, licensing and provenance findings that justify this approach.
 `.claude/ARCHITECTURE.md` describes the layering; `.claude/DECISIONS.md` records
-what has been settled and what is still open.
+what has been settled and what is still open; `.claude/PLAN.md` holds the phased
+plan and exit criteria.
+
+`JOURNAL.md` is the engineering log — the narrative of how the project got here,
+the investigative methods that worked, and a **corrections log** of mistakes made
+and how they surfaced. Read its corrections log before repeating an inference from
+`bitlib.h`, an upstream data structure, or memory; several entries exist precisely
+because those inferences went wrong.
 
 **Status: pre-code.** The commands below describe the intended toolchain. If they
 do not yet work, the scaffolding has not been built — say so rather than inventing

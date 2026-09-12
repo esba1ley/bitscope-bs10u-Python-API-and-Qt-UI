@@ -1,0 +1,217 @@
+# Engineering Journal
+
+A chronological record of how this project reached its current state: what was
+tried, what was wrong, how the errors surfaced, and which investigative methods
+paid off. It complements the other documents rather than repeating them.
+
+| Document | Holds |
+|---|---|
+| `RESEARCH_RESULTS.md` | The salvage findings and their evidence |
+| `.claude/ARCHITECTURE.md` | How the instrument and the software are structured |
+| `.claude/DECISIONS.md` | What was decided, why, and what is still open |
+| `.claude/PLAN.md` | Phases, entry and exit criteria |
+| `.claude/CLAUDE.md` | Operating guidance for future sessions |
+| **this file** | How we got here, including the wrong turns |
+
+---
+
+## 2026-09-12 — Salvage investigation
+
+**Starting question.** "BitScope appears to have gone out of business. Find the
+source to the USB driver library so I can recompile it for arm64."
+
+**Where it landed.** The premise did not survive contact with the evidence. There
+is no USB driver: the BS10U is an FTDI FT245RL and macOS's in-kernel
+`AppleUSBFTDI` already presents it as `/dev/cu.usbserial-*`. The vendor library is
+a userspace wrapper, written in Free Pascal, shipped only as 32-bit i386 on macOS
+— unusable on Apple Silicon under any compatibility layer, and unusable on *any*
+Mac since Catalina. "Recompile for arm64" was the wrong goal; the right one is a
+native implementation of the device's published ASCII protocol.
+
+### Methods that paid off
+
+- **Wayback CDX API, not the Wayback UI.** Querying
+  `web.archive.org/cdx/search/cdx` with `matchType=prefix` and MIME filters
+  enumerates a dead site's *assets* — `.deb`, `.rpm`, `.tgz`, PDFs — rather than
+  just rendering pages. This is how the vendor download inventory was
+  reconstructed, and how it was established that the library packages themselves
+  were never archived.
+- **Separating DNS from HTTP liveness.** `bitscope.com` fails to connect over
+  HTTP, which reads like a dead company. But `whois` shows the domain renewed
+  through 2027-06-21 and `dig MX` shows live Google Workspace records. The web
+  tier is down; the mail is not. That distinction produced the single best contact
+  route.
+- **Binary forensics on the shipped artifacts.** Three commands did most of the
+  work: `file` and `lipo -archs` established i386-only; `strings | grep 'FPC'`
+  revealed Free Pascal rather than C, which changes what a source release would
+  even mean; and `otool -L` leaked the author's build path,
+  `/Users/bruce/Development/metachip/master/src/Library/build/...`, naming the
+  exact tree to ask for.
+- **GitHub as an accidental archive.** The vendor's own download server is gone,
+  but every `bitscope-library` package survives in a third party's Python-bindings
+  repository. Mirrors of dead vendors tend to live in dependency repos, not in
+  archives.
+- **Cross-checking a mirror's integrity by hashing across packages.** `bitlib.h`
+  from the macOS framework and from the armhf `.deb` — two independently built
+  distributions — hash identically (`ad517a64…`). That corroborates the mirror
+  internally. It does *not* authenticate against BitScope, and nothing can: there
+  is no vendor signature and the origin server is gone.
+
+### Commits
+
+`9f8b08a` scaffolding and research capture · `975fe81`, `c5417e9` corrections ·
+`5be5a2a` decisions and plan · `e055dd5` vendor examples
+
+---
+
+## 2026-09-12 — Phase 0: bench contact
+
+First contact with real hardware. Both spikes are strictly read-only; no register
+was written and no EEPROM touched.
+
+**Result: passed on the first run.** The device reports **`BS001003`** — format is
+`BS` + 4-digit model + 2-digit revision, so model 0010 revision 03. Upstream
+`scopething` recognises only `BS000501` and raises on anything else, so it would
+have refused this device outright.
+
+Four assumptions became facts (details in `.claude/ARCHITECTURE.md`): reply
+framing is `\r<payload>\r`; `<addr>@p` / `np` addressing matches upstream's
+encoding; multi-byte registers are little-endian; and post-reset the device idles
+at `ClockTicks` = 20, `ClockScale` = 1 — 2 MSa/s against a 40 MHz primary clock.
+
+The framing discovery was retroactively explanatory. Upstream reads two replies
+and uses index 1, which had looked like an unexplained magic number. It is not:
+the first field is always empty, because every reply is `\r`-preceded.
+
+**Scope note.** The register probe went beyond Phase 0 as written. It was
+read-only and it validates the one assumption all of Phase 1 rests on, but it was
+an in-flight judgement call rather than something the plan authorised.
+
+### Commits
+
+`712c064` Phase 0 spikes, transcripts and findings · `3b2de2d` follow-up for two
+doc patches that silently failed
+
+---
+
+## Corrections log
+
+Kept deliberately. The root causes are more reusable than the facts.
+
+### C-1 · scopething described as MIT-licensed
+
+**Wrong because** the licence was asserted from memory and never read. It is
+BSD-2-Clause (Jonathan Hogg, 2016). `rveen/bitscope` was likewise called BSD; its
+text is verbatim ISC, which GitHub cannot classify and reports as `NOASSERTION`.
+
+**Surfaced by** checking before making a licensing-dependent decision — the error
+was already committed in `.claude/CLAUDE.md` at that point.
+
+**Lesson.** Never state a licence without reading the licence file. Both are
+permissive and the practical conclusion did not change, but a decision record
+resting on a misremembered licence is worthless. Fixed in `975fe81`.
+
+### C-2 · "Your BS10U has a BNC front end with switchable attenuation"
+
+**Wrong because** `bitlib.h` enumerates `BL_SOURCE_{POD,BNC,X10,X20,X50,ALT,GND}`
+and that was read as a description of this device. It is the *family-wide*
+vocabulary, covering bench units with switched BNC inputs that share nothing with
+a pocket analyzer. The BS10U has 26 pins on a single header and no BNC; the SP01A
+BNC adapter is a passive accessory sold separately.
+
+**Surfaced by** the device's owner, who simply looked at it.
+
+**Lesson.** An API enum describes the *library's* vocabulary, not the hardware in
+front of you. The vendor's own `report.c` — now vendored at
+`reference/examples/report.c` — proves the point: it discovers capability by
+attempting `BL_Select(BL_SELECT_SOURCE, j)` and keeping only what the device
+acknowledges. The vendor did not trust its own enum to describe a device, and
+neither should we. Fixed in `c5417e9`.
+
+### C-3 · "The BS05 Micro has a single analog range"
+
+**Wrong because** it was inferred from `scopething`'s single-entry `analog_params`
+dict, whose key `'x1'` denotes a *probe attenuation*, not a device range. A real
+BS05 reports four ranges: 9.20 / 5.20 / 3.50 / 1.10 V.
+
+**Lesson.** Same failure as C-2 one level down — reading a data structure's
+cardinality as a hardware fact. This one turned out to be productive: comparing
+bitlib's four discrete ranges against scopething's continuous
+`ConverterLo`/`ConverterHi` window is now the central question of Phase 4.
+
+### C-4 · D-0002 titled "clean-room implementation"
+
+**Wrong because** clean-room means no exposure to the reference implementation,
+and `scopething`'s `vm.py` had already been read when the entry was written. The
+accurate description is permissive derivation with attribution.
+
+**Surfaced by** the licensing decision forcing precision on a term used loosely.
+
+**Lesson.** Terms of art in a decision record are load-bearing; someone will later
+rely on "clean-room" meaning what it means. Amended in place rather than rewritten,
+so the record shows the correction. `THIRD_PARTY_NOTICES.md` now carries the
+upstream notices.
+
+### C-5 · Echo over-read in the register probe
+
+**Symptom.** Every register read returned empty, from commands that were visibly
+correct on the wire.
+
+**Cause.** The echo was consumed with a "read at least `len(cmd)` bytes" loop. The
+reply follows the echo with no gap, so a chunked read returned echo-tail and reply
+together — the reply was swallowed into the echo buffer and discarded. The fix is
+an exact-length read.
+
+**Surfaced by** dumping the raw transcript instead of theorising. The bytes showed
+`--> b'21@p'` / `<-- b'2'` / `<-- b'1@p\r00\r'` and the cause was immediate.
+
+**Lesson.** The symptom pointed nowhere near the cause — it looked like a device
+or addressing problem and was neither. On a protocol bug, read the bytes first.
+This is now a first-class warning in `.claude/CLAUDE.md` because it will recur for
+anyone writing a transport against this device.
+
+### C-6 · Doc patches silently skipped, commit proceeded anyway
+
+**Symptom.** A commit landed with two of four intended file edits missing.
+
+**Cause.** Two compounding mistakes. The patch script anchored on text that an
+earlier markdownlint fix had already reformatted, so its assertion failed and it
+exited before writing. And the shell block ran `git add`/`git commit` on
+subsequent *lines* rather than chained with `&&`, so the commit proceeded despite
+the failure.
+
+**Surfaced by** reading `git show --stat` rather than assuming the commit matched
+the intent.
+
+**Lesson.** Chain dependent shell steps with `&&`. Verify what a commit actually
+contains, not what it was meant to contain. Fixed in `3b2de2d`.
+
+### C-7 · Dangling path in a committed document
+
+PLAN.md Phase 2 pointed at `reference/examples/report.c`, which did not exist —
+the file was in a scratch extraction. Resolved by actually vendoring the vendor
+examples, which was worth doing anyway.
+
+### Near miss · markdownlint whack-a-mole
+
+Converting bold pseudo-headings to real headings to satisfy MD036 immediately
+tripped MD001 (heading increment) and MD024 (duplicate headings), because every
+phase has an "Exit criteria" section. Resolved with a `.markdownlint.json`
+(`MD024: siblings_only`) rather than by contorting the document to suit default
+lint rules. Configure the linter; do not let it edit your prose.
+
+---
+
+## Standing practices this produced
+
+1. **Verify before asserting, especially licences, architectures and hardware.**
+   Every claim in this repository that cost real effort to establish carries its
+   evidence or the command that produced it.
+2. **Record corrections in place.** Amend the original entry and say what was
+   wrong, rather than quietly rewriting history.
+3. **Annotate how each constant was determined** — measured, probed, or
+   inherited-unverified. `scopething`'s constants are BS05-derived and remain
+   provisional until confirmed on this bench.
+4. **Read the bytes.** Protocol debugging starts with a transcript.
+5. **Keep hardware-dependent work marked and optional** so the default test suite
+   runs with no instrument attached.
