@@ -11,7 +11,7 @@ paid off. It complements the other documents rather than repeating them.
 | `.claude/DECISIONS.md` | What was decided, why, and what is still open |
 | `.claude/PLAN.md` | Phases, entry and exit criteria |
 | `.claude/CLAUDE.md` | Operating guidance for future sessions |
-| **this file** | How we got here, including the wrong turns |
+| **`.claude/JOURNAL.md`** (this file) | How we got here, including the wrong turns |
 
 ---
 

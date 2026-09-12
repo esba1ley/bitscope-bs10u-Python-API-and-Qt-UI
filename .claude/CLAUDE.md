@@ -16,7 +16,7 @@ hardware, protocol, licensing and provenance findings that justify this approach
 what has been settled and what is still open; `.claude/PLAN.md` holds the phased
 plan and exit criteria.
 
-`JOURNAL.md` is the engineering log — the narrative of how the project got here,
+`.claude/JOURNAL.md` is the engineering log — the narrative of how the project got here,
 the investigative methods that worked, and a **corrections log** of mistakes made
 and how they surfaced. Read its corrections log before repeating an inference from
 `bitlib.h`, an upstream data structure, or memory; several entries exist precisely
