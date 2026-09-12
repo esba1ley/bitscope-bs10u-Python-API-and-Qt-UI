@@ -5,8 +5,9 @@
 ```
   ┌─────────────────────────── BS10U ───────────────────────────┐
   │                                                             │
-  │   BNC / POD ──► analog front end ──► ADC ──┐                │
-  │   8 logic inputs ─────────────────────────►│                │
+  │   CHA, CHB ──► analog front end ──► ADC ──►┐                │
+  │   L0..L7 logic inputs ────────────────────►│                │
+  │   AWG out ◄────────────────────────────────┤                │
   │                                            ▼                │
   │                                   dsPIC33FJ128GP804         │
   │                                   "BitScope Virtual Machine"│
@@ -26,6 +27,33 @@
 
 Everything above the device node is ordinary userspace serial I/O. There is no
 driver to install, port, or sign.
+
+### Front panel
+
+All I/O is on a single **26-pin header**. There is no BNC connector and no
+switched attenuator on this model; the SP01A accessory is a passive adapter for
+BNC-terminated probes. Confirmed by direct inspection of the unit:
+
+| Count | Pins | Function |
+|---|---|---|
+| 2 | CHA, CHB | analog inputs |
+| 8 | L0..L7 | logic inputs |
+| 1 | AWG | waveform generator output |
+| 11 | — | one ground adjacent to each signal pin above |
+| 1 | +5.0 V | USB power pass-through |
+| 1 | +3.3 V | regulated source, rated 50 mA |
+| 2 | GPI, GPO | general-purpose in / out |
+
+Vendor specification: 100 MHz analog bandwidth, 40 MSa/s, 12 kB buffer,
+5.0 Mb/s link. The bandwidth figure exceeds the sample rate because repetitive
+signals are captured by equivalent-time sampling.
+
+**Do not infer this model's capabilities from `bitlib.h`.** Its enums are
+family-wide and cover bench units this device has nothing in common with. The
+vendor's own `report.c` discovers sources by attempting `BL_Select(BL_SELECT_SOURCE, j)`
+and checking whether the selection took; a real BS05 answers for `POD` only,
+reporting four ranges (9.20 / 5.20 / 3.50 / 1.10 V). Use the same probe-and-observe
+approach in Phase 2 rather than trusting any table.
 
 ## Software layering
 
@@ -119,8 +147,14 @@ error — carry it forward.
   `Map0..Map7` peripheral pin select, `EepromAddress`/`EepromData`
 
 Fixed-point types `U0.16`, `S0.16` and `U16.16` are normalised fractions, not
-volts. Conversion to volts is the `calibrate` layer's job and depends on the
-selected range and source (`POD`, `BNC`, `X10`, `X20`, `X50`, `ALT`, `GND`).
+volts. Conversion to volts is the `calibrate` layer's job.
+
+`bitlib.h` enumerates `BL_SOURCE_{POD,BNC,X10,X20,X50,ALT,GND}`, but that is the
+**family-wide** vocabulary covering bench units with switched BNC front ends. The
+BS10U has no BNC and no attenuator: all I/O is on a single 26-pin header (see
+"The instrument" above), and the SP01A BNC adapter is a passive accessory. How
+many analog ranges the BS10U actually reports is unresolved — determine it in
+Phase 2 rather than inferring it from the header.
 
 Trace modes span Analog / Mixed / Logic crossed with Fast, Chop, Shot and Macro
 variants. Choosing among them from a user's "N samples over T seconds at ±V"
