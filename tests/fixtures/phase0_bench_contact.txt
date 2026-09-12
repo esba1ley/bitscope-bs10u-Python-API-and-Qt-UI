@@ -1,0 +1,7 @@
+# BitScope BS10U Phase 0 bench contact transcript
+# direction is from the host's point of view
+  0.0032s --> b'!'
+  0.0171s <-- b'!'
+  0.8519s --> b'?'
+  0.8646s <-- b'?'
+  0.8647s <-- b'\rBS001003\r'

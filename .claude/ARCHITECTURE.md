@@ -127,6 +127,28 @@ same stream, `\r`-terminated, and must be buffered separately from the echo. A
 partial reply left in the buffer between operations is a real condition, not an
 error — carry it forward.
 
+### Confirmed on hardware (BS10U, serial BSVXIUHK, 2026-09-12)
+
+Established by `spike/hello_bs10u.py` and `spike/probe_registers.py`; raw byte
+transcripts in `tests/fixtures/`.
+
+- **Revision string is `BS001003`.** Format is `BS` + 4-digit model + 2-digit
+  revision, so this is model 0010 revision 03. `scopething` recognises only
+  `BS000501` (model 0005, the Micro) and raises on anything else.
+- **USB descriptor says `BA10U BitScope Pocket Analyzer`**, manufacturer
+  `METACHIP` — the retail name BS10U does not appear on the wire.
+- **Echo is exact.** `!` returns `!`; `21@p` returns `21@p` followed by the reply.
+- **Reply framing is `\r<payload>\r`.** Splitting the post-echo stream on `\r`
+  yields an empty first field and the payload second. `?` returns
+  `\rBS001003\r`; a register read returns `\r00\r`. This is why upstream reads
+  two replies and takes index 1 — the first field is always empty.
+- **`<addr>@p` then `np` addressing works exactly as upstream encodes it**, so the
+  BS10 shares the addressing idiom with the BS05.
+- **Multi-byte registers are little-endian** across the `n` walk.
+- Post-reset defaults observed: `TraceMode`, `BufferMode`, `DumpMode`,
+  `KitchenSinkA`, `KitchenSinkB`, `SampleAddress` all zero; `ClockTicks` = 20;
+  `ClockScale` = 1. At a 40 MHz primary clock that idles at 2 MSa/s.
+
 ### Register map
 
 ~70 registers, grouped:

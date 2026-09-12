@@ -53,8 +53,17 @@ ls /dev/cu.usbserial-*
   waiting for DCD and will hang a capture.
 - **The device echoes every byte you write.** After writing a command you must read
   back exactly that many bytes and compare; a mismatch means the link has lost
-  framing and needs a `!` reset. This is the single most common source of confusing
-  hangs. Replies are separate and `\r`-terminated.
+  framing and needs a `!` reset.
+- **Read the echo with an exact-length read, never "at least N".** The reply
+  follows the echo with no gap, and a chunked read will happily return echo tail
+  and reply together — which silently eats the reply. Symptom: a perfectly correct
+  command appears to return nothing. This was hit and fixed during the Phase 0
+  spike; see `tests/fixtures/phase0b_register_read.txt`.
+- **Replies are framed `\r<payload>\r`.** Split the post-echo stream on `\r` and
+  take field 1; field 0 is always empty. Confirmed on hardware for both `?` and
+  register reads.
+- **This unit reports revision `BS001003`** (model 0010, revision 03). Upstream
+  `scopething` hard-fails on anything but `BS000501`.
 - **`bitlib` is Free Pascal, not C** (FPC 2.6.2 i386-darwin, FPC 2.7.1 arm-linux).
   The published `bitlib.h` is only a C-callable facade. Never assume C source
   exists to consult.
