@@ -6,6 +6,10 @@ Jonathan Hogg; BSD 2-Clause). See ``THIRD_PARTY_NOTICES.md`` for the verbatim
 licence and ``.claude/DECISIONS.md`` D-0002 for why this project derives rather
 than reimplements it.
 
+The rest of this package is MIT (D-0010). **This module is the exception**: the
+derived table remains under BSD-2-Clause, so anyone vendoring this file alone
+inherits that licence's notice requirement rather than MIT's.
+
 Every semantic here was established against a BitScope BS05 and is **provisional
 for the BS10U** until confirmed on the bench. Phase 0 confirmed the transport and
 addressing layers match; it did not confirm that any individual register means

@@ -6,6 +6,16 @@ BitScope virtual-machine protocol, not a clean-room implementation — see
 the required notices here, and each derived module names its source in its
 docstring.
 
+## This project's licence
+
+`bitscope` is licensed **MIT** (see `LICENSE`). That covers work original to this
+project. It does not, and cannot, relicense the material below — each upstream
+licence continues to govern the portions derived from it, and MIT is compatible
+with carrying them.
+
+Practically: `bitscope/registers.py` contains BSD-2-Clause material and says so
+in its module docstring. Every other module is MIT throughout.
+
 ## Scope of derivation
 
 | Upstream | What is derived | What is not |
