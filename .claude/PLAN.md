@@ -22,7 +22,7 @@ generator as a first-class feature, clock generation and streaming are v1.1+.
 4. Write `?`, read two `\r`-terminated replies. The second is the revision string.
 5. Log every byte in and out, verbatim, to a file.
 
-#### Exit criteria
+### Exit criteria
 
 - The device's revision string is known. `scopething` hard-fails at `scope.py:89`
   on anything but `BS000501`, so this string is the key to the entire per-model
@@ -39,7 +39,7 @@ gates every later phase. Do nothing else until it is done.
 
 **Entry:** Phase 0 transcript in hand.
 
-#### Work
+### Work
 
 - `bitscope/transport.py` — open `/dev/cu.*` (never `/dev/tty.*`, which blocks on
   carrier detect); write-then-verify-echo; `\r` reply framing with a carry-over
@@ -53,7 +53,7 @@ gates every later phase. Do nothing else until it is done.
 The register table is derived from `scopething` as data, with attribution
 (D-0002, `THIRD_PARTY_NOTICES.md`). The encoder and transport are written here.
 
-#### Exit criteria
+### Exit criteria
 
 - Round-trip property test: every register encodes and decodes to itself across
   its full representable range.
@@ -67,7 +67,7 @@ The register table is derived from `scopething` as data, with attribution
 
 **Entry:** Phase 1 VM layer working against the fake transport.
 
-**Work.** Port the vendor's discovery idiom from `reference/` `report.c`:
+**Work.** Port the vendor's discovery idiom from `reference/examples/report.c`:
 probe rather than assume. For each candidate source, attempt selection and keep
 only what the device acknowledges.
 
@@ -78,7 +78,7 @@ respond, and how many ranges each reports.
 Perform a **read-only** EEPROM sweep (`EepromAddress` / `EepromData`) to settle
 whether per-unit calibration constants live on the device. Do not write.
 
-#### Exit criteria
+### Exit criteria
 
 - A model table keyed on the revision string, populated from measurement rather
   than from `scopething`'s `BS000501` block.
@@ -99,7 +99,7 @@ calibration bugs cannot be confused for one another.
 
 This is where BS05/BS10 register divergence will surface if it exists.
 
-#### Exit criteria
+### Exit criteria
 
 - A triggered capture returns the requested number of samples in the correct
   order, with the trigger point where it was asked for.
@@ -131,7 +131,7 @@ and check whether the four bitlib range values fall out at specific settings.
 Calibration is by self-measurement through the AWG, as upstream does; it does not
 depend on decoding vendor EEPROM layout even if Phase 2 finds constants there.
 
-#### Exit criteria
+### Exit criteria
 
 - Documented mapping between the two range models, or evidence that they are
   genuinely different mechanisms.
@@ -150,7 +150,7 @@ T seconds at ±V" into mode, clock divider, buffer layout and trigger encoding.
 Returns numpy arrays in volts and seconds. Then ruff, Sphinx/numpydoc, and the
 3.11 / 3.12 / 3.13 compatibility matrix.
 
-#### Exit criteria
+### Exit criteria
 
 - A trace is obtainable from a cold start in under ten lines at a REPL.
 - Docs build clean; lint clean; suite green on all three Python versions.
