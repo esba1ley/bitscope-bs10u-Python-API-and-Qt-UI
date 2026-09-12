@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
+.mypy_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Sphinx
+docs/_build/
+
+# Captured instrument data (keep traces out of git; they are large and regenerable)
+*.npz
+captures/
+
+# Editors / OS
+.vscode/
+.idea/
+*~
+\#*\#
+.DS_Store

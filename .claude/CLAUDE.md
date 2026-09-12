@@ -1,0 +1,95 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this project is
+
+A clean-room Python driver for the **BitScope BS10U Pocket Analyzer**, replacing the
+defunct vendor library (`bitlib` / `libBitLib`). BitScope Designs' web presence went
+dark after 2025-09; the vendor library is a closed 32-bit Free Pascal binary that
+cannot run on Apple Silicon. Primary target host is **macOS on arm64**, with 64-bit
+Linux (x86_64 and aarch64) as a secondary target.
+
+Read `RESEARCH_RESULTS.md` before doing anything substantial — it records the
+hardware, protocol, licensing and provenance findings that justify this approach.
+`.claude/ARCHITECTURE.md` describes the layering; `.claude/DECISIONS.md` records
+what has been settled and what is still open.
+
+**Status: pre-code.** The commands below describe the intended toolchain. If they
+do not yet work, the scaffolding has not been built — say so rather than inventing
+output.
+
+## Commands
+
+```sh
+# Environment: miniforge, Python 3.12 (the host's current env is `esb312`).
+# Compatibility matrix per global rules: test against 3.11 and 3.13 as well.
+
+pytest -q                              # full suite
+pytest -q tests/test_vm.py             # one file
+pytest -q tests/test_vm.py::test_reset  # one test
+pytest -q -m "not hardware"            # skip hardware-in-the-loop tests (CI default)
+pytest -q -m hardware                  # only HIL tests; requires a BS10U attached
+
+ruff check .                           # lint
+ruff format .                          # format
+
+sphinx-build -b html docs docs/_build  # docs
+```
+
+Device presence check before any hardware test:
+
+```sh
+ls /dev/cu.usbserial-*
+```
+
+## Facts that are expensive to rediscover
+
+- **There is no USB driver to write.** The BS10U is an FTDI FT245RL
+  (`0403:6001`). macOS's built-in `AppleUSBFTDI` exposes it as
+  `/dev/cu.usbserial-<serial>`. Do not reach for libusb, libftdi, DriverKit or a
+  kext. Open the serial port.
+- **Use `/dev/cu.*`, never `/dev/tty.*`** on macOS. The `tty.` node blocks on open
+  waiting for DCD and will hang a capture.
+- **The device echoes every byte you write.** After writing a command you must read
+  back exactly that many bytes and compare; a mismatch means the link has lost
+  framing and needs a `!` reset. This is the single most common source of confusing
+  hangs. Replies are separate and `\r`-terminated.
+- **`bitlib` is Free Pascal, not C** (FPC 2.6.2 i386-darwin, FPC 2.7.1 arm-linux).
+  The published `bitlib.h` is only a C-callable facade. Never assume C source
+  exists to consult.
+- **No arm64 vendor binary has ever existed** — shipped targets were i386, amd64,
+  armhf, x86_64. Rosetta 2 cannot run the i386 macOS framework. Do not propose
+  "just run the vendor library under emulation" on Apple Silicon; it is impossible,
+  not merely slow.
+- The vendor **BitScope Library Software Licence V1.1** (`reference/`) is an Ms-PL
+  reword that already permits source redistribution and derivative works. Vendoring
+  `bitlib.h` for reference is compliant provided the verbatim licence travels with
+  it.
+
+## Reference material
+
+`reference/` holds the vendor `bitlib.h` (the 28-function API contract this project
+reimplements) and the verbatim licence. Treat the header as a **specification of
+intent**, not as an ABI to match — see DECISIONS.md D-0004.
+
+The de facto protocol reference is `jonathanhogg/scopething` (pure-Python asyncio,
+MIT): its `vm.py` carries the ~70-entry VM register map and `VM registers.xlsx`
+documents the encodings. It was written against a BS05; the BS10 shares the BSNG
+virtual machine but **this has not been verified against real BS10U hardware** —
+treat every register semantic as provisional until confirmed on the bench.
+`rveen/bitscope` (Go, BSD) is an independent read of the same registers and is
+useful for cross-checking a suspect encoding.
+
+## Conventions specific to this repo
+
+- Sample data crosses three representations: raw device counts, normalised
+  fixed-point VM values (`U0.16`, `S0.16`, `U16.16`), and volts. Annotate which one
+  a variable holds — `raw_counts`, `level_u016`, `v_channel_a_volts`. Silent
+  conflation of these is the expected source of calibration bugs.
+- Time and frequency are SI (`dt_s`, `rate_sa_per_s`); the VM's own units are
+  ticks and microseconds, so convert at the VM boundary only and suffix the
+  device-side values (`clock_ticks`, `delay_us`).
+- Hardware-in-the-loop tests must be marked `@pytest.mark.hardware` so the default
+  suite stays runnable with no instrument attached. Protocol-level tests run
+  against a fake serial transport that replays the echo behaviour.
