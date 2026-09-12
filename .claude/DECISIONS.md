@@ -5,6 +5,59 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0010 — Project licence not yet chosen
+**Status:** open · raised 2026-09-12
+
+D-0002 obliges us to carry upstream notices; it does not constrain our own
+licence. The BitScope Licence V1.1 copyleft clause binds derivatives of *their*
+code, and we incorporate none — `bitlib.h` is read as specification (D-0004).
+
+**Recommendation:** BSD-2-Clause, matching `jonathanhogg/scopething`, so the
+combined notice story is one licence rather than two. Apache-2.0 is the
+alternative if an explicit patent grant is wanted. Decide before the first
+public push; nothing before then depends on it.
+
+---
+
+## D-0009 — v1.0 is analog capture only
+**Status:** accepted · 2026-09-12
+
+**Context.** The BS10U offers 2 analog channels, 8 logic channels, a waveform
+generator, clock generation and GPI/GPO. Shipping all of it before anything works
+end-to-end would leave every part half-verified.
+
+**Decision.** v1.0 delivers triggered analog capture in volts. Logic capture, the
+AWG as a user-facing feature, clock generation and GPI/GPO are v1.1+.
+
+**Consequences.** The AWG is still built in v1.0, but only as far as calibration
+requires (Phase 4) — a known signal source with no user-facing API. Logic capture
+is the more distinctive capability of this instrument and its deferral is a
+sequencing decision, not a judgement of value.
+
+---
+
+## D-0008 — Synchronous core; no asyncio
+**Status:** accepted · 2026-09-12
+
+**Context.** `scopething` is built on asyncio because its author wanted to embed
+it in GUI programs and network servers. Inheriting the register table does not
+oblige us to inherit that control flow.
+
+**Decision.** The driver is synchronous. One serial device, bounded-burst
+captures into a 12 KiB buffer, consumed at a SciPy/Matplotlib prompt.
+
+**Rationale.** An event loop buys nothing for a single blocking device and costs
+REPL ergonomics — `await` at an interactive prompt, and colouring every call site
+async for no concurrency. Synchronous code is also markedly easier to test against
+a replay transport.
+
+**Consequences.** Upstream control flow cannot be lifted verbatim, which is
+acceptable since the register table is what we actually wanted (D-0002). If a Qt
+GUI later materialises, wrap the sync core in a worker thread or add an async
+facade then — do not retrofit asyncio through the stack.
+
+---
+
 ## D-0007 — Vendor `bitlib.h` and licence vendored into `reference/`
 **Status:** accepted · 2026-09-12
 
@@ -96,8 +149,8 @@ only bites in `STREAM` mode. Defer until measured.
 
 ---
 
-## D-0002 — Clean-room implementation of the VM protocol
-**Status:** accepted · 2026-09-12
+## D-0002 — Permissive derivation of the VM protocol (not clean-room)
+**Status:** accepted 2026-09-12 · **amended 2026-09-12**
 
 **Context.** Reaching the vendor library's functionality has two routes: obtain
 and port the Free Pascal source, or implement the documented protocol directly.
@@ -110,6 +163,19 @@ in parallel, but do not block on it.
 product range as "very open with all protocol information and hardware schematics
 freely available." The source request depends on one unreachable person and a
 possibly-deregistered Australian company.
+
+**Amendment (2026-09-12).** This entry originally said "clean-room". That was
+inaccurate: `scopething`'s `vm.py` had already been read before the entry was
+written, and clean-room means no exposure to the reference implementation. The
+honest description is **permissive derivation with attribution**.
+
+Concretely: the register table is treated as **data** and inherited with
+attribution; the transport, opcode encoder, capture sequencing and calibration are
+written for this project. Copying upstream's control flow would silently import
+BS05 assumptions into exactly the layers where BS10 divergence is expected.
+`scopething` is BSD-2-Clause and `rveen/bitscope` is ISC, so this requires only
+retention of the copyright notices and disclaimers — see `THIRD_PARTY_NOTICES.md`.
+Each derived module names its source in its docstring.
 
 **Consequences.** Register semantics inherited from `scopething` were derived on a
 BS05 and are provisional for the BS10 — every one needs bench confirmation. If the
@@ -139,14 +205,27 @@ and no aarch64 build was ever produced.
 
 ## Open questions
 
-- **BS10 vs BS05 register divergence.** `scopething` is BS05-tested. Unknown which
-  of the ~70 registers differ. Resolve on the bench; record findings here.
-- **Analog calibration constants.** Whether per-unit gain/offset live in the
-  device EEPROM (and at what addresses) or were held in host-side vendor config is
-  unresolved. Affects whether absolute voltage accuracy is achievable without a
-  reference source.
+- **How the analog range is actually implemented.** `bitlib` exposes four discrete
+  ranges on `POD` (a BS05 reports 9.20 / 5.20 / 3.50 / 1.10 V) plus an offset;
+  `scopething` exposes no ranges at all and instead programs `ConverterLo` /
+  `ConverterHi` as a continuous ADC window clamped to 0.07 .. 0.88. Probably two
+  views of one PGA-plus-offset-DAC mechanism. Decidable by sweeping the converter
+  registers and checking whether the four range values fall out. Phase 4.
+- **BS10 vs BS05 register divergence.** `scopething` is BS05-tested; unknown which
+  of the ~70 registers differ. The prior has shifted toward "mostly the same" now
+  that both are known to be POD-only pocket units on the same BSNG virtual
+  machine, differing mainly in analog bandwidth. Still every register to confirm.
+  Phases 2–3.
+- **Whether per-unit calibration lives in device EEPROM.** `scopething` does not
+  use it — it self-calibrates through the AWG and stores results host-side. A
+  read-only EEPROM sweep in Phase 2 settles this either way. Not on the critical
+  path, since a viable calibration strategy exists regardless.
+- **GPI / GPO and the 3.3 V / 50 mA rail.** No obvious representation in
+  `bitlib.h`. May hang off `LogicControl` or the `Map0..Map7` peripheral
+  pin-select registers. Unknown; needs investigation, not assumption. Phase 6.
 - **`STREAM` mode throughput ceiling in Python.** Unmeasured. May force a native
-  inner loop for continuous capture; does not affect triggered capture.
+  inner loop for continuous capture; does not affect triggered capture, so it
+  cannot block v1.0.
 - **Source release from Bruce Tulloch.** Outstanding. If granted, the tree is
   `metachip/master/src/Library`, Free Pascal, buildable by FPC 3.2.2+ for
   `aarch64-darwin`. Would become a cross-check, per D-0002.

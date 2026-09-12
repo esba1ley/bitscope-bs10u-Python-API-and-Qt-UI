@@ -1,0 +1,62 @@
+# Third-Party Notices
+
+This project is a **permissive derivation** of prior open-source work on the
+BitScope virtual-machine protocol, not a clean-room implementation — see
+`.claude/DECISIONS.md` D-0002. Material derived from the projects below carries
+the required notices here, and each derived module names its source in its
+docstring.
+
+## Scope of derivation
+
+| Upstream | What is derived | What is not |
+|---|---|---|
+| `jonathanhogg/scopething` | The VM register table (addresses, widths, fixed-point types) and the documented meaning of trace/buffer/dump mode enumerations, used as **data**. | Transport, opcode encoder, capture sequencing and calibration are written for this project. Its asyncio control flow is deliberately not carried over (D-0008). |
+| `rveen/bitscope` | Consulted to cross-check individual register encodings. | No code carried over at time of writing; the notice is retained because the project is used as a reference. |
+
+The vendor header `reference/bitlib.h` is used as a **specification of intent**
+only (D-0004). No BitScope Designs code is incorporated. Its licence travels with
+it in `reference/BITSCOPE-LIBRARY-LICENCE-V1.1.txt`.
+
+---
+
+## jonathanhogg/scopething — BSD 2-Clause
+
+<https://github.com/jonathanhogg/scopething>
+
+```
+Copyright (c) 2016, Jonathan Hogg
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+---
+
+## rveen/bitscope — ISC
+
+<https://github.com/rveen/bitscope>
+
+```
+Copyright (c) 2014, Rolf Veen and contributors.
+
+Permission to use, copy, modify, and/or distribute this software for any purpose 
+with or without fee is hereby granted, provided that the above copyright notice 
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH 
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT,
+OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, 
+DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS 
+ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+--
+Note: This license is is functionally equivalent to the Simplified BSD License. 
+      See http://en.wikipedia.org/wiki/ISC_license.
+```

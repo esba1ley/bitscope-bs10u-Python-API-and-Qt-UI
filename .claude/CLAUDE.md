@@ -71,7 +71,10 @@ ls /dev/cu.usbserial-*
 
 `reference/` holds the vendor `bitlib.h` (the 28-function API contract this project
 reimplements) and the verbatim licence. Treat the header as a **specification of
-intent**, not as an ABI to match — see DECISIONS.md D-0004.
+intent**, not as an ABI to match — see DECISIONS.md D-0004. Its enums are
+**family-wide** and describe bench units this model has nothing in common with;
+never read per-model capability out of them. The vendor's own `report.c` probes
+for capability at runtime — do the same.
 
 The de facto protocol reference is `jonathanhogg/scopething` (pure-Python asyncio,
 BSD-2-Clause): its `vm.py` carries the ~70-entry VM register map and `VM registers.xlsx`
@@ -80,6 +83,21 @@ virtual machine but **this has not been verified against real BS10U hardware** �
 treat every register semantic as provisional until confirmed on the bench.
 `rveen/bitscope` (Go, ISC-style permissive) is an independent read of the same registers and is
 useful for cross-checking a suspect encoding.
+
+## Settled ground rules
+
+- **The core is synchronous. Do not introduce asyncio** (D-0008). Upstream is
+  async for GUI/server reasons that do not apply here; a single blocking serial
+  device gains nothing from an event loop and loses REPL ergonomics.
+- **v1.0 is analog capture only** (D-0009). The AWG is built only as far as
+  calibration needs it. Logic capture, GPI/GPO and clock generation are v1.1+.
+- **This is a permissive derivation, not clean-room** (D-0002). The register table
+  is inherited from `scopething` as data, with attribution; transport, encoder,
+  capture sequencing and calibration are written here. Any module carrying derived
+  material names its source in its docstring, and `THIRD_PARTY_NOTICES.md` carries
+  the upstream notices. Do not copy upstream control flow — it encodes BS05
+  assumptions in exactly the layers where BS10 divergence is expected.
+- `.claude/PLAN.md` holds the phased plan and each phase's exit criteria.
 
 ## Conventions specific to this repo
 

@@ -1,0 +1,181 @@
+# Phased Plan
+
+Ordered by **risk retirement**, not by architectural layer. Each phase states what
+it must produce and what uncertainty it closes. A phase is not done until its exit
+criteria hold.
+
+Scope of v1.0 is **analog capture only** (D-0009). Logic capture, the waveform
+generator as a first-class feature, clock generation and streaming are v1.1+.
+
+---
+
+## Phase 0 — Bench contact
+
+**Entry:** a BS10U plugged into the arm64 host.
+
+**Work.** A throwaway spike, not packaged code:
+
+1. `ls /dev/cu.usbserial-*` — confirm the in-kernel FTDI VCP enumerates the device.
+2. Open the port with `pyserial` (baud is irrelevant; the FT245RL is a USB FIFO,
+   not a UART — the VCP setting is inert).
+3. Write `!`, read until the stream ends with `!`.
+4. Write `?`, read two `\r`-terminated replies. The second is the revision string.
+5. Log every byte in and out, verbatim, to a file.
+
+#### Exit criteria
+
+- The device's revision string is known. `scopething` hard-fails at `scope.py:89`
+  on anything but `BS000501`, so this string is the key to the entire per-model
+  constant table and nothing downstream can be written without it.
+- Echo behaviour is confirmed: every byte written comes back before any reply.
+- A byte transcript is committed as protocol test fixture #1.
+
+**Why first.** Highest information per unit effort in the whole project, and it
+gates every later phase. Do nothing else until it is done.
+
+---
+
+## Phase 1 — Transport and virtual machine
+
+**Entry:** Phase 0 transcript in hand.
+
+#### Work
+
+- `bitscope/transport.py` — open `/dev/cu.*` (never `/dev/tty.*`, which blocks on
+  carrier detect); write-then-verify-echo; `\r` reply framing with a carry-over
+  buffer for partial replies; `!` reset. Synchronous (D-0008). A `FakeTransport`
+  replaying recorded transcripts lives beside it.
+- `bitscope/vm.py` — register table (addresses, widths, fixed-point types);
+  codecs for `U8/U16/U24/U32/U0.16/S0.16/U16.16`; the opcode encoder including the
+  peephole optimisation (set address once, walk with `n`, emit a value only when it
+  differs from the data register); transaction batching.
+
+The register table is derived from `scopething` as data, with attribution
+(D-0002, `THIRD_PARTY_NOTICES.md`). The encoder and transport are written here.
+
+#### Exit criteria
+
+- Round-trip property test: every register encodes and decodes to itself across
+  its full representable range.
+- Encoder output for known register writes matches the Phase 0 transcript
+  byte-for-byte.
+- Full suite green with no instrument attached.
+
+---
+
+## Phase 2 — Identification and per-model constants
+
+**Entry:** Phase 1 VM layer working against the fake transport.
+
+**Work.** Port the vendor's discovery idiom from `reference/` `report.c`:
+probe rather than assume. For each candidate source, attempt selection and keep
+only what the device acknowledges.
+
+Establish for this unit: primary clock rate, capture buffer size, AWG wavetable
+and sample-buffer sizes, minimum AWG clock, logic thresholds, which sources
+respond, and how many ranges each reports.
+
+Perform a **read-only** EEPROM sweep (`EepromAddress` / `EepromData`) to settle
+whether per-unit calibration constants live on the device. Do not write.
+
+#### Exit criteria
+
+- A model table keyed on the revision string, populated from measurement rather
+  than from `scopething`'s `BS000501` block.
+- The EEPROM question is answered either way and recorded in DECISIONS.md.
+- Every constant is annotated with how it was determined: measured, probed, or
+  inherited-unverified.
+
+---
+
+## Phase 3 — Triggered analog capture
+
+**Entry:** Phase 2 constants established.
+
+**Work.** Trace mode selection, sample-clock divider, pre/post-trigger counts
+(`TraceIntro`/`TraceOutro`), trigger configuration, and dump decode. Output is
+**raw counts** — no voltage conversion yet, deliberately, so that capture bugs and
+calibration bugs cannot be confused for one another.
+
+This is where BS05/BS10 register divergence will surface if it exists.
+
+#### Exit criteria
+
+- A triggered capture returns the requested number of samples in the correct
+  order, with the trigger point where it was asked for.
+- Sample rate verified against a known-frequency input — the internal waveform
+  generator is sufficient and needs no external gear.
+- Hardware-in-the-loop tests marked `@pytest.mark.hardware`.
+
+---
+
+## Phase 4 — Calibration to volts
+
+**Entry:** trustworthy raw counts from Phase 3.
+
+**The central question.** The two references model the analog path
+incompatibly, and reconciling them is the substance of this phase:
+
+- **bitlib** exposes four discrete ranges on `POD` (a BS05 reports
+  9.20 / 5.20 / 3.50 / 1.10 V) plus an offset via `BL_Offset`.
+- **scopething** has no discrete ranges at all. It programs `ConverterLo` and
+  `ConverterHi` (both `U0.16`) as a continuous ADC window clamped to
+  `analog_lo_min = 0.07` / `analog_hi_max = 0.88`, and carries an 11-coefficient
+  parameter tuple to map that window to volts.
+
+Almost certainly two views of one mechanism — probably a PGA plus an offset DAC,
+where bitlib publishes four calibrated presets over the same registers scopething
+drives directly. This is empirically decidable: sweep `ConverterLo`/`ConverterHi`
+and check whether the four bitlib range values fall out at specific settings.
+
+Calibration is by self-measurement through the AWG, as upstream does; it does not
+depend on decoding vendor EEPROM layout even if Phase 2 finds constants there.
+
+#### Exit criteria
+
+- Documented mapping between the two range models, or evidence that they are
+  genuinely different mechanisms.
+- Counts → volts across the working input range, with stated accuracy.
+- Absolute accuracy cross-checked against a bench scope or a known DC reference.
+  Self-calibration proves self-consistency, not correctness.
+
+---
+
+## Phase 5 — Instrument API, packaging, v1.0
+
+**Entry:** Phases 3 and 4 complete.
+
+**Work.** `bitscope/scope.py`: the user-facing layer that turns "N samples over
+T seconds at ±V" into mode, clock divider, buffer layout and trigger encoding.
+Returns numpy arrays in volts and seconds. Then ruff, Sphinx/numpydoc, and the
+3.11 / 3.12 / 3.13 compatibility matrix.
+
+#### Exit criteria
+
+- A trace is obtainable from a cold start in under ten lines at a REPL.
+- Docs build clean; lint clean; suite green on all three Python versions.
+- Tagged `v1.0.0` on `main`.
+
+---
+
+## Phase 6 — Beyond v1.0
+
+Not scheduled. In rough order of expected value:
+
+- **Logic capture** (8 channels) — the distinctive capability of this instrument;
+  adds trace modes and a second decode path.
+- **Waveform generator** as a first-class feature rather than a calibration aid.
+- **GPI / GPO and the 3.3 V rail.** These have no obvious representation in
+  `bitlib.h`. They may hang off `LogicControl` or the `Map0..Map7` peripheral
+  pin-select registers. Genuinely unknown — needs investigation, not assumption.
+- **`STREAM` mode**, pending a throughput measurement that may or may not
+  justify a native inner loop.
+- **sigrok / PulseView** driver or bridge, once the protocol layer is proven.
+
+---
+
+## Parallel, non-blocking
+
+Outreach to Bruce Tulloch for the Free Pascal source of `metachip/master/src/Library`
+(see `RESEARCH_RESULTS.md` §4). Blocks nothing. If it lands it becomes a
+cross-check on Phases 2–4, not a replacement for them.
