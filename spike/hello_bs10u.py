@@ -40,10 +40,12 @@ class Transcript:
         self._t0 = time.monotonic()
 
     def log(self, direction, data):
+        """Record a non-empty chunk with its direction and elapsed time."""
         if data:
             self._events.append((time.monotonic() - self._t0, direction, bytes(data)))
 
     def dump(self):
+        """Return the transcript as newline-separated text."""
         lines = []
         for dt, direction, data in self._events:
             arrow = "-->" if direction == "tx" else "<--"
@@ -51,6 +53,7 @@ class Transcript:
         return "\n".join(lines)
 
     def save(self):
+        """Write the transcript to the configured path, if any."""
         if not self._path:
             return
         with open(self._path, "w") as handle:

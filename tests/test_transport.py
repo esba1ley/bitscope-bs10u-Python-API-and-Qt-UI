@@ -35,7 +35,7 @@ def test_issue_raises_on_a_corrupted_echo():
 
 
 def test_echo_read_does_not_swallow_the_reply_that_follows_it():
-    """Regression for C-5, using the exact fragmentation seen on hardware.
+    r"""Regression for C-5, using the exact fragmentation seen on hardware.
 
     The device answered ``21@p`` as two chunks, ``b'2'`` then ``b'1@p\\r00\\r'``.
     A "read at least len(cmd) bytes" loop consumes both, losing the reply.

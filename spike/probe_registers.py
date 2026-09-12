@@ -41,8 +41,11 @@ def read_for(ser, log, seconds, stop_when=None):
 
 
 def read_exact(ser, log, count, seconds=1.0):
-    """Read exactly `count` bytes. Must not over-read: anything beyond the echo
-    belongs to the reply stream and swallowing it loses the reply."""
+    """Read exactly ``count`` bytes.
+
+    Must not over-read: anything beyond the echo belongs to the reply stream,
+    and swallowing it loses the reply.
+    """
     buf = bytearray()
     deadline = time.monotonic() + seconds
     while len(buf) < count and time.monotonic() < deadline:

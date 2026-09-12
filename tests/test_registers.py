@@ -27,7 +27,7 @@ def test_width_matches_encoded_length(name):
 
 @pytest.mark.parametrize("name", ALL_REGISTERS)
 def test_round_trip_across_the_representable_range(name):
-    """encode -> decode is the identity at the extremes and across the interior."""
+    """Encode then decode is the identity at the extremes and across the interior."""
     reg = REGISTERS[name]
     low, high = reg.minimum_value, reg.maximum_value
     steps = 32

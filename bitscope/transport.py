@@ -1,4 +1,4 @@
-"""Serial transport for the BitScope virtual machine.
+r"""Serial transport for the BitScope virtual machine.
 
 This layer owns two things and knows nothing about registers: the **echo
 discipline** and the **reply framing**. Keeping that seam clean is what lets the
@@ -17,8 +17,8 @@ appears to return nothing -- points nowhere near the cause. See
 
 Reply framing
 -------------
-Replies are ``\\r``-delimited. Confirmed on hardware, a reply arrives as
-``\\r<payload>\\r``, so splitting the post-echo stream on ``\\r`` yields an empty
+Replies are ``\r``-delimited. Confirmed on hardware, a reply arrives as
+``\r<payload>\r``, so splitting the post-echo stream on ``\r`` yields an empty
 first field and the payload second. :meth:`Transport.read_replies` stays faithful
 to the raw framing; :meth:`Transport.read_payload` applies the convention.
 """
@@ -60,7 +60,7 @@ class Link(Protocol):
 
 
 class SerialLink:
-    """A :class:`Link` backed by a serial port.
+    """A :class:`~bitscope.transport.Link` backed by a serial port.
 
     Parameters
     ----------
@@ -95,29 +95,50 @@ class SerialLink:
         ]
 
     def write(self, data: bytes) -> None:
+        """Write all of ``data`` to the port and flush it.
+
+        Parameters
+        ----------
+        data : bytes
+            Bytes to transmit.
+        """
         self._serial.write(data)
         self._serial.flush()
 
     def read(self, size: int) -> bytes:
+        """Read up to ``size`` bytes, blocking up to the port's timeout.
+
+        Parameters
+        ----------
+        size : int
+            Maximum number of bytes to return.
+
+        Returns
+        -------
+        bytes
+            Between zero and ``size`` bytes.
+        """
         return self._serial.read(size)
 
     def close(self) -> None:
+        """Close the serial port."""
         self._serial.close()
 
 
 class FakeLink:
-    """A scripted :class:`Link` that replays a recorded exchange.
+    r"""A scripted :class:`~bitscope.transport.Link` that replays a recorded exchange.
 
     The script is a sequence of ``(expected_write, response_chunks)`` pairs. The
     chunk boundaries matter: real reads arrive fragmented, and reproducing that
     fragmentation is what keeps the echo-consuming code honest. A response split
-    as ``[b"2", b"1@p\\r00\\r"]`` reproduces exactly the fragmentation observed on
+    as ``[b"2", b"1@p\r00\r"]`` reproduces exactly the fragmentation observed on
     hardware that provoked the C-5 over-read bug.
 
     Parameters
     ----------
-    script : iterable of (bytes, sequence of bytes)
-        Expected writes and the chunks to return in response to each.
+    script : iterable
+        Pairs of ``(expected_write, response_chunks)``: the bytes the code under
+        test is expected to write, and the list of chunks to return for it.
     """
 
     def __init__(self, script: Iterable[tuple[bytes, Sequence[bytes]]]):
@@ -128,6 +149,18 @@ class FakeLink:
         self.closed = False
 
     def write(self, data: bytes) -> None:
+        """Record a write and queue the scripted response for it.
+
+        Parameters
+        ----------
+        data : bytes
+            Bytes the code under test is transmitting.
+
+        Raises
+        ------
+        AssertionError
+            If the write is unscripted or does not match the expected bytes.
+        """
         self.writes.append(bytes(data))
         if self._step >= len(self._script):
             raise AssertionError(f"unscripted write {data!r}")
@@ -138,7 +171,21 @@ class FakeLink:
         self._chunks.extend(bytes(c) for c in chunks)
 
     def read(self, size: int) -> bytes:
-        """Return up to ``size`` bytes, never crossing a chunk boundary."""
+        """Return up to ``size`` bytes, never crossing a chunk boundary.
+
+        Preserving the recorded chunk boundaries is the point of this class: it
+        is what exercises the exact-length echo read.
+
+        Parameters
+        ----------
+        size : int
+            Maximum number of bytes to return.
+
+        Returns
+        -------
+        bytes
+            Bytes from the head of the queued response, or ``b""`` if drained.
+        """
         if not self._chunks:
             return b""
         head = self._chunks[0]
@@ -148,6 +195,7 @@ class FakeLink:
         return head[:size]
 
     def close(self) -> None:
+        """Mark the link closed."""
         self.closed = True
 
     @property
@@ -157,7 +205,7 @@ class FakeLink:
 
 
 class RecordingLink:
-    """Wraps another :class:`Link` and records every byte in both directions.
+    """Wrap another link and record every byte in both directions.
 
     Useful for two things: capturing a replay fixture from a live session, and
     diagnosing a device whose protocol is only partly documented. The recorded
@@ -175,20 +223,48 @@ class RecordingLink:
         self.transcript: list[tuple[str, bytes]] = []
 
     def write(self, data: bytes) -> None:
+        """Record and forward a write.
+
+        Parameters
+        ----------
+        data : bytes
+            Bytes to transmit.
+        """
         self.transcript.append(("tx", bytes(data)))
         self._inner.write(data)
 
     def read(self, size: int) -> bytes:
+        """Forward a read and record whatever came back.
+
+        Parameters
+        ----------
+        size : int
+            Maximum number of bytes to return.
+
+        Returns
+        -------
+        bytes
+            Whatever the wrapped link returned.
+        """
         chunk = self._inner.read(size)
         if chunk:
             self.transcript.append(("rx", bytes(chunk)))
         return chunk
 
     def close(self) -> None:
+        """Close the wrapped link."""
         self._inner.close()
 
     def save(self, path, header: str = "") -> None:
-        """Write the transcript in the spike format, replayable by the tests."""
+        r"""Write the transcript in the spike format, replayable by the tests.
+
+        Parameters
+        ----------
+        path : str or pathlib.Path
+            Destination file.
+        header : str, optional
+            Comment line written at the top of the file.
+        """
         lines = [f"# {header}"] if header else []
         lines += [
             f"{'-->' if direction == 'tx' else '<--'} {data!r}"
@@ -263,7 +339,7 @@ class Transport:
             raise EchoMismatchError(command, echo)
 
     def read_replies(self, count: int) -> list[bytes]:
-        """Read ``count`` ``\\r``-terminated fields, faithful to the raw framing.
+        r"""Read ``count`` ``\r``-terminated fields, faithful to the raw framing.
 
         The first field of a device reply is normally empty -- see the module
         docstring. Any bytes past the last terminator are retained for the next
@@ -286,7 +362,7 @@ class Transport:
         return replies
 
     def read_payload(self) -> bytes:
-        """Read one reply payload, applying the ``\\r<payload>\\r`` convention.
+        r"""Read one reply payload, applying the ``\r<payload>\r`` convention.
 
         Raises
         ------
@@ -301,7 +377,7 @@ class Transport:
         return payload
 
     def reset(self) -> None:
-        """Resynchronise the command interpreter and discard buffered input.
+        r"""Resynchronise the command interpreter and discard buffered input.
 
         Writes ``!`` and lets the device settle; the stream ends with ``!``.
 
@@ -327,7 +403,15 @@ class Transport:
         self._link.close()
 
     def __enter__(self) -> Transport:
+        """Enter a context that closes the link on exit.
+
+        Returns
+        -------
+        Transport
+            This transport.
+        """
         return self
 
     def __exit__(self, *exc_info: object) -> None:
+        """Close the link on leaving the context."""
         self.close()

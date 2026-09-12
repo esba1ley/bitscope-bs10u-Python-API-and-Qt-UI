@@ -90,13 +90,13 @@ def clock() -> FrozenClock:
 
 @pytest.fixture
 def register_read_script() -> list[tuple[bytes, list[bytes]]]:
-    """The real Phase 0b register-probe exchange, as recorded from hardware."""
+    """Return the real Phase 0b register-probe exchange, recorded from hardware."""
     return parse_transcript(FIXTURES / "phase0b_register_read.txt")
 
 
 @pytest.fixture
 def bench_contact_script() -> list[tuple[bytes, list[bytes]]]:
-    """The real Phase 0 reset-and-identify exchange, as recorded from hardware."""
+    """Return the real Phase 0 reset-and-identify exchange, recorded from hardware."""
     return parse_transcript(FIXTURES / "phase0_bench_contact.txt")
 
 
@@ -131,7 +131,7 @@ IDLE_STATE = {
 
 @pytest.fixture
 def device(port: str):
-    """A VirtualMachine talking to real hardware. Hardware tier only.
+    """Yield a VirtualMachine talking to real hardware. Hardware tier only.
 
     Restores :data:`IDLE_STATE` before and after each test. ``reset()`` alone is
     not enough: it resynchronises framing but leaves registers untouched, so

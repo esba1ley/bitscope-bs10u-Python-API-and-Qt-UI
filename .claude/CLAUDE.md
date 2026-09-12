@@ -41,7 +41,8 @@ pytest -q -m hardware                  # only HIL tests; requires a BS10U attach
 ruff check .                           # lint
 ruff format .                          # format
 
-sphinx-build -b html docs docs/_build  # docs
+make -C docs html                      # docs (also renders the UML first)
+make -C docs strict                    # docs with -n -W; must stay warning-free
 
 make -C docs/uml                       # render the UML 2.0 diagrams to SVG
 make -C docs/uml check                 # verify the Graphviz PlantUML will use
@@ -125,6 +126,15 @@ useful for cross-checking a suspect encoding.
   material names its source in its docstring, and `THIRD_PARTY_NOTICES.md` carries
   the upstream notices. Do not copy upstream control flow — it encodes BS05
   assumptions in exactly the layers where BS10 divergence is expected.
+- **Docstrings are numpydoc**, enforced by ruff's pydocstyle rules
+  (`select` includes `D`, `convention = "numpy"`). Tests and spikes are exempt
+  from `D103`/`D102` only — a test's name is its documentation. Any docstring
+  containing a backslash must be a raw string (`r"""`), or `D301` fires and the
+  escape renders wrongly in Sphinx.
+- The Sphinx build runs with `-n -W`; **it is warning-free and must stay that
+  way.** Prose numpydoc types (`mapping`, `callable`, …) are listed explicitly in
+  `nitpick_ignore` rather than suppressed by regex, so a genuinely broken
+  cross-reference still fails the build.
 - `.claude/PLAN.md` holds the phased plan and each phase's exit criteria.
 
 ## Conventions specific to this repo

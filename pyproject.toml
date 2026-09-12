@@ -25,7 +25,7 @@ classifiers = [
 dependencies = ["pyserial>=3.5", "numpy>=1.24"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5", "sphinx>=7", "numpydoc>=1.6"]
+dev = ["pytest>=8", "ruff>=0.5", "sphinx>=7", "sphinx-rtd-theme>=3"]
 
 [tool.setuptools.packages.find]
 include = ["bitscope*"]
@@ -42,7 +42,14 @@ line-length = 96
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF"]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF", "D"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+# A test's name is its documentation; requiring a docstring on each one adds
+# noise without adding information. Module docstrings are still required.
+"tests/**" = ["D102", "D103"]
+# Spikes are throwaway bench diagnostics, kept for provenance, not for reuse.
+"spike/**" = ["D103"]
