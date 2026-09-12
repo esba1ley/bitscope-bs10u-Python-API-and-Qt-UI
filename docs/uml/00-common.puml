@@ -1,0 +1,24 @@
+@startuml
+' Shared styling, included by the other diagrams.
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam roundcorner 4
+skinparam ArrowColor #2F4858
+skinparam NoteBackgroundColor #FFF8E1
+skinparam NoteBorderColor #C8B900
+skinparam class {
+  BackgroundColor #F7F9FB
+  BorderColor #33658A
+  ArrowColor #2F4858
+}
+skinparam sequence {
+  ParticipantBackgroundColor #F7F9FB
+  ParticipantBorderColor #33658A
+  LifeLineBorderColor #86A5BC
+  ArrowColor #2F4858
+}
+skinparam state {
+  BackgroundColor #F7F9FB
+  BorderColor #33658A
+}
+@enduml

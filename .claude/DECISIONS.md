@@ -5,6 +5,24 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0011 — UML 2.0 in PlantUML, with a pinned Graphviz
+**Status:** accepted · 2026-09-12
+
+**Context.** The protocol has several counter-intuitive properties -- the
+exact-length echo read, `\r`-framing with an empty leading field, `!` not
+clearing registers -- that prose describes poorly and a diagram describes well.
+
+**Decision.** Maintain a UML 2.0 set in `docs/uml/` as PlantUML sources with
+committed SVG renders: component, class, two sequence, state machine, activity.
+
+**Consequences.** Diagrams can drift from code; they are committed rendered so
+documentation reads without a toolchain, which makes drift invisible until
+someone looks. Mitigated only by habit for now. The build pins Graphviz rather
+than resolving it from `PATH`, and verifies its own output, because PlantUML
+fails *quietly* into a valid-looking file — see JOURNAL C-11.
+
+---
+
 ## D-0010 — Project licence not yet chosen
 **Status:** open · raised 2026-09-12
 
@@ -204,6 +222,13 @@ and no aarch64 build was ever produced.
 ---
 
 ## Open questions
+
+- **Does a USB power cycle restore register defaults?** Untested. `!` does not
+  (JOURNAL C-8), so the only known route to a documented idle state is to write
+  it. Matters for reproducibility of captures and for what a fixture can assume.
+- **`TraceOption`'s power-on value.** Never measured -- it was not among the
+  registers probed at first contact, and the unit has been written to since.
+  Would need a freshly power-cycled device to establish.
 
 - **How the analog range is actually implemented.** `bitlib` exposes four discrete
   ranges on `POD` (a BS05 reports 9.20 / 5.20 / 3.50 / 1.10 V) plus an offset;

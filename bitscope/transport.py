@@ -1,0 +1,333 @@
+"""Serial transport for the BitScope virtual machine.
+
+This layer owns two things and knows nothing about registers: the **echo
+discipline** and the **reply framing**. Keeping that seam clean is what lets the
+whole protocol stack be tested with no instrument attached.
+
+Echo discipline
+---------------
+The device echoes every byte written to it. After issuing a command you must
+consume exactly ``len(command)`` bytes and compare them to what was sent.
+
+**Consume the echo with an exact-length read.** The reply follows the echo with
+no gap, so a "read at least N bytes" loop will happily return echo tail and reply
+together, silently swallowing the reply. The symptom -- a correct command that
+appears to return nothing -- points nowhere near the cause. See
+``.claude/JOURNAL.md`` C-5.
+
+Reply framing
+-------------
+Replies are ``\\r``-delimited. Confirmed on hardware, a reply arrives as
+``\\r<payload>\\r``, so splitting the post-echo stream on ``\\r`` yields an empty
+first field and the payload second. :meth:`Transport.read_replies` stays faithful
+to the raw framing; :meth:`Transport.read_payload` applies the convention.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import time
+from collections.abc import Callable, Iterable, Sequence
+from typing import Protocol
+
+from bitscope.errors import EchoMismatchError, ReplyTimeoutError, ResetFailedError
+
+#: The FT245RL is a USB FIFO, not a UART, so the line rate is inert. A value is
+#: still required to open the port.
+NOMINAL_BAUD = 115200
+
+#: USB identifiers of the FTDI bridge, shared across the BitScope range.
+USB_VID = 0x0403
+USB_PID = 0x6001
+
+
+class Link(Protocol):
+    """A raw byte pipe to the device."""
+
+    def write(self, data: bytes) -> None:
+        """Write all of ``data``."""
+
+    def read(self, size: int) -> bytes:
+        """Read up to ``size`` bytes, returning ``b''`` if none arrive promptly.
+
+        Implementations are expected to **block up to their own timeout** rather
+        than returning instantly. The deadline loops above are paced by this; a
+        link that returns ``b''`` immediately turns them into busy-waits.
+        """
+
+    def close(self) -> None:
+        """Release the underlying resource."""
+
+
+class SerialLink:
+    """A :class:`Link` backed by a serial port.
+
+    Parameters
+    ----------
+    port : str
+        Device node, e.g. ``/dev/cu.usbserial-BSVXIUHK``.
+    timeout : float
+        Per-read timeout in seconds.
+    """
+
+    def __init__(self, port: str, timeout: float = 0.1):
+        import serial  # imported lazily so the protocol layer is testable without it
+
+        if port.startswith("/dev/tty."):
+            raise ValueError(
+                f"refusing to open {port}: on macOS a /dev/tty.* node blocks on open "
+                "waiting for carrier detect and will hang a capture. Use /dev/cu.*"
+            )
+        self._serial = serial.Serial(
+            port, baudrate=NOMINAL_BAUD, timeout=timeout, write_timeout=2.0
+        )
+        self.port = port
+
+    @staticmethod
+    def discover() -> list[str]:
+        """Return device nodes matching the BitScope USB identifiers."""
+        from serial.tools import list_ports
+
+        return [
+            p.device
+            for p in list_ports.comports()
+            if p.vid == USB_VID and p.pid == USB_PID and not p.device.startswith("/dev/tty.")
+        ]
+
+    def write(self, data: bytes) -> None:
+        self._serial.write(data)
+        self._serial.flush()
+
+    def read(self, size: int) -> bytes:
+        return self._serial.read(size)
+
+    def close(self) -> None:
+        self._serial.close()
+
+
+class FakeLink:
+    """A scripted :class:`Link` that replays a recorded exchange.
+
+    The script is a sequence of ``(expected_write, response_chunks)`` pairs. The
+    chunk boundaries matter: real reads arrive fragmented, and reproducing that
+    fragmentation is what keeps the echo-consuming code honest. A response split
+    as ``[b"2", b"1@p\\r00\\r"]`` reproduces exactly the fragmentation observed on
+    hardware that provoked the C-5 over-read bug.
+
+    Parameters
+    ----------
+    script : iterable of (bytes, sequence of bytes)
+        Expected writes and the chunks to return in response to each.
+    """
+
+    def __init__(self, script: Iterable[tuple[bytes, Sequence[bytes]]]):
+        self._script = list(script)
+        self._step = 0
+        self._chunks: list[bytes] = []
+        self.writes: list[bytes] = []
+        self.closed = False
+
+    def write(self, data: bytes) -> None:
+        self.writes.append(bytes(data))
+        if self._step >= len(self._script):
+            raise AssertionError(f"unscripted write {data!r}")
+        expected, chunks = self._script[self._step]
+        if bytes(data) != expected:
+            raise AssertionError(f"expected write {expected!r}, got {bytes(data)!r}")
+        self._step += 1
+        self._chunks.extend(bytes(c) for c in chunks)
+
+    def read(self, size: int) -> bytes:
+        """Return up to ``size`` bytes, never crossing a chunk boundary."""
+        if not self._chunks:
+            return b""
+        head = self._chunks[0]
+        if len(head) <= size:
+            return self._chunks.pop(0)
+        self._chunks[0] = head[size:]
+        return head[:size]
+
+    def close(self) -> None:
+        self.closed = True
+
+    @property
+    def exhausted(self) -> bool:
+        """True when every scripted step has been consumed."""
+        return self._step == len(self._script) and not self._chunks
+
+
+class RecordingLink:
+    """Wraps another :class:`Link` and records every byte in both directions.
+
+    Useful for two things: capturing a replay fixture from a live session, and
+    diagnosing a device whose protocol is only partly documented. The recorded
+    transcript can be written in the same format the Phase 0 spikes produced, so
+    it is directly consumable as a test script.
+
+    Parameters
+    ----------
+    inner : Link
+        The link to wrap.
+    """
+
+    def __init__(self, inner: Link):
+        self._inner = inner
+        self.transcript: list[tuple[str, bytes]] = []
+
+    def write(self, data: bytes) -> None:
+        self.transcript.append(("tx", bytes(data)))
+        self._inner.write(data)
+
+    def read(self, size: int) -> bytes:
+        chunk = self._inner.read(size)
+        if chunk:
+            self.transcript.append(("rx", bytes(chunk)))
+        return chunk
+
+    def close(self) -> None:
+        self._inner.close()
+
+    def save(self, path, header: str = "") -> None:
+        """Write the transcript in the spike format, replayable by the tests."""
+        lines = [f"# {header}"] if header else []
+        lines += [
+            f"{'-->' if direction == 'tx' else '<--'} {data!r}"
+            for direction, data in self.transcript
+        ]
+        pathlib.Path(path).write_text("\n".join(lines) + "\n")
+
+
+class Transport:
+    """Echo-verified, reply-framed access to the virtual machine.
+
+    Parameters
+    ----------
+    link : Link
+        The underlying byte pipe.
+    echo_timeout, reply_timeout, reset_settle : float
+        Deadlines in seconds. Every read is bounded; none can block forever.
+    clock : callable
+        Monotonic time source, injectable for testing.
+    """
+
+    def __init__(
+        self,
+        link: Link,
+        echo_timeout: float = 1.0,
+        reply_timeout: float = 2.0,
+        reset_settle: float = 0.75,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self._link = link
+        self._echo_timeout = echo_timeout
+        self._reply_timeout = reply_timeout
+        self._reset_settle = reset_settle
+        self._clock = clock
+        self._buffer = bytearray()
+
+    # -- raw reads ---------------------------------------------------------
+
+    def _read_exact(self, count: int, timeout: float) -> bytes:
+        """Read exactly ``count`` bytes, never more.
+
+        Reading more than asked for would consume the reply that follows an echo.
+        """
+        out = bytearray()
+        if self._buffer:
+            take = min(count, len(self._buffer))
+            out += self._buffer[:take]
+            del self._buffer[:take]
+        deadline = self._clock() + timeout
+        while len(out) < count and self._clock() < deadline:
+            chunk = self._link.read(count - len(out))
+            if chunk:
+                out += chunk
+        return bytes(out)
+
+    # -- protocol ----------------------------------------------------------
+
+    def issue(self, command: bytes | str) -> None:
+        """Write a command and verify its echo.
+
+        Raises
+        ------
+        EchoMismatchError
+            If the echo differs from what was sent. The link has lost framing;
+            recover with :meth:`reset`.
+        """
+        if isinstance(command, str):
+            command = command.encode("ascii")
+        self._link.write(command)
+        echo = self._read_exact(len(command), self._echo_timeout)
+        if echo != command:
+            raise EchoMismatchError(command, echo)
+
+    def read_replies(self, count: int) -> list[bytes]:
+        """Read ``count`` ``\\r``-terminated fields, faithful to the raw framing.
+
+        The first field of a device reply is normally empty -- see the module
+        docstring. Any bytes past the last terminator are retained for the next
+        call rather than discarded.
+        """
+        replies: list[bytes] = []
+        deadline = self._clock() + self._reply_timeout
+        while len(replies) < count:
+            index = self._buffer.find(b"\r")
+            if index >= 0:
+                replies.append(bytes(self._buffer[:index]))
+                del self._buffer[: index + 1]
+                continue
+            if self._clock() >= deadline:
+                raise ReplyTimeoutError(
+                    f"wanted {count} repl{'y' if count == 1 else 'ies'}, "
+                    f"got {len(replies)}; buffered {bytes(self._buffer)!r}"
+                )
+            self._buffer += self._link.read(64)
+        return replies
+
+    def read_payload(self) -> bytes:
+        """Read one reply payload, applying the ``\\r<payload>\\r`` convention.
+
+        Raises
+        ------
+        ReplyTimeoutError
+            If the device does not produce two fields within the deadline.
+        """
+        leading, payload = self.read_replies(2)
+        if leading:
+            raise ReplyTimeoutError(
+                f"expected an empty leading field, got {leading!r} before {payload!r}"
+            )
+        return payload
+
+    def reset(self) -> None:
+        """Resynchronise the command interpreter and discard buffered input.
+
+        Writes ``!`` and lets the device settle; the stream ends with ``!``.
+
+        **This does not clear the register file.** Confirmed on hardware: a
+        register written to a non-default value still reads that value after
+        ``!``, after a one-second settle, and after a second ``!``. Use this to
+        recover framing after an :class:`~bitscope.errors.EchoMismatchError`,
+        not to obtain a known device state.
+        """
+        self._buffer.clear()
+        self._link.write(b"!")
+        seen = bytearray()
+        deadline = self._clock() + self._reset_settle
+        while not seen.endswith(b"!") and self._clock() < deadline:
+            chunk = self._link.read(64)
+            if chunk:
+                seen += chunk
+        if not seen.endswith(b"!"):
+            raise ResetFailedError(f"reset not acknowledged; device returned {bytes(seen)!r}")
+
+    def close(self) -> None:
+        """Close the underlying link."""
+        self._link.close()
+
+    def __enter__(self) -> Transport:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()

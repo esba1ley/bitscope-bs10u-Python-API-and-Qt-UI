@@ -16,13 +16,13 @@ REPLY_DEADLINE_S = 1.5
 
 # name -> (base address, width in bytes) -- a read-only sample of the map
 PROBES = [
-    ("TraceMode",    0x21, 1),
-    ("BufferMode",   0x31, 1),
-    ("DumpMode",     0x1e, 1),
-    ("KitchenSinkA", 0x7b, 1),
-    ("KitchenSinkB", 0x7c, 1),
-    ("ClockTicks",   0x2e, 2),
-    ("ClockScale",   0x14, 2),
+    ("TraceMode", 0x21, 1),
+    ("BufferMode", 0x31, 1),
+    ("DumpMode", 0x1E, 1),
+    ("KitchenSinkA", 0x7B, 1),
+    ("KitchenSinkB", 0x7C, 1),
+    ("ClockTicks", 0x2E, 2),
+    ("ClockScale", 0x14, 2),
     ("SampleAddress", 0x08, 3),
 ]
 
@@ -63,9 +63,7 @@ def issue(ser, log, cmd):
 
 
 def read_replies(ser, log, count):
-    body, _ = read_for(
-        ser, log, REPLY_DEADLINE_S, stop_when=lambda b: b.count(b"\r") >= count
-    )
+    body, _ = read_for(ser, log, REPLY_DEADLINE_S, stop_when=lambda b: b.count(b"\r") >= count)
     return body.split(b"\r")[:count]
 
 
@@ -86,7 +84,7 @@ def main(argv=None):
         print("-" * 72)
         for name, base, width in PROBES:
             values = []
-            echo, echo_ok = issue(ser, log, f"{base:02x}@p".encode())
+            _echo, echo_ok = issue(ser, log, f"{base:02x}@p".encode())
             replies = read_replies(ser, log, 2)
             values.append(replies)
             for _ in range(width - 1):
@@ -102,8 +100,7 @@ def main(argv=None):
             else:
                 decoded = "INCOMPLETE"
             raw = " ".join("--" if o is None else f"{o:02x}" for o in octets)
-            print(f"{name:14s} 0x{base:02x}  {width:2d}  {str(echo_ok):>5s}  "
-                  f"[{raw}]  {decoded}")
+            print(f"{name:14s} 0x{base:02x}  {width:2d}  {echo_ok!s:>5s}  [{raw}]  {decoded}")
     finally:
         ser.close()
         if args.output:

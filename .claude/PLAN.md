@@ -48,7 +48,7 @@ the upstream register table with more confidence than was assumed.
 
 ---
 
-## Phase 1 — Transport and virtual machine
+## Phase 1 — Transport and virtual machine  ✅ COMPLETE (2026-09-12)
 
 **Entry:** Phase 0 transcript in hand.
 
@@ -73,6 +73,24 @@ The register table is derived from `scopething` as data, with attribution
 - Encoder output for known register writes matches the Phase 0 transcript
   byte-for-byte.
 - Full suite green with no instrument attached.
+
+### Outcome
+
+344 protocol tests and 8 hardware tests pass; `ruff check` and `ruff format`
+clean. Delivered `bitscope/{errors,registers,transport,vm}.py`, a `FakeLink`
+that replays recorded transcripts preserving their original chunk boundaries,
+and a `RecordingLink` for capturing new ones.
+
+**Exit criterion 2 had to be split.** Phase 0 recorded only *reads*, so no
+transcript could validate the write encoder. The read path is verified
+byte-for-byte against the recorded bytes; the write path is verified instead by
+hardware round-trip in `tests/test_hardware.py`, which writes a register and
+reads it back. Single-byte, multi-byte pointer-walk and batched transaction
+writes all round-trip correctly on `BS001003`.
+
+**A protocol assumption was falsified.** `!` does not clear the register file --
+see JOURNAL C-8. Anything downstream that wanted "reset to a known state" must
+write that state explicitly.
 
 ---
 

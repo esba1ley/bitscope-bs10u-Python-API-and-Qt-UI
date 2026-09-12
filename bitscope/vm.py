@@ -1,0 +1,222 @@
+"""The BitScope virtual machine: opcode encoding and register access.
+
+The device runs a small accumulator machine driven by ASCII opcodes. Two pieces
+of state matter: a **data register** and an **address pointer**.
+
+=======  ====================================================================
+Opcode   Effect
+=======  ====================================================================
+``!``    Resynchronise the interpreter. Does *not* clear registers.
+``hh``   Load the data register with the literal byte ``0xhh``.
+``[``    Load the data register with zero. Shorthand for ``00``.
+``@``    Copy the data register into the address pointer.
+``n``    Increment the address pointer.
+``s``    Store the data register at the address pointer.
+``z``    Store the data register at the address pointer, then increment it.
+``p``    Transmit the byte at the address pointer as a reply.
+``?``    Transmit the firmware revision as a reply.
+=======  ====================================================================
+
+Confirmed against a BS10U reporting ``BS001003``: ``21@p`` reads address 0x21,
+``np`` walks to the next byte, and multi-byte registers are little-endian.
+
+The encoder in :func:`encode_writes` is written for this project. The register
+table it operates on is derived data -- see :mod:`bitscope.registers`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+
+from bitscope.registers import REGISTERS, Register, register
+from bitscope.transport import Transport
+
+#: Beyond this many steps, re-seeding the address pointer with ``<addr>@`` (three
+#: characters) is no longer than walking it with ``n``. Matching upstream's
+#: threshold keeps encoder output comparable with recorded transcripts.
+MAX_POINTER_WALK = 3
+
+
+def _address_bytes(values: Mapping[str, float]) -> list[tuple[int, int]]:
+    """Expand register writes into ``(address, byte)`` pairs, ordered by address."""
+    pairs: list[tuple[int, int]] = []
+    for name in sorted(values, key=lambda n: register(n).base):
+        reg = register(name)
+        for offset, byte in enumerate(reg.encode(values[name])):
+            pairs.append((reg.base + offset, byte))
+    return pairs
+
+
+def encode_writes(values: Mapping[str, float]) -> bytes:
+    """Compile a set of register writes into a single command string.
+
+    Emits the shortest reasonable opcode sequence: the address pointer is seeded
+    once and then walked, and a value is emitted only when it differs from what
+    the data register already holds.
+
+    Parameters
+    ----------
+    values : mapping of str to float
+        Register names to values, in each register's own units.
+
+    Returns
+    -------
+    bytes
+        A complete command, terminated by ``s``. Empty input yields ``b""``.
+
+    Examples
+    --------
+    >>> encode_writes({"ClockTicks": 20})
+    b'2e@14z[s'
+    """
+    pairs = _address_bytes(values)
+    if not pairs:
+        return b""
+
+    parts: list[str] = []
+    data_register: int | None = None
+    address_pointer: int | None = None
+
+    for index, (address, byte) in enumerate(pairs):
+        if index:
+            # Store the byte staged by the previous iteration and step forward.
+            parts.append("z")
+            address_pointer += 1  # type: ignore[operator]
+
+        if address_pointer is None or address > address_pointer + MAX_POINTER_WALK:
+            parts.append(f"{address:02x}@")
+            # '@' consumes the data register, which still holds the address.
+            data_register = address_pointer = address
+        else:
+            parts.append("n" * (address - address_pointer))
+            address_pointer = address
+
+        if byte != data_register:
+            parts.append("[" if byte == 0 else f"{byte:02x}")
+            data_register = byte
+
+    parts.append("s")
+    return "".join(parts).encode("ascii")
+
+
+def encode_read(reg: Register) -> list[bytes]:
+    """Compile the command sequence that reads every byte of ``reg``.
+
+    Returns
+    -------
+    list of bytes
+        One command per byte: an absolute seek for the first, ``np`` thereafter.
+        Each produces one reply payload.
+    """
+    commands = [f"{reg.base:02x}@p".encode("ascii")]
+    commands += [b"np"] * (reg.width - 1)
+    return commands
+
+
+class VirtualMachine:
+    """Register-level access to the device.
+
+    Parameters
+    ----------
+    transport : Transport
+        An echo-verified, reply-framed transport.
+    """
+
+    def __init__(self, transport: Transport):
+        self._transport = transport
+        self._batch: dict[str, float] | None = None
+
+    # -- lifecycle ---------------------------------------------------------
+
+    def reset(self) -> None:
+        """Resynchronise the command interpreter.
+
+        Does **not** restore registers to their power-on values -- see
+        :meth:`bitscope.transport.Transport.reset`. To get a known state, write
+        the registers you care about explicitly.
+        """
+        self._transport.reset()
+
+    def revision(self) -> str:
+        """Return the firmware revision string, e.g. ``'BS001003'``.
+
+        The format is ``BS`` followed by a four-digit model and a two-digit
+        revision, so ``BS001003`` is model 0010 revision 03.
+        """
+        self._transport.issue(b"?")
+        return self._transport.read_payload().decode("ascii")
+
+    def close(self) -> None:
+        """Close the underlying transport."""
+        self._transport.close()
+
+    # -- registers ---------------------------------------------------------
+
+    def get_register(self, name: str) -> float | int:
+        """Read one register.
+
+        Multi-byte registers are walked with ``np`` and reassembled
+        little-endian.
+        """
+        reg = register(name)
+        octets = bytearray()
+        for command in encode_read(reg):
+            self._transport.issue(command)
+            octets.append(int(self._transport.read_payload(), 16))
+        return reg.decode(bytes(octets))
+
+    def set_registers(self, **values: float) -> bytes:
+        """Write one or more registers.
+
+        All writes are compiled into a single command, because each round trip
+        costs a USB frame. Inside a :meth:`transaction` the *values* are staged
+        and compiled together on exit, so the address pointer is seeded once for
+        the whole batch rather than once per call.
+
+        Returns
+        -------
+        bytes
+            The command issued, or ``b""`` when staged inside a transaction --
+            in that case the command does not exist yet.
+        """
+        if self._batch is not None:
+            self._batch.update(values)
+            return b""
+        command = encode_writes(values)
+        if command:
+            self._transport.issue(command)
+        return command
+
+    @contextmanager
+    def transaction(self) -> Iterator[VirtualMachine]:
+        """Batch register writes into one compiled command, issued on exit.
+
+        Staged values are compiled together, so a batch spanning adjacent
+        registers seeds the address pointer once. Writing the same register
+        twice within a batch is last-write-wins.
+
+        Write-only. Commands that produce replies must not be staged, because
+        the reply count could not then be reconciled with the batch.
+
+        Nothing is issued if the block raises.
+        """
+        if self._batch is not None:
+            raise RuntimeError("transactions do not nest")
+        self._batch = {}
+        try:
+            yield self
+        except BaseException:
+            self._batch = None
+            raise
+        staged, self._batch = self._batch, None
+        command = encode_writes(staged)
+        if command:
+            self._transport.issue(command)
+
+    # -- introspection -----------------------------------------------------
+
+    @staticmethod
+    def register_names() -> list[str]:
+        """Every register name known to the driver."""
+        return sorted(REGISTERS)

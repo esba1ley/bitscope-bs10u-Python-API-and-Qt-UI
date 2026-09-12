@@ -1,0 +1,154 @@
+"""Shared fixtures.
+
+The protocol tier runs entirely against :class:`~bitscope.transport.FakeLink`,
+including replays of byte transcripts actually recorded from a BS10U. The
+hardware tier is opt-in via ``-m hardware``.
+"""
+
+from __future__ import annotations
+
+import ast
+import pathlib
+
+import pytest
+
+from bitscope.transport import FakeLink, Transport
+from bitscope.vm import VirtualMachine
+
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+
+#: Device node for the hardware tier. Overridden with --port.
+DEFAULT_PORT = "/dev/cu.usbserial-BSVXIUHK"
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--port",
+        action="store",
+        default=DEFAULT_PORT,
+        help="serial device node for hardware-in-the-loop tests",
+    )
+
+
+class FrozenClock:
+    """A monotonic clock that runs fast, so deadlines expire without real waiting.
+
+    Each reading advances the clock by ``tick``. That matters: a real serial
+    ``read`` blocks up to its own timeout, but :class:`FakeLink` returns
+    immediately, so a deadline loop driven by a genuinely frozen clock would spin
+    forever. Use :meth:`advance` to jump the clock explicitly.
+    """
+
+    def __init__(self, start: float = 0.0, tick: float = 0.01):
+        self.now = start
+        self.tick = tick
+
+    def __call__(self) -> float:
+        value = self.now
+        self.now += self.tick
+        return value
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def parse_transcript(path: pathlib.Path) -> list[tuple[bytes, list[bytes]]]:
+    """Turn a recorded spike transcript into a :class:`FakeLink` script.
+
+    Transcript lines look like ``--> b'21@p'`` and ``<-- b'2'``. Consecutive
+    receive lines following a transmit line become that step's response chunks,
+    preserving the original fragmentation -- which is the point, since
+    fragmentation is what provoked the C-5 over-read bug.
+    """
+    script: list[tuple[bytes, list[bytes]]] = []
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("-->"):
+            script.append((ast.literal_eval(line[3:].strip()), []))
+        elif line.startswith("<--"):
+            if not script:
+                raise AssertionError(f"{path.name}: reply before any command")
+            script[-1][1].append(ast.literal_eval(line[3:].strip()))
+        else:
+            # hello_bs10u.py writes a timestamp column; tolerate it.
+            parts = line.split(None, 2)
+            if len(parts) == 3 and parts[1] in {"-->", "<--"}:
+                payload = ast.literal_eval(parts[2])
+                if parts[1] == "-->":
+                    script.append((payload, []))
+                else:
+                    script[-1][1].append(payload)
+    return script
+
+
+@pytest.fixture
+def clock() -> FrozenClock:
+    return FrozenClock()
+
+
+@pytest.fixture
+def register_read_script() -> list[tuple[bytes, list[bytes]]]:
+    """The real Phase 0b register-probe exchange, as recorded from hardware."""
+    return parse_transcript(FIXTURES / "phase0b_register_read.txt")
+
+
+@pytest.fixture
+def bench_contact_script() -> list[tuple[bytes, list[bytes]]]:
+    """The real Phase 0 reset-and-identify exchange, as recorded from hardware."""
+    return parse_transcript(FIXTURES / "phase0_bench_contact.txt")
+
+
+def vm_from_script(script, **kwargs) -> tuple[VirtualMachine, FakeLink]:
+    """Build a VirtualMachine over a scripted link."""
+    link = FakeLink(script)
+    transport = Transport(link, reset_settle=0.1, **kwargs)
+    return VirtualMachine(transport), link
+
+
+@pytest.fixture
+def port(request: pytest.FixtureRequest) -> str:
+    return request.config.getoption("--port")
+
+
+#: Values read from a freshly-attached BS10U at first contact, before anything
+#: had been written to it. ``!`` does not restore these -- see ARCHITECTURE.md --
+#: so the hardware fixture writes them back explicitly.
+#:
+#: ``TraceOption`` is absent deliberately: its power-on value was never measured,
+#: so no value can honestly be asserted for it.
+IDLE_STATE = {
+    "ClockTicks": 20,
+    "ClockScale": 1,
+    "TraceMode": 0,
+    "BufferMode": 0,
+    "DumpMode": 0,
+    "KitchenSinkA": 0,
+    "KitchenSinkB": 0,
+}
+
+
+@pytest.fixture
+def device(port: str):
+    """A VirtualMachine talking to real hardware. Hardware tier only.
+
+    Restores :data:`IDLE_STATE` before and after each test. ``reset()`` alone is
+    not enough: it resynchronises framing but leaves registers untouched, so
+    tests would otherwise leak state into one another.
+    """
+    serial = pytest.importorskip("serial")
+    from bitscope.transport import SerialLink
+
+    try:
+        link = SerialLink(port)
+    except serial.SerialException as exc:  # pragma: no cover - environment dependent
+        pytest.skip(f"no BS10U on {port}: {exc}")
+
+    vm = VirtualMachine(Transport(link))
+    vm.reset()
+    vm.set_registers(**IDLE_STATE)
+    yield vm
+    vm.reset()
+    vm.set_registers(**IDLE_STATE)
+    vm.close()

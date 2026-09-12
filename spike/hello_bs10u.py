@@ -95,12 +95,12 @@ def query_revision(ser, transcript):
     """Issue '?' and collect the echo plus any CR-terminated replies."""
     write(ser, transcript, b"?")
 
-    echo, echoed = read_for(
-        ser, transcript, ECHO_DEADLINE_S, stop_when=lambda b: len(b) >= 1
-    )
+    echo, echoed = read_for(ser, transcript, ECHO_DEADLINE_S, stop_when=lambda b: len(b) >= 1)
 
     body, _ = read_for(
-        ser, transcript, REPLY_DEADLINE_S,
+        ser,
+        transcript,
+        REPLY_DEADLINE_S,
         stop_when=lambda b: b.count(b"\r") >= 2,
     )
 

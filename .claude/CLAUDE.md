@@ -42,7 +42,16 @@ ruff check .                           # lint
 ruff format .                          # format
 
 sphinx-build -b html docs docs/_build  # docs
+
+make -C docs/uml                       # render the UML 2.0 diagrams to SVG
+make -C docs/uml check                 # verify the Graphviz PlantUML will use
 ```
+
+Diagrams are PlantUML in `docs/uml/`. **Pin Graphviz; do not trust `PATH`** --
+a miniforge `dot` can shadow the MacPorts one, PlantUML rejects it, and the
+failure is quiet: it still writes an `.svg`, containing the exception text
+instead of a diagram. The Makefile pins the binary and greps the output, so a
+broken render fails the build rather than being committed.
 
 Device presence check before any hardware test:
 
@@ -69,6 +78,9 @@ ls /dev/cu.usbserial-*
 - **Replies are framed `\r<payload>\r`.** Split the post-echo stream on `\r` and
   take field 1; field 0 is always empty. Confirmed on hardware for both `?` and
   register reads.
+- **`!` resynchronises framing; it does not clear registers.** Confirmed on
+  hardware. Use it to recover from an echo mismatch, never to obtain a known
+  device state -- write the registers you care about explicitly instead.
 - **This unit reports revision `BS001003`** (model 0010, revision 03). Upstream
   `scopething` hard-fails on anything but `BS000501`.
 - **`bitlib` is Free Pascal, not C** (FPC 2.6.2 i386-darwin, FPC 2.7.1 arm-linux).

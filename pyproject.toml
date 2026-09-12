@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bitscope"
+version = "0.1.0"
+description = "Driver for the BitScope BS10U Pocket Analyzer"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Erik S. Bailey", email = "esbailey@me.com" }]
+dependencies = ["pyserial>=3.5", "numpy>=1.24"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5", "sphinx>=7", "numpydoc>=1.6"]
+
+[tool.setuptools.packages.find]
+include = ["bitscope*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "hardware: requires a BitScope BS10U attached (deselect with -m 'not hardware')",
+]
+addopts = "-m 'not hardware'"
+
+[tool.ruff]
+line-length = 96
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"

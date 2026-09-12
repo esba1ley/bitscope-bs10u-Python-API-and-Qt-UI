@@ -94,9 +94,114 @@ doc patches that silently failed
 
 ---
 
+## 2026-09-12 — Phase 1: transport and virtual machine
+
+Delivered `bitscope/{errors,registers,transport,vm}.py` with 344 protocol tests
+and 8 hardware tests, lint and format clean. The register table was generated
+programmatically from upstream rather than transcribed, so all 72 entries are
+faithful by construction.
+
+**What the design got right.** Splitting `Link` (raw bytes) from `Transport`
+(echo discipline and framing) made the whole protocol testable with no
+instrument. `FakeLink` replays recorded transcripts *preserving their original
+chunk boundaries*, which is the detail that matters: fragmentation is what
+provoked C-5, so a fake that returned whole responses would have tested nothing.
+
+**What the bench falsified.** `!` does not clear the register file (C-8). That
+invalidated a docstring, an opcode-table row, a test and the hardware fixture's
+teardown.
+
+**A plan correction.** Phase 1's second exit criterion -- "encoder output matches
+the Phase 0 transcript byte-for-byte" -- was only half satisfiable, because
+Phase 0 recorded reads and no writes. The read path is verified against the
+recorded bytes; the write path needed a hardware round-trip instead. Worth
+noting for later phases: an exit criterion written before the evidence exists can
+quietly assume evidence that does not.
+
+**UML.** A six-diagram UML 2.0 set now lives in `docs/uml/`, rendered by
+PlantUML with a pinned Graphviz (C-11).
+
+### Commits
+
+`712c064`, `3b2de2d` Phase 0 · Phase 1 implementation and diagrams
+
+---
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-11 · PlantUML silently wrote error images instead of diagrams
+
+**Symptom.** `plantuml -tsvg` exited with a Graphviz stack trace but still
+produced a plausible-looking `.svg` of reasonable size.
+
+**Cause.** The `dot` on `PATH` came from the miniforge environment
+(Graphviz 13.1.2); PlantUML rejects it -- *"dot generates unreadable SVG file"* --
+and falls back to writing the exception text into the output file. MacPorts'
+`dot` (12.2.1) works. Exactly the shadowed-toolchain failure mode as the
+LaTeX/MacPorts rule, and equally quiet.
+
+**Lesson.** Pin the binary rather than trusting `PATH`, and make the build
+*verify its own output*: `docs/uml/Makefile` greps each rendered file for
+`data-diagram-type=` so a broken diagram fails the build instead of being
+committed. Note also that `plantuml -testdot` ignores `-graphvizdot` and
+resolves from `PATH`, so the check needs `GRAPHVIZ_DOT` exported or it will
+cheerfully test the wrong binary.
+
+**Related.** PlantUML reads `\r` in a label as a right-aligned line break, so
+byte strings containing carriage returns were silently split across lines. All
+diagrams now write a literal carriage return as `<CR>`.
+
+### C-10 · The test suite hung for two minutes
+
+**Symptom.** `pytest` never returned and was killed at the 120 s timeout.
+
+**Cause.** Production code paces its deadline loops on the assumption that
+`Link.read` *blocks* up to its own timeout -- true of pyserial, false of
+`FakeLink`, which returns instantly. Combined with a `FrozenClock` that never
+advanced, three tests span forever: the deadline could not arrive and the link
+never yielded data.
+
+**Lesson.** A test double has a timing contract as much as a data contract. The
+clock now advances on every reading, and the blocking expectation is written
+into the `Link` protocol docstring where an implementer will see it.
+
+### C-9 · Transactions concatenated commands instead of merging them
+
+**Symptom.** A batched write emitted `20@01s21@0es` where `20@01z0es` was
+expected.
+
+**Cause.** `transaction()` accumulated already-encoded *commands* and joined the
+byte strings, which is valid but defeats the entire purpose: each fragment
+re-seeds the address pointer, so batching saved nothing. The fix stages *values*
+and compiles them once on exit.
+
+**Lesson.** The failing test was right and the implementation was wrong -- which
+is the useful direction for a test to fail in. Writing the expectation from the
+stated purpose ("batch into one command") rather than from the implementation is
+what caught it.
+
+### C-8 · `!` was assumed to reset the device state
+
+**Symptom.** A hardware test wrote `ClockTicks = 4321`, issued `!`, and expected
+to read back the idle value of 20. It read 4321.
+
+**Cause.** The name. `!` resynchronises the *command interpreter and framing*;
+it does not touch the register file. Ruled out a timing artefact explicitly --
+the written value survives `!`, a one-second settle, and a second `!`.
+
+**Lesson.** This is the C-2 pattern once more: a plausible reading of a name
+taken for a property of the hardware. Registers now have to be written to a
+known state explicitly, which the hardware fixture does via `IDLE_STATE`. Note
+that `TraceOption`'s power-on value was never measured, so it is deliberately
+absent from that table rather than assumed to be zero. **Whether a USB power
+cycle restores defaults remains untested.**
+
+Two tests in the same batch were also written so they could not pass -- one
+consumed a retained buffer and then asserted the echo would still match, the
+other reached into `Transport._buffer` instead of demonstrating the behaviour
+through the public interface. Both were rewritten to assert observable effects.
 
 ### C-1 · scopething described as MIT-licensed
 

@@ -1,0 +1,51 @@
+@startuml sequence-transaction-write
+title Batched register write (UML 2.0 sequence)
+
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam sequence {
+  ParticipantBackgroundColor #F7F9FB
+  ParticipantBorderColor #33658A
+  LifeLineBorderColor #86A5BC
+}
+skinparam NoteBackgroundColor #FFF8E1
+skinparam NoteBorderColor #C8B900
+
+actor Caller
+participant "vm : VirtualMachine" as VM
+participant "tr : Transport" as TR
+participant "BS10U" as DEV
+
+Caller -> VM ++ : with vm.transaction():
+VM -> VM : _batch = {}
+
+Caller -> VM : set_registers(TraceOption=1)
+VM -> VM : _batch.update(...)
+note right of VM
+  **Values** are staged, not commands.
+  Compiling once seeds the address
+  pointer once for the whole batch.
+end note
+
+Caller -> VM : set_registers(TraceMode=0x0e)
+VM -> VM : _batch.update(...)
+
+alt#Gold #FFF5F5 block raised an exception
+  VM -> VM : _batch = None
+  VM --> Caller : re-raise; nothing issued
+else #F5FFF5 block completed
+  VM -> VM : encode_writes({TraceOption:1, TraceMode:0x0e})
+  note right of VM
+    0x20 ← 0x01, 0x21 ← 0x0e
+    adjacent, so walk rather than re-seed:
+    ""20@01z0es""
+  end note
+  VM -> TR ++ : issue(b"20@01z0es")
+  TR -> DEV : 20@01z0es
+  DEV --> TR : 20@01z0es  (echo)
+  TR -> TR : verify echo, exact length
+  return
+end
+return
+
+@enduml

@@ -1,0 +1,63 @@
+@startuml component-layers
+title BitScope driver — component structure (UML 2.0)
+
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam component {
+  BackgroundColor #F7F9FB
+  BorderColor #33658A
+}
+skinparam NoteBackgroundColor #FFF8E1
+skinparam NoteBorderColor #C8B900
+
+node "Host (macOS arm64)" {
+
+  component "Consumer\n(REPL / SciPy / future Qt GUI)" as Consumer
+
+  package "bitscope" {
+    component "scope\n<<planned, Phase 5>>" as Scope
+    component "calibrate\n<<planned, Phase 4>>" as Calibrate
+    component "capture\n<<planned, Phase 3>>" as Capture
+    component "vm" as VM
+    component "registers" as Registers
+    component "transport" as Transport
+
+    portout " " as pVM
+    VM -- pVM
+  }
+
+  component "AppleUSBFTDI\n<<in-kernel VCP>>" as FTDIDriver
+  interface "/dev/cu.usbserial-*" as DevNode
+}
+
+node "BitScope BS10U" {
+  component "FT245RL\n0403:6001" as FT245
+  component "dsPIC33FJ128GP804\nBitScope virtual machine" as DSPIC
+  component "12 KiB capture buffer" as Buffer
+}
+
+Consumer ..> Scope : traces in volts & seconds
+Scope ..> Calibrate
+Scope ..> Capture
+Calibrate ..> Capture
+Capture ..> VM : register reads/writes
+VM ..> Registers : <<use>>
+VM ..> Transport : echo-verified commands
+Transport ..> DevNode : bytes
+DevNode -- FTDIDriver
+FTDIDriver ..> FT245 : USB bulk, 64 B
+FT245 -- DSPIC
+DSPIC -- Buffer
+
+note right of Transport
+  The load-bearing seam.
+  Above: registers and semantics.
+  Below: bytes, echo and <CR> framing.
+end note
+
+note bottom of DevNode
+  No driver to install, port or sign.
+  Use /dev/cu.*, never /dev/tty.*
+end note
+
+@enduml

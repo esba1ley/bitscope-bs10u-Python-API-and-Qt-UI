@@ -1,0 +1,156 @@
+"""Echo discipline and reply framing."""
+
+from __future__ import annotations
+
+import pytest
+
+from bitscope.errors import EchoMismatchError, ReplyTimeoutError, ResetFailedError
+from bitscope.transport import FakeLink, SerialLink, Transport
+
+
+def transport(script, **kwargs):
+    return Transport(FakeLink(script), reset_settle=0.1, **kwargs)
+
+
+# -- echo -----------------------------------------------------------------
+
+
+def test_issue_accepts_a_matching_echo():
+    link = FakeLink([(b"21@p", [b"21@p"])])
+    Transport(link).issue(b"21@p")
+    assert link.writes == [b"21@p"]
+
+
+def test_issue_accepts_a_str_command():
+    link = FakeLink([(b"?", [b"?"])])
+    Transport(link).issue("?")
+    assert link.writes == [b"?"]
+
+
+def test_issue_raises_on_a_corrupted_echo():
+    with pytest.raises(EchoMismatchError) as excinfo:
+        transport([(b"21@p", [b"21XX"])]).issue(b"21@p")
+    assert excinfo.value.sent == b"21@p"
+    assert excinfo.value.received == b"21XX"
+
+
+def test_echo_read_does_not_swallow_the_reply_that_follows_it():
+    """Regression for C-5, using the exact fragmentation seen on hardware.
+
+    The device answered ``21@p`` as two chunks, ``b'2'`` then ``b'1@p\\r00\\r'``.
+    A "read at least len(cmd) bytes" loop consumes both, losing the reply.
+    """
+    link = FakeLink([(b"21@p", [b"2", b"1@p\r00\r"])])
+    tr = Transport(link)
+    tr.issue(b"21@p")
+    assert tr.read_payload() == b"00"
+
+
+def test_echo_split_one_byte_at_a_time():
+    link = FakeLink([(b"2e@p", [b"2", b"e", b"@", b"p", b"\r", b"1", b"4", b"\r"])])
+    tr = Transport(link)
+    tr.issue(b"2e@p")
+    assert tr.read_payload() == b"14"
+
+
+def test_echo_timeout_is_reported_as_a_mismatch(clock):
+    link = FakeLink([(b"?", [])])  # device says nothing at all
+    tr = Transport(link, clock=clock)
+    with pytest.raises(EchoMismatchError) as excinfo:
+        tr.issue(b"?")
+    assert excinfo.value.received == b""
+
+
+# -- reply framing --------------------------------------------------------
+
+
+def test_read_replies_is_faithful_to_the_raw_framing():
+    """The leading field of a device reply is empty; do not hide that here."""
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    tr = Transport(link)
+    tr.issue(b"?")
+    assert tr.read_replies(2) == [b"", b"BS001003"]
+
+
+def test_read_payload_applies_the_convention():
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    tr = Transport(link)
+    tr.issue(b"?")
+    assert tr.read_payload() == b"BS001003"
+
+
+def test_read_payload_rejects_a_non_empty_leading_field():
+    link = FakeLink([(b"?", [b"?junk\rBS001003\r"])])
+    tr = Transport(link)
+    tr.issue(b"?")
+    with pytest.raises(ReplyTimeoutError, match="empty leading field"):
+        tr.read_payload()
+
+
+def test_bytes_past_the_last_terminator_are_retained():
+    """A reply arriving early must survive until it is asked for."""
+    link = FakeLink([(b"?", [b"?\rBS001003\r\rextra\r"])])
+    tr = Transport(link)
+    tr.issue(b"?")
+    assert tr.read_payload() == b"BS001003"
+    # Served entirely from the retained buffer -- the link has nothing left.
+    assert tr.read_payload() == b"extra"
+
+
+def test_read_replies_times_out_rather_than_blocking(clock):
+    link = FakeLink([(b"?", [b"?"])])
+    tr = Transport(link, reply_timeout=1.0, clock=clock)
+    tr.issue(b"?")
+    clock.advance(2.0)
+    with pytest.raises(ReplyTimeoutError, match="wanted 2 replies"):
+        tr.read_replies(2)
+
+
+# -- reset ----------------------------------------------------------------
+
+
+def test_reset_succeeds_when_the_stream_ends_with_bang():
+    link = FakeLink([(b"!", [b"!"])])
+    transport_ = Transport(link, reset_settle=0.1)
+    transport_.reset()
+    assert link.writes == [b"!"]
+
+
+def test_reset_fails_when_unacknowledged(clock):
+    link = FakeLink([(b"!", [b"garbage"])])
+    tr = Transport(link, reset_settle=0.1, clock=clock)
+    with pytest.raises(ResetFailedError):
+        tr.reset()
+
+
+def test_reset_discards_buffered_input():
+    """Stale bytes must not survive a reset and corrupt the next echo."""
+    link = FakeLink(
+        [
+            (b"?", [b"?\rBS001003\rleftover"]),
+            (b"!", [b"!"]),
+            (b"?", [b"?\rBS001003\r"]),
+        ]
+    )
+    tr = Transport(link, reset_settle=0.1)
+    tr.issue(b"?")
+    tr.read_payload()
+    tr.reset()
+    tr.issue(b"?")  # would raise EchoMismatchError if b'leftover' had survived
+    assert tr.read_payload() == b"BS001003"
+
+
+# -- link -----------------------------------------------------------------
+
+
+def test_serial_link_refuses_a_tty_node():
+    """/dev/tty.* blocks on open waiting for carrier detect."""
+    with pytest.raises(ValueError, match="carrier detect"):
+        SerialLink("/dev/tty.usbserial-BSVXIUHK")
+
+
+def test_transport_closes_its_link():
+    link = FakeLink([])
+    with Transport(link):
+        pass
+    assert link.closed

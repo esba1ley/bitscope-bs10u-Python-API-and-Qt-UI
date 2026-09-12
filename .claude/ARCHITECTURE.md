@@ -1,5 +1,11 @@
 # Architecture
 
+> **Diagrams.** A UML 2.0 set lives in `docs/uml/` (component, class, two
+> sequence, state machine, activity), rendered to SVG and regenerated with
+> `make -C docs/uml`. The ASCII sketches below are a quick orientation; the
+> diagrams are the detailed view.
+
+
 ## The instrument
 
 ```
@@ -57,6 +63,10 @@ approach in Phase 2 rather than trusting any table.
 
 ## Software layering
 
+See `docs/uml/component-layers.svg` for the component view and
+`docs/uml/class-structure.svg` for the types.
+
+
 ```
   ┌──────────────────────────────────────────────────────────────┐
   │  consumers: REPL / SciPy / Matplotlib / future Qt GUI        │
@@ -97,7 +107,7 @@ elements matter: a **data register** and an **address pointer**.
 
 | Opcode | Effect |
 |---|---|
-| `!` | reset; read until the stream ends with `!` |
+| `!` | resynchronise the interpreter; read until the stream ends with `!`. Does **not** clear the register file |
 | `hh` | push hex byte into the data register |
 | `@` | load address pointer from the data register |
 | `s` | store data register at address pointer |
@@ -120,6 +130,10 @@ commands look like `7b@80s` rather than a byte-by-byte dialogue. Batching matter
 each round trip costs a USB frame.
 
 ### Echo discipline
+
+Walked through step by step in `docs/uml/sequence-register-read.svg`; the
+framing states and how to recover them are in `docs/uml/state-link-framing.svg`.
+
 
 The device echoes input. The transport writes `cmd`, reads exactly `len(cmd)`
 bytes, and asserts equality. Replies to `p` and to trace commands arrive on the
@@ -145,7 +159,11 @@ transcripts in `tests/fixtures/`.
 - **`<addr>@p` then `np` addressing works exactly as upstream encodes it**, so the
   BS10 shares the addressing idiom with the BS05.
 - **Multi-byte registers are little-endian** across the `n` walk.
-- Post-reset defaults observed: `TraceMode`, `BufferMode`, `DumpMode`,
+- **`!` does not reset the register file.** A register written to a non-default
+  value still reads that value after `!`, after a one-second settle, and after a
+  second `!`. The opcode resynchronises the command interpreter and framing only.
+  Whether a USB power cycle restores defaults is untested.
+- Idle values observed at first contact, before anything had been written: `TraceMode`, `BufferMode`, `DumpMode`,
   `KitchenSinkA`, `KitchenSinkB`, `SampleAddress` all zero; `ClockTicks` = 20;
   `ClockScale` = 1. At a 40 MHz primary clock that idles at 2 MSa/s.
 

@@ -1,0 +1,128 @@
+@startuml class-structure
+title BitScope driver — class structure (UML 2.0)
+
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam class {
+  BackgroundColor #F7F9FB
+  BorderColor #33658A
+  ArrowColor #2F4858
+}
+skinparam NoteBackgroundColor #FFF8E1
+skinparam NoteBorderColor #C8B900
+hide empty members
+
+package "bitscope" {
+
+  interface Link <<interface>> {
+    + write(data : bytes) : void
+    + read(size : int) : bytes
+    + close() : void
+  }
+  note right of Link
+    Implementations must **block up to their
+    own timeout** rather than returning
+    instantly; the deadline loops in
+    Transport are paced by this.
+  end note
+
+  class SerialLink {
+    + port : str
+    - _serial : serial.Serial
+    + {static} discover() : list<str>
+  }
+  note bottom of SerialLink
+    Rejects /dev/tty.* nodes: on macOS they
+    block on open awaiting carrier detect.
+  end note
+
+  class FakeLink {
+    - _script : list<tuple>
+    - _chunks : list<bytes>
+    + writes : list<bytes>
+    + exhausted : bool
+  }
+  note bottom of FakeLink
+    Replays recorded transcripts and
+    **preserves chunk boundaries**, which is
+    what exercises the echo-consuming path.
+  end note
+
+  class RecordingLink {
+    + transcript : list<tuple>
+    + save(path, header) : void
+  }
+
+  class Transport {
+    - _buffer : bytearray
+    - _clock : Callable
+    + issue(command : bytes) : void
+    + read_replies(count : int) : list<bytes>
+    + read_payload() : bytes
+    + reset() : void
+    + close() : void
+    - _read_exact(count, timeout) : bytes
+  }
+  note right of Transport
+    Owns the echo discipline and <CR> framing.
+    Knows nothing about registers.
+  end note
+
+  class VirtualMachine {
+    - _batch : dict | None
+    + reset() : void
+    + revision() : str
+    + get_register(name) : float
+    + set_registers(**values) : bytes
+    + transaction() : ContextManager
+    + {static} register_names() : list<str>
+  }
+
+  class Register <<(S,#DDAA00) NamedTuple>> {
+    + base : int
+    + dtype : str
+    + description : str
+    + width : int
+    + minimum_value : float
+    + maximum_value : float
+    + encode(value) : bytes
+    + decode(data) : float
+  }
+  note bottom of Register
+    Derived data (BSD-2-Clause,
+    jonathanhogg/scopething).
+    Semantics provisional for the BS10U.
+  end note
+
+  class "REGISTERS : dict<str, Register>" as REGISTERS <<constant>>
+
+  package "errors" {
+    class BitScopeError <<exception>>
+    class EchoMismatchError <<exception>>
+    class ReplyTimeoutError <<exception>>
+    class ResetFailedError <<exception>>
+    class UnknownRegisterError <<exception>>
+  }
+}
+
+Link <|.. SerialLink
+Link <|.. FakeLink
+Link <|.. RecordingLink
+
+RecordingLink o--> "1" Link : wraps >
+Transport o--> "1" Link : delegates to >
+VirtualMachine *--> "1" Transport
+VirtualMachine ..> REGISTERS : looks up >
+REGISTERS *--> "72" Register
+
+BitScopeError <|-- EchoMismatchError
+BitScopeError <|-- ReplyTimeoutError
+BitScopeError <|-- ResetFailedError
+BitScopeError <|-- UnknownRegisterError
+
+Transport ..> EchoMismatchError : <<throws>>
+Transport ..> ReplyTimeoutError : <<throws>>
+Transport ..> ResetFailedError : <<throws>>
+Register ..> UnknownRegisterError : <<throws>>
+
+@enduml

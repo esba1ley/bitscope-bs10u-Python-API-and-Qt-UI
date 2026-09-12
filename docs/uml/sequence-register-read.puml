@@ -1,0 +1,61 @@
+@startuml sequence-register-read
+title Reading a multi-byte register (UML 2.0 sequence)
+
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam sequence {
+  ParticipantBackgroundColor #F7F9FB
+  ParticipantBorderColor #33658A
+  LifeLineBorderColor #86A5BC
+}
+skinparam NoteBackgroundColor #FFF8E1
+skinparam NoteBorderColor #C8B900
+
+actor Caller
+participant "vm : VirtualMachine" as VM
+participant "tr : Transport" as TR
+participant "link : SerialLink" as LK
+participant "BS10U" as DEV
+
+Caller -> VM ++ : get_register("ClockTicks")
+VM -> VM : reg = REGISTERS["ClockTicks"]\n(base 0x2e, U16, width 2)
+
+group#Gold #FFFDF5 first byte — absolute seek
+  VM -> TR ++ : issue(b"2e@p")
+  TR -> LK : write(b"2e@p")
+  LK -> DEV : 2e@p
+  note right of DEV
+    ""2e"" load data register
+    ""@""  data register -> address pointer
+    ""p""  transmit byte at pointer
+  end note
+  DEV --> LK : b"2" ... b"e@p<CR>14<CR>"
+  note over TR
+    **Read EXACTLY 4 bytes.**
+    The reply follows with no gap; a
+    "read at least 4" loop swallows it.
+    (JOURNAL C-5)
+  end note
+  TR -> LK : read(4) → echo
+  TR -> TR : assert echo == b"2e@p"
+  return
+  VM -> TR ++ : read_payload()
+  TR -> TR : split buffer on <CR>\n→ [b"", b"14"]
+  return b"14"
+end
+
+group#Gold #FFFDF5 remaining bytes — walk the pointer
+  VM -> TR ++ : issue(b"np")
+  TR -> LK : write(b"np")
+  LK -> DEV : np
+  DEV --> LK : b"np<CR>00<CR>"
+  TR -> TR : read exactly 2, verify echo
+  return
+  VM -> TR ++ : read_payload()
+  return b"00"
+end
+
+VM -> VM : reg.decode(b"\x14\x00")\nlittle-endian → 20
+return 20
+
+@enduml
