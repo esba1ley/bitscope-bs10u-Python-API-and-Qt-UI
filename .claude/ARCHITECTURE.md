@@ -714,3 +714,21 @@ selectable 9.96 V the device cannot reach --- see `JOURNAL.md` C-15.
 **Measured end to end**, 2026-09-13: 67 captures with no errors while changing
 waveform, timebase, window, trigger position and channel count mid-run.
 
+## Stopping the waveform generator
+
+`start_waveform` programs the clock generator (`Cmd = 2`, then `Z`) and then
+enables the output (`KitchenSinkB.WaveformGeneratorEnable`, then `U`). Both
+must be undone. Clearing `KitchenSinkB` alone leaves the clock generator
+clocking the buffer out to the pin, and the output continues at **full
+amplitude** --- measured 3.298 V peak-to-peak, unchanged, before and after.
+
+`Cmd = 2` runs the clock generator; every other command vector tried (0, 1, 3,
+4, 5) halts it. `stop_waveform` writes `Cmd = 0` with `Z` before clearing the
+enable.
+
+This matters beyond a tidy shutdown, because **register state survives a host
+disconnect**. A generator left running keeps running into the next session,
+where a fresh `Scope` reports `generator_running == False` and a GUI shows its
+own defaults. Anything that displays generator state must write that state on
+open rather than assume it. See `JOURNAL.md` C-17.
+

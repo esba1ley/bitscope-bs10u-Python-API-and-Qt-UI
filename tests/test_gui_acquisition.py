@@ -9,6 +9,7 @@ the driver can talk to hardware --- that is the hardware tier's job.
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +22,7 @@ from bitscope.gui.acquisition import (
     AcquisitionController,
     AcquisitionSettings,
     AcquisitionWorker,
+    GeneratorSettings,
 )
 
 pytestmark = pytest.mark.gui
@@ -69,6 +71,8 @@ class FakeScope:
         self.built_on_qthread = QThread.currentThread()
         self.captured_on: list[int] = []
         self.calls: list[dict] = []
+        self.generator_calls: list[dict] = []
+        self.generator_stops = 0
         self.closed_on: int | None = None
         self.revision = "BS001003"
         self.port = "/dev/fake"
@@ -83,6 +87,13 @@ class FakeScope:
             self._failures -= 1
             raise BitScopeError("synthetic capture failure")
         return FakeTraceSet(kwargs.get("channels", self._channels), self._triggered)
+
+    def generate(self, frequency_hz, **kwargs):
+        self.generator_calls.append({"frequency_hz": frequency_hz, **kwargs})
+        return SimpleNamespace(actual_frequency_hz=frequency_hz)
+
+    def stop_generator(self):
+        self.generator_stops += 1
 
     def close(self):
         self.closed_on = threading.get_ident()
@@ -139,6 +150,20 @@ def test_opening_reports_what_the_controls_need(harness, qtbot):
     assert info.widest_window_v == (-5.22, 8.03)
     assert info.volts_are_absolute is False
     assert info.seconds_are_absolute is False
+
+
+def test_opening_imposes_the_generator_state_rather_than_assuming_it(harness):
+    """Register state survives a host reconnect, so "off" has to be written.
+
+    Reported from the bench: the application came up showing "Output off" with
+    the shape control reading "Sine", while the device drove the triangle wave
+    a previous session had commanded. See JOURNAL C-17.
+    """
+    _controller, scope = harness()
+    assert scope.generator_stops == 1, (
+        "opening did not impose a generator state; the panel would show "
+        "whatever it defaults to while the device does whatever it was last told"
+    )
 
 
 def test_the_scope_is_built_on_the_worker_thread_not_the_caller_s(harness):
@@ -264,6 +289,43 @@ def test_the_worker_lives_on_its_own_thread(controllers):
     controller = controllers(FakeScope)
     assert controller.worker.thread() is controller.thread
     assert controller.worker.thread() is not QThread.currentThread()
+
+
+class TestGeneratorControl:
+    """Driving the AWG, which shares the instrument with capture."""
+
+    def test_enabling_passes_the_shape_and_range_through(self, harness, qtbot):
+        from bitscope.generator import Waveform
+
+        controller, scope = harness()
+        wanted = GeneratorSettings(
+            enabled=True,
+            frequency_hz=2500.0,
+            waveform=Waveform.SQUARE,
+            low_v=0.5,
+            high_v=2.5,
+        )
+        with qtbot.waitSignal(controller.worker.generatorChanged, timeout=5000):
+            controller.set_generator(wanted)
+        call = scope.generator_calls[-1]
+        assert call["frequency_hz"] == 2500.0
+        assert call["waveform"] is Waveform.SQUARE
+        assert (call["low_v"], call["high_v"]) == (0.5, 2.5)
+
+    def test_the_frequency_reported_back_is_the_device_s(self, harness, qtbot):
+        controller, _scope = harness()
+        with qtbot.waitSignal(controller.worker.generatorChanged, timeout=5000) as blocker:
+            controller.set_generator(GeneratorSettings(enabled=True, frequency_hz=1234.0))
+        assert blocker.args[0].frequency_hz == 1234.0
+        assert blocker.args[0].enabled is True
+
+    def test_disabling_stops_the_generator(self, harness, qtbot):
+        controller, scope = harness()
+        before = scope.generator_stops
+        with qtbot.waitSignal(controller.worker.generatorChanged, timeout=5000) as blocker:
+            controller.set_generator(GeneratorSettings(enabled=False))
+        assert scope.generator_stops == before + 1
+        assert blocker.args[0].enabled is False
 
 
 class TestSettings:

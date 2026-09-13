@@ -55,6 +55,44 @@ def test_the_instrument_opens_on_the_worker_thread(live):
     assert controller.thread.isRunning()
 
 
+def test_opening_imposes_the_generator_state_rather_than_assuming_it(
+    qtbot, port, loopback_channel
+):
+    """A previous session can leave the generator running; the panel would lie.
+
+    Register state is volatile RAM that survives a host reconnect. Reported
+    from the bench: a square wave on channel A with the output switched off and
+    the shape control reading "Sine". See JOURNAL C-17.
+    """
+    import numpy as np
+
+    from bitscope.scope import Scope
+
+    # Leave the instrument generating, the way a previous session would.
+    leaver = Scope(port) if port else Scope.discover()
+    leaver.generate(1000.0)
+    leaver.vm.close()  # close the link WITHOUT stopping the generator
+
+    settings = AcquisitionSettings(
+        channels=(loopback_channel,), duration_s=4e-3, samples=1000, timeout_s=0.1
+    )
+    controller = AcquisitionController(AcquisitionWorker(port=port, settings=settings))
+    try:
+        with qtbot.waitSignal(controller.worker.opened, timeout=10000):
+            controller.start()
+        with qtbot.waitSignal(controller.worker.traceReady, timeout=10000) as blocker:
+            controller.single()
+        trace = blocker.args[0][loopback_channel]
+        assert trace.peak_to_peak_v < 0.1, (
+            f"{trace.peak_to_peak_v:.3f} V p-p on the jumpered channel: the "
+            "generator was left running by the previous session and this one "
+            "did not impose its own state"
+        )
+        assert np.ptp(trace.counts) < 6553, "still generating"
+    finally:
+        controller.shutdown()
+
+
 def test_a_single_capture_comes_back_through_the_signal(live, qtbot):
     controller, _ = live
     with qtbot.waitSignal(controller.worker.traceReady, timeout=10000) as blocker:

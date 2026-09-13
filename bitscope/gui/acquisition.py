@@ -310,6 +310,15 @@ class AcquisitionWorker(QObject):
             # the stack. Both are crashes, and neither looks like one.
             self._teardown.start()
             return
+        # Impose the generator state this session claims, rather than assuming
+        # it. Register state is volatile RAM that survives a host reconnect --
+        # only a USB power cycle clears it -- so a previous session can leave
+        # the generator driving a waveform while the panel reads "Output off".
+        # Reported from the bench: a square wave appeared on channel A with the
+        # generator switched off and the shape control reading "Sine". This is
+        # the same rule the driver states for registers generally (JOURNAL
+        # C-8): never infer a known state, write it.
+        self.set_generator(self._generator)
         self.opened.emit(
             InstrumentInfo(
                 revision=self._scope.revision,

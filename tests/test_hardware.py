@@ -604,8 +604,55 @@ def test_the_scope_reports_both_axes_as_untraceable(scope, loopback_channel):
     assert trace.seconds_are_absolute is False
 
 
-def test_closing_stops_the_generator(port):
-    """A pin must not be left driven after the instrument is closed."""
+def test_stopping_the_generator_silences_the_pin(device, loopback_channel):
+    """Measure the pin, do not trust the flag.
+
+    ``stop_waveform`` cleared ``KitchenSinkB`` and called ``U``, and for a long
+    time nothing checked what that achieved: the clock generator kept clocking
+    the buffer out and the output continued at full amplitude. Every test
+    asserted the driver's own bookkeeping instead of the signal. See JOURNAL
+    C-17.
+    """
+    from bitscope.generator import start_waveform, stop_waveform
+
+    start_waveform(device, 1000.0)
+    try:
+        loud = _grab(device, loopback_channel)
+        span = max(loud.samples) - min(loud.samples)
+        assert span > loud.full_scale * 0.05, "the generator never started"
+    finally:
+        stop_waveform(device)
+
+    quiet = _grab(device, loopback_channel)
+    span = max(quiet.samples) - min(quiet.samples)
+    assert span < loud.full_scale * 0.01, (
+        f"the pin is still driven after stop_waveform: {span} counts "
+        f"peak-to-peak against {max(loud.samples) - min(loud.samples)} while running"
+    )
+
+
+def test_the_generator_can_be_restarted_after_being_stopped(device, loopback_channel):
+    """Whatever stops the generator must not leave it unable to start again."""
+    from bitscope.generator import start_waveform, stop_waveform
+
+    start_waveform(device, 1000.0)
+    stop_waveform(device)
+    start_waveform(device, 2000.0)
+    try:
+        again = _grab(device, loopback_channel)
+        span = max(again.samples) - min(again.samples)
+        assert span > again.full_scale * 0.05, "the generator did not restart"
+    finally:
+        stop_waveform(device)
+
+
+def test_closing_stops_the_generator(port, loopback_channel):
+    """A pin must not be left driven after the instrument is closed.
+
+    Reopening to measure, rather than believing ``generator_running``: register
+    state is volatile RAM that survives the host disconnect, so a pin left
+    driven stays driven into the next session.
+    """
     from bitscope.scope import Scope
 
     instrument = Scope(port)
@@ -613,6 +660,18 @@ def test_closing_stops_the_generator(port):
     assert instrument.generator_running
     instrument.close()
     assert not instrument.generator_running
+
+    reopened = Scope(port)
+    try:
+        trace = reopened.capture(
+            channels=(loopback_channel,), duration_s=4e-3, samples=1000, volts=(-1.0, 4.5)
+        )[loopback_channel]
+        assert trace.peak_to_peak_v < 0.1, (
+            f"{trace.peak_to_peak_v:.3f} V p-p still on the pin in a new session; "
+            "closing did not actually stop the generator"
+        )
+    finally:
+        reopened.close()
 
 
 def test_the_context_manager_closes(port, loopback_channel):
