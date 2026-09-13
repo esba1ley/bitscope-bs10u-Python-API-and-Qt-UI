@@ -514,6 +514,39 @@ data is *consistent* with the BS10 sharing the BS05 analog scale and cannot
 establish a difference either way. Both are `PROVISIONAL`; one known DC source
 closes it.
 
+### Throughput, measured
+
+Established before designing the GUI, because the interaction model depends on
+it (`spike/measure_throughput.py`):
+
+| | before the fix | after |
+|---|---|---|
+| per-exchange latency | 112 ms | **16 ms** |
+| capture, 1000 samples | 330 ms | **133 ms** |
+| capture rate | 3.0 /s | **7.5 /s** |
+| both channels, 1000 samples | --- | 229 ms (4.4 /s) |
+
+**Capture time is almost independent of sample count.** 100 samples and 4000
+samples both take about 130 ms. Data transfer is effectively free; the cost is
+entirely per-exchange, and a capture is about eight exchanges.
+
+**The 7x gain was a bug in this driver, not a hardware limit.**
+`Transport.read_replies` asked the link for a fixed 64 bytes. A reply is around
+ten, so every exchange waited out the whole `pyserial` timeout for bytes that
+were never coming. Latency tracked the timeout exactly --- 200 ms gave 208,
+100 gave 112, 50 gave 64 --- until it floored at 16 ms. Reads are now sized to
+`Link.in_waiting`.
+
+**The remaining 16 ms floor is the FTDI latency timer**, the interval the
+bridge waits before flushing a short packet. It is not adjustable through
+`pyserial`, and macOS's in-kernel `AppleUSBFTDI` may not expose it at all. With
+about eight exchanges per capture it sets the ceiling near 7.5 captures per
+second.
+
+**The next lever is fewer exchanges, not faster ones.** The VM accepts
+concatenated opcodes, so sequences such as the register writes followed by
+`>`, `U` and `D` could be issued as one string rather than four.
+
 ### Register map
 
 ~70 registers, grouped:

@@ -10,7 +10,9 @@ from bitscope.errors import (
     ResetFailedError,
     UnsafeCommandError,
 )
-from bitscope.transport import FakeLink, SerialLink, Transport
+from bitscope.transport import FakeLink, RecordingLink, SerialLink, Transport
+
+from .conftest import FrozenClock
 
 
 def transport(script, **kwargs):
@@ -204,3 +206,36 @@ def test_the_encoder_cannot_emit_a_destructive_opcode():
     for name, reg in REGISTERS.items():
         for probe in (0, reg.maximum_value, reg.minimum_value):
             assert b"w" not in encode_writes({name: probe}), name
+
+
+# -- read sizing ----------------------------------------------------------
+
+
+def test_replies_are_read_without_waiting_for_bytes_that_never_come():
+    """Regression for a 7x capture-rate bug.
+
+    ``read_replies`` used to request a fixed 64 bytes. A reply is around ten,
+    so the link waited out its entire timeout every single exchange -- measured
+    at 112 ms against a 100 ms timeout, where the hardware floor is 16 ms.
+    Sizing the read to ``in_waiting`` fixed it.
+    """
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    tr = Transport(link, clock=FrozenClock(tick=0.001))
+    tr.issue(b"?")
+    assert tr.read_payload() == b"BS001003"
+
+
+def test_links_report_what_is_readable():
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    assert link.in_waiting == 0
+    link.write(b"?")
+    assert link.in_waiting == len(b"?\rBS001003\r")
+    link.read(1)
+    assert link.in_waiting == len(b"\rBS001003\r")
+
+
+def test_a_recording_link_passes_through_what_is_readable():
+    inner = FakeLink([(b"?", [b"?\r"])])
+    outer = RecordingLink(inner)
+    outer.write(b"?")
+    assert outer.in_waiting == inner.in_waiting == 2

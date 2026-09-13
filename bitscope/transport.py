@@ -69,6 +69,17 @@ class Link(Protocol):
     def close(self) -> None:
         """Release the underlying resource."""
 
+    @property
+    def in_waiting(self) -> int:
+        """Bytes readable right now without blocking.
+
+        Lets a caller size a read to what has actually arrived. Asking for more
+        than that makes :meth:`read` wait out its whole timeout for bytes that
+        are not coming --- which cost this driver a factor of seven in capture
+        rate before it was measured.
+        """
+        return 0
+
 
 class SerialLink:
     """A :class:`~bitscope.transport.Link` backed by a serial port.
@@ -134,6 +145,11 @@ class SerialLink:
     def close(self) -> None:
         """Close the serial port."""
         self._serial.close()
+
+    @property
+    def in_waiting(self) -> int:
+        """Bytes sitting in the driver's receive buffer."""
+        return int(self._serial.in_waiting)
 
 
 class FakeLink:
@@ -210,6 +226,11 @@ class FakeLink:
         self.closed = True
 
     @property
+    def in_waiting(self) -> int:
+        """Bytes queued in the scripted response."""
+        return sum(len(chunk) for chunk in self._chunks)
+
+    @property
     def exhausted(self) -> bool:
         """True when every scripted step has been consumed."""
         return self._step == len(self._script) and not self._chunks
@@ -265,6 +286,11 @@ class RecordingLink:
     def close(self) -> None:
         """Close the wrapped link."""
         self._inner.close()
+
+    @property
+    def in_waiting(self) -> int:
+        """Bytes readable from the wrapped link."""
+        return self._inner.in_waiting
 
     def save(self, path, header: str = "") -> None:
         r"""Write the transcript in the spike format, replayable by the tests.
@@ -385,7 +411,11 @@ class Transport:
                     f"wanted {count} repl{'y' if count == 1 else 'ies'}, "
                     f"got {len(replies)}; buffered {bytes(self._buffer)!r}"
                 )
-            self._buffer += self._link.read(64)
+            # Read only what has arrived. Asking for a fixed 64 bytes makes the
+            # link wait out its entire timeout for bytes that will never come:
+            # measured at 112 ms per exchange against a 100 ms timeout, versus
+            # a 16 ms floor set by the FTDI latency timer.
+            self._buffer += self._link.read(max(1, self._link.in_waiting))
         return replies
 
     def read_payload(self) -> bytes:
