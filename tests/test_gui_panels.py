@@ -64,6 +64,60 @@ def generator(qtbot):
     return panel
 
 
+class TestClickTargets:
+    """Every toggle must respond to a click where it looks clickable.
+
+    Reported from the bench: the generator's "On" control did nothing. It was a
+    QCheckBox, which accepts clicks only within ``SE_CheckBoxClickRect`` --- its
+    indicator and text --- while a QFormLayout stretches the field widget across
+    the whole row. Some 160 of its 190 pixels looked like the control and
+    silently swallowed clicks.
+
+    ``setChecked()`` cannot catch this: it bypasses hit testing entirely, which
+    is why every existing test passed against the bug. These use real mouse
+    events at the widget's centre.
+    """
+
+    @staticmethod
+    def _click(widget):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.mouseClick(widget, Qt.MouseButton.LeftButton)
+
+    def test_the_generator_output_toggles_when_clicked(self, generator, qtbot):
+        generator.show()
+        qtbot.waitExposed(generator)
+        self._click(generator.enabled)
+        assert generator.enabled.isChecked(), (
+            "a click at the centre of the output control did nothing"
+        )
+        assert generator.settings().enabled is True
+
+    @pytest.mark.parametrize("name", ["falling", "auto"])
+    def test_the_trigger_toggles_respond_to_a_click(self, trigger, qtbot, name):
+        trigger.show()
+        qtbot.waitExposed(trigger)
+        box = getattr(trigger, name)
+        before = box.isChecked()
+        self._click(box)
+        assert box.isChecked() is not before, f"clicking {name} at its centre did nothing"
+
+    def test_enabling_a_channel_by_clicking_works(self, channels, qtbot):
+        channels.show()
+        qtbot.waitExposed(channels)
+        self._click(channels.channel_b)
+        assert channels.channels == ("A", "B"), "clicking B at its centre did nothing"
+
+    def test_disabling_a_channel_by_clicking_works(self, channels, qtbot):
+        """Channel A can only be switched off while B is on, so enable B first."""
+        channels.show()
+        qtbot.waitExposed(channels)
+        channels.channel_b.setChecked(True)
+        self._click(channels.channel_a)
+        assert channels.channels == ("B",), "clicking A at its centre did nothing"
+
+
 class TestTimebase:
     """Window and sample count."""
 

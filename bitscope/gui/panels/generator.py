@@ -10,13 +10,13 @@ from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QPushButton,
 )
 
 from bitscope.generator import Waveform
@@ -48,8 +48,14 @@ class GeneratorPanel(QGroupBox):
     def __init__(self, parent=None):
         super().__init__("Generator", parent)
 
-        self.enabled = QCheckBox("On")
-        self.enabled.toggled.connect(self._emit)
+        # A checkable button, not a check box. QCheckBox accepts clicks only
+        # inside SE_CheckBoxClickRect -- its indicator and text -- but a form
+        # layout stretches the field widget across the row, leaving most of
+        # what looks like the control dead to the mouse. A QPushButton takes a
+        # click anywhere on its surface.
+        self.enabled = QPushButton("Output off")
+        self.enabled.setCheckable(True)
+        self.enabled.toggled.connect(self._on_toggled)
 
         self.waveform = QComboBox()
         for shape in Waveform:
@@ -85,7 +91,7 @@ class GeneratorPanel(QGroupBox):
         self.actual.setToolTip("The frequency the device settled on")
 
         layout = QFormLayout(self)
-        layout.addRow("Output", self.enabled)
+        layout.addRow(self.enabled)
         layout.addRow("Shape", self.waveform)
         layout.addRow("Frequency", self.frequency_hz)
         layout.addRow("Range", amplitude)
@@ -123,6 +129,10 @@ class GeneratorPanel(QGroupBox):
         self.actual.setText(text)
 
     # -- internals ---------------------------------------------------------
+
+    def _on_toggled(self, checked: bool) -> None:
+        self.enabled.setText("Output on" if checked else "Output off")
+        self._emit()
 
     def _emit(self) -> None:
         if self.high_v.value() <= self.low_v.value():

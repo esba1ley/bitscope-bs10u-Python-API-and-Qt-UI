@@ -52,6 +52,15 @@ than sent to the driver.
 
 .. note::
 
+   Controls that a user actuates are tested with real mouse events, not with
+   ``setChecked()``. The generator's output control was originally a
+   ``QCheckBox``, which accepts clicks only within its indicator and text while
+   a form layout stretches it across the row --- so most of what looked like
+   the control was dead. Every test passed, because every test set the state
+   rather than clicking it. See ``.claude/JOURNAL.md`` C-16.
+
+.. note::
+
    Limits that come from the instrument are rounded **inwards** to the
    precision the control displays. A spin box showing two decimals rounds its
    range to the nearest hundredth, so a true limit of 9.9555 V would become a

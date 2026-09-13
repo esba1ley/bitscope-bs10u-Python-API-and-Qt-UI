@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
+    QSizePolicy,
     QSlider,
 )
 
@@ -69,6 +70,13 @@ class TriggerPanel(QGroupBox):
             "this off means a run that never triggers cannot be stopped."
         )
         self.auto.toggled.connect(self.changed)
+
+        # A QCheckBox only accepts clicks within its indicator and text, but a
+        # form layout would stretch it across the whole row -- so the rest of
+        # the row looks like part of the control and silently ignores clicks.
+        # Let each box hug its contents instead.
+        for box in (self.falling, self.auto):
+            box.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
 
         layout = QFormLayout(self)
         layout.addRow("Source", self.source)
