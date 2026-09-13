@@ -53,13 +53,8 @@ def docs_phases() -> dict[int, tuple[str, str]]:
     """Return ``{number: (title, state)}`` from the published status page."""
     text = STATUS.read_text()
     table = text[text.index(".. list-table::") :]
-    rows = re.findall(
-        r"\* - (\d+)\n     - (.+?)\n     - (.+?)(?=\n   \* -|\n\n)", table, re.S
-    )
-    return {
-        int(number): (title.strip(), _state_from(state))
-        for number, title, state in rows
-    }
+    rows = re.findall(r"\* - (\d+)\n     - (.+?)\n     - (.+?)(?=\n   \* -|\n\n)", table, re.S)
+    return {int(number): (title.strip(), _state_from(state)) for number, title, state in rows}
 
 
 def test_the_plan_declares_at_least_one_phase():
