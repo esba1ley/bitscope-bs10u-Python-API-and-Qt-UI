@@ -470,6 +470,14 @@ on a run of dual captures. A minimal warm-up capture also works but is *slower*
 (291 ms against 105 ms for a full one), so there is nothing to gain by shrinking
 it.
 
+**Confirmed on the other channel.** The jumper was moved to B and the whole
+thing re-run, including an A/B control that bypasses the fix by calling
+`_capture_once` directly: 7/30 swapped bypassed, 0/30 with the fix active,
+against 8/30 and 0/30 measured on A. So the fault is channel-independent, and
+moving the jumper did not coincidentally hide it --- the fix is what changed the
+outcome. The full hardware tier passes on either channel
+(`--loopback-channel=B`).
+
 **Status.** Fixed. The hardware test that reproduced it now passes and stays in
 the suite as a regression guard, still with the single-channel capture that
 provokes the fault --- without it the test would pass even against the bug.
