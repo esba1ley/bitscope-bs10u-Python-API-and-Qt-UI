@@ -40,7 +40,8 @@ See `.claude/PLAN.md` for the phases and their exit criteria.
 pip install -e ".[dev]"
 ```
 
-Requires Python 3.11+ and `pyserial`. Tested against 3.11, 3.12 and 3.13.
+Requires Python 3.11+, `pyserial` and `numpy`. The suite is green on 3.11,
+3.12 and 3.13, hardware tier included.
 
 ## Use
 

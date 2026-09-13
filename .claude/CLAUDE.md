@@ -29,8 +29,11 @@ output.
 ## Commands
 
 ```sh
-# Environment: miniforge, Python 3.12 (the host's current env is `esb312`).
-# Compatibility matrix per global rules: test against 3.11 and 3.13 as well.
+# Environment: miniforge. Dedicated envs exist for the whole matrix:
+#   esb311 (3.11.16)   esb312 (3.12.12, default)   esb313 (3.13.7)
+# All three carry pytest, numpy and pyserial. Run the matrix before a release:
+#   for e in esb311 esb312 esb313; do
+#     ~/miniforge3/envs/$e/bin/python3 -m pytest -q; done
 
 pytest -q                              # full suite
 pytest -q tests/test_vm.py             # one file

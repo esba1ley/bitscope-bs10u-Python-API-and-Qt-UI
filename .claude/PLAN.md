@@ -304,12 +304,20 @@ The time axis is zeroed at the trigger, so pre-trigger samples are negative.
 `Scope(vm=...)` accepts an injected virtual machine, which keeps the API
 testable against a fake transport rather than requiring hardware.
 
-**Criterion 2 partially met.** Docs and lint are clean, and the suite is green
-on 3.12. The **compatibility matrix is not done**: no 3.11 interpreter exists on
-this host, and neither 3.13 environment has `numpy` or `pyserial`. All modules
-compile under 3.13, which is a weak signal, not a passing suite. Note that
-`numpy` is now a hard import dependency of the package root via `scope.py`, so
-even the protocol-only tests need it.
+**Criterion 2 met.** Docs and lint are clean, and the full compatibility matrix
+is green in dedicated environments:
+
+| Environment | Python | Protocol tier | Hardware tier |
+|---|---|---|---|
+| `esb311` | 3.11.16 | 486 passed | 45 passed |
+| `esb312` | 3.12.12 | 486 passed | 45 passed |
+| `esb313` | 3.13.7 | 486 passed | 45 passed |
+
+The hardware tier was run on the oldest and newest interpreters as well as the
+default, since the serial and numpy paths are where a version difference would
+actually show. Note that `numpy` is now a hard import dependency of the package
+root via `scope.py`, so even the protocol-only tests need it --- relevant when
+setting up any further environment.
 
 **Criterion 3 not met, and deliberately so.** `v1.0.0` is not tagged. Two axes
 remain self-consistent but untraceable --- `volts_are_absolute` and
