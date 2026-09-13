@@ -140,3 +140,28 @@ def test_enum_values_match_the_inherited_table():
     assert TraceStatus.Wait == 2
     assert KitchenSinkA.ChannelAComparatorEnable == 0x80
     assert KitchenSinkB.WaveformGeneratorEnable == 0x40
+
+
+# -- channel selection ----------------------------------------------------
+
+
+def test_two_analog_channels_need_a_dual_capable_mode():
+    plan = plan_capture(MODEL, period_s=1e-3, nsamples=1000, analog_channels=2)
+    assert plan.mode.analog_channels == 2
+    assert plan.mode.buffer_mode in (
+        BufferMode.Chop,
+        BufferMode.ChopDual,
+        BufferMode.MacroChop,
+    )
+
+
+def test_dual_channel_sample_counts_are_even():
+    """The two channels interleave, so an odd total cannot be split."""
+    plan = plan_capture(MODEL, period_s=1e-3, nsamples=999, analog_channels=2)
+    assert plan.nsamples % 2 == 0
+
+
+def test_single_and_dual_modes_are_both_available():
+    singles = [m for m in CAPTURE_MODES if m.analog_channels == 1]
+    duals = [m for m in CAPTURE_MODES if m.analog_channels == 2]
+    assert singles and duals

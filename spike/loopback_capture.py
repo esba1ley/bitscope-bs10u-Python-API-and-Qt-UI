@@ -34,7 +34,7 @@ def main(argv=None):
         print(f"           clock={plan.clock} size={plan.size} nwaves={plan.nwaves}")
 
         try:
-            result = capture(
+            grabbed = capture(
                 vm,
                 period_s=args.period,
                 nsamples=args.nsamples,
@@ -46,6 +46,7 @@ def main(argv=None):
         finally:
             stop_waveform(vm)
 
+        result = grabbed["A"]
         lo, hi = min(result.samples), max(result.samples)
         print(
             f"\ncapture  : {len(result)} samples, {result.sample_width}-byte, "

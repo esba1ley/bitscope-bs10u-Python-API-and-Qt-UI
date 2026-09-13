@@ -132,7 +132,8 @@ def loopback(device):
         stop_waveform(device)
 
 
-def _grab(device, **kwargs):
+def _grab_set(device, **kwargs):
+    """Capture and return the whole CaptureSet."""
     from bitscope.capture import capture
 
     params = {
@@ -145,6 +146,11 @@ def _grab(device, **kwargs):
     }
     params.update(kwargs)
     return capture(device, **params)
+
+
+def _grab(device, channel="A", **kwargs):
+    """Capture and return one channel's trace."""
+    return _grab_set(device, **kwargs)[channel]
 
 
 def test_capture_returns_the_requested_sample_count(device, loopback):
@@ -206,3 +212,31 @@ def test_repeat_captures_agree(device, loopback):
     assert len(first) == len(second)
     correlation = np.corrcoef(first, second)[0, 1]
     assert correlation > 0.9
+
+
+def test_capture_rejects_an_unknown_channel(device):
+    from bitscope.capture import capture
+
+    with pytest.raises(ValueError, match="channels must be from"):
+        capture(device, channels=("C",))
+
+
+def test_capture_rejects_a_trigger_on_an_uncaptured_channel(device):
+    from bitscope.capture import capture
+
+    with pytest.raises(ValueError, match="not among captured channels"):
+        capture(device, channels=("A",), trigger="B")
+
+
+def test_capture_rejects_duplicate_channels(device):
+    from bitscope.capture import capture
+
+    with pytest.raises(ValueError, match="duplicate channel"):
+        capture(device, channels=("A", "A"))
+
+
+def test_a_capture_set_reports_its_channels(device, loopback):
+    result = _grab_set(device, channels=("A",))
+    assert result.channels == ["A"]
+    assert len(result) == 1
+    assert result["A"] is result["a"]

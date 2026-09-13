@@ -93,7 +93,7 @@ def main(argv=None):
             stop_waveform(vm)
     finally:
         vm.close()
-    result, repeat = grabs
+    result, repeat = (g["A"] for g in grabs)
 
     measured = np.asarray(result.samples, dtype=float)
     rate = result.sample_rate_sa_per_s

@@ -23,6 +23,7 @@ from that same clock and cannot settle it.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import TYPE_CHECKING
@@ -259,6 +260,42 @@ class Capture:
         return (1 << (8 * self.sample_width)) - 1
 
 
+@dataclass(frozen=True)
+class CaptureSet:
+    """Captures from one or more channels, acquired together.
+
+    Parameters
+    ----------
+    traces : dict of str to Capture
+        Per-channel results, keyed ``"A"`` / ``"B"``.
+    cause : TraceStatus
+        Why the trace stopped. Shared by every channel in the set.
+    plan : CapturePlan
+        The configuration used.
+    """
+
+    traces: dict[str, Capture]
+    cause: TraceStatus
+    plan: CapturePlan
+
+    def __getitem__(self, channel: str) -> Capture:
+        """Return one channel's capture."""
+        return self.traces[channel.upper()]
+
+    def __iter__(self):
+        """Iterate channel names."""
+        return iter(self.traces)
+
+    def __len__(self) -> int:
+        """Return the number of channels captured."""
+        return len(self.traces)
+
+    @property
+    def channels(self) -> list[str]:
+        """Channel names present, in order."""
+        return sorted(self.traces)
+
+
 def plan_capture(
     model: DeviceModel,
     period_s: float,
@@ -386,8 +423,10 @@ def decode_samples(data: bytes, sample_width: int) -> list[int]:
 
 def capture(
     vm: VirtualMachine,
+    channels: Sequence[str] = ("A",),
     period_s: float = 1e-3,
     nsamples: int = 1000,
+    trigger: str | None = None,
     trigger_level: float = 0.5,
     trigger_falling: bool = False,
     trigger_position: float = 0.25,
@@ -395,17 +434,23 @@ def capture(
     converter_lo: float | None = None,
     converter_hi: float | None = None,
     awg_running: bool = False,
-) -> Capture:
+) -> CaptureSet:
     """Run one triggered capture on channel A and return raw counts.
 
     Parameters
     ----------
     vm : VirtualMachine
         A connected virtual machine.
+    channels : sequence of str
+        Analog channels to capture: ``("A",)``, ``("B",)`` or ``("A", "B")``.
+        Capturing both halves the samples available to each, because they share
+        one buffer.
     period_s : float
         Requested capture window in seconds.
     nsamples : int
         Requested sample count.
+    trigger : str, optional
+        Channel to trigger on. Defaults to the first captured channel.
     trigger_level : float
         Comparator threshold as a fraction of full scale, 0 to 1.
     trigger_falling : bool
@@ -423,15 +468,28 @@ def capture(
 
     Returns
     -------
-    Capture
-        Raw counts plus the configuration that produced them.
+    CaptureSet
+        Raw counts per channel, plus the configuration that produced them.
     """
+    requested = [c.upper() for c in channels]
+    if not requested or any(c not in ("A", "B") for c in requested):
+        raise ValueError(f"channels must be from 'A', 'B'; got {list(channels)!r}")
+    if len(set(requested)) != len(requested):
+        raise ValueError(f"duplicate channel in {list(channels)!r}")
+    requested.sort()
+
+    trigger_channel = (trigger or requested[0]).upper()
+    if trigger_channel not in requested:
+        raise ValueError(
+            f"trigger channel {trigger_channel!r} is not among captured channels {requested!r}"
+        )
+
     model = vm.model()
     plan = plan_capture(
         model,
         period_s=period_s,
         nsamples=nsamples,
-        analog_channels=1,
+        analog_channels=len(requested),
         trigger_position=trigger_position,
     )
 
@@ -440,9 +498,18 @@ def capture(
     if converter_hi is None:
         converter_hi = model.get("converter_hi_power_on", 0.924224853515625)
 
-    spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceA
+    if trigger_channel == "A":
+        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceA
+        trigger_logic = 0x80
+        kitchen_a = KitchenSinkA.ChannelAComparatorEnable
+    else:
+        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceB
+        trigger_logic = 0x40
+        kitchen_a = KitchenSinkA.ChannelBComparatorEnable
     if trigger_falling:
         spock |= SpockOption.TriggerInvert
+
+    analog_enable = sum(1 << (ord(c) - ord("A")) for c in requested)
 
     kitchen_b = KitchenSinkB.AnalogFilterEnable
     if awg_running:
@@ -474,8 +541,8 @@ def capture(
             ClockTicks=plan.clock_ticks,
             ClockScale=plan.clock_scale,
             TriggerLevel=trigger_level,
-            TriggerLogic=0x80,
-            TriggerMask=0x7F,
+            TriggerLogic=trigger_logic,
+            TriggerMask=0xFF ^ trigger_logic,
             TraceIntro=plan.trace_intro,
             TraceOutro=plan.trace_outro,
             TraceDelay=0,
@@ -486,9 +553,9 @@ def capture(
             SpockOption=spock,
             ConverterLo=converter_lo,
             ConverterHi=converter_hi,
-            KitchenSinkA=KitchenSinkA.ChannelAComparatorEnable,
+            KitchenSinkA=kitchen_a,
             KitchenSinkB=kitchen_b,
-            AnalogEnable=0x01,
+            AnalogEnable=analog_enable,
             DigitalEnable=0x00,
         )
     vm.program_spock_registers()
@@ -503,20 +570,8 @@ def capture(
     address = vm.read_reply_int()
 
     buffer_width = model.get("capture_buffer_bytes") // plan.mode.sample_width
-    with vm.transaction():
-        vm.set_registers(
-            SampleAddress=(address - plan.nsamples) % buffer_width,
-            DumpMode=DumpMode.Native if plan.mode.sample_width == 2 else DumpMode.Raw,
-            DumpChan=0,
-            DumpCount=plan.nsamples,
-            DumpRepeat=1,
-            DumpSend=1,
-            DumpSkip=0,
-        )
-    vm.program_spock_registers()
-    vm.analog_dump_binary()
-    data = vm.read_bytes(plan.nsamples * plan.mode.sample_width)
-    samples = decode_samples(data, plan.mode.sample_width)
+    if len(requested) == 2:
+        address -= address % 2
 
     clock_rate = model.get("primary_clock_rate_hz")
     verified = model.constants["primary_clock_rate_hz"].trusted
@@ -527,15 +582,40 @@ def capture(
             "clock_ticks and clock_scale are exact"
         )
 
-    return Capture(
-        samples=samples,
-        cause=cause,
-        plan=plan,
-        sample_width=plan.mode.sample_width,
-        trigger_index=plan.trace_intro if cause is TraceStatus.Done else None,
-        clock_ticks=plan.clock_ticks,
-        clock_scale=plan.clock_scale,
-        sample_rate_sa_per_s=1.0 / plan.sample_period_s(clock_rate) if clock_rate else None,
-        sample_rate_is_verified=verified,
-        notes=notes,
-    )
+    # With two channels the buffer is shared, so each gets half the samples and
+    # half the effective rate. DumpChan indexes the *enabled* set, not the
+    # physical channel, so capturing B alone still dumps from channel 0.
+    per_channel = plan.nsamples // len(requested)
+    sample_period = plan.sample_period_s(clock_rate) * len(requested) if clock_rate else None
+
+    traces: dict[str, Capture] = {}
+    for dump_channel, name in enumerate(requested):
+        with vm.transaction():
+            vm.set_registers(
+                SampleAddress=(address - plan.nsamples) % buffer_width,
+                DumpMode=DumpMode.Native if plan.mode.sample_width == 2 else DumpMode.Raw,
+                DumpChan=dump_channel,
+                DumpCount=per_channel,
+                DumpRepeat=1,
+                DumpSend=1,
+                DumpSkip=0,
+            )
+        vm.program_spock_registers()
+        vm.analog_dump_binary()
+        data = vm.read_bytes(per_channel * plan.mode.sample_width)
+        traces[name] = Capture(
+            samples=decode_samples(data, plan.mode.sample_width),
+            cause=cause,
+            plan=plan,
+            sample_width=plan.mode.sample_width,
+            trigger_index=(
+                plan.trace_intro // len(requested) if cause is TraceStatus.Done else None
+            ),
+            clock_ticks=plan.clock_ticks,
+            clock_scale=plan.clock_scale,
+            sample_rate_sa_per_s=1.0 / sample_period if sample_period else None,
+            sample_rate_is_verified=verified,
+            notes=list(notes),
+        )
+
+    return CaptureSet(traces=traces, cause=cause, plan=plan)

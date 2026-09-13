@@ -230,6 +230,31 @@ With the waveform generator looped back to channel A:
 - **The sample rate remains unverified.** The generator runs from the same
   primary clock as the sampler, so loopback cannot measure absolute time.
 
+### Channel selection, measured
+
+With the generator on channel A only, and nothing on B:
+
+| Capture | A span | B span | Trace outcome |
+|---|---|---|---|
+| `('A',)` | 14976 | --- | triggered |
+| `('B',)` | --- | 32 | timed out, nothing to trigger on |
+| `('A','B')` | 14912 | 64 | triggered on A |
+
+A 233x span ratio confirms channels are independent: no crosstalk, no aliasing.
+Dual capture selects `MacroChop`, splits the 12 KiB buffer so each channel gets
+half the samples, and halves the per-channel rate. `DumpChan` indexes the
+**enabled set**, not the physical channel, so capturing B alone still dumps from
+index 0 --- confirmed by B alone returning its own flat trace rather than A's
+signal.
+
+**A Phase 4 lead, not yet a measurement.** The unconnected B input reads ~22495
+counts, essentially where A's sine bottoms out at 0 V (22512). Treating that as
+0 V and A's peak as 3.3 V gives roughly 4538 counts/V, which extrapolates the
+power-on converter window to about **-5.0 V to +9.5 V**. That is consistent with
+the BS05 reporting a 9.20 V top range and an offset span of +2.917 to -6.217 V,
+but a floating input is not guaranteed to sit at 0 V. Confirm against a DC
+reference before relying on it.
+
 ### Register map
 
 ~70 registers, grouped:
