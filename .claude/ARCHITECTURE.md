@@ -763,3 +763,29 @@ BS05 and never checked against a vendor statement" --- for **addresses and
 widths**. Semantics per model are a separate question the page cannot answer,
 because it is family-wide (D-0004).
 
+### Displays
+
+Every view derives from `ThrottledView`: keep the newest trace set, repaint on
+a timer, drop what arrived in between, count frames separately from captures.
+Opening three docks therefore costs three views each drawing at most 30 times a
+second, not three times the work per capture.
+
+| View | Shows | Needs |
+|---|---|---|
+| `ScopeView` | volts against time | one channel |
+| `SpectrumView` | single FFT or Welch PSD, one channel | one channel |
+| `WaterfallView` | one spectrum per capture, newest at top | one channel |
+| `XYView` | A against B, time eliminated | **both** channels |
+
+The optional three live in `QDockWidget`s, hidden until switched on from the
+View menu. Docks rather than tabs: a spectrum is most useful while watching the
+waveform it came from.
+
+**Two pyqtgraph behaviours worth knowing before touching these** (`JOURNAL.md`
+C-18). Log mode transforms the *data* to log10 and the axis then shows
+exponents, so an axis in log mode must carry no units and no SI prefix, and
+anything positioned by raw frequency must be converted first. And
+`WaterfallBuffer.image` is always `depth` rows with the newest **last** and
+unfilled rows as `-inf` at the top, so a view that wants newest-first must flip
+it and size its rectangle by `depth`, not by the filled row count.
+

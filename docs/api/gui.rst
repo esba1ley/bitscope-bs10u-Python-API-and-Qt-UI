@@ -15,10 +15,26 @@ bitscope.gui.acquisition
    :members:
    :show-inheritance:
 
-bitscope.gui.views.scope
-------------------------
+bitscope.gui.views
+------------------
+
+.. automodule:: bitscope.gui.views.base
+   :members:
+   :show-inheritance:
 
 .. automodule:: bitscope.gui.views.scope
+   :members:
+   :show-inheritance:
+
+.. automodule:: bitscope.gui.views.spectrum
+   :members:
+   :show-inheritance:
+
+.. automodule:: bitscope.gui.views.waterfall
+   :members:
+   :show-inheritance:
+
+.. automodule:: bitscope.gui.views.xy
    :members:
    :show-inheritance:
 

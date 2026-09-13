@@ -40,6 +40,9 @@ and is deliberately not importable from the driver.
    gui.acquisition.AcquisitionController
    gui.acquisition.AcquisitionSettings
    gui.views.scope.ScopeView
+   gui.views.spectrum.SpectrumView
+   gui.views.waterfall.WaterfallView
+   gui.views.xy.XYView
    gui.acquisition.InstrumentInfo
    gui.acquisition.GeneratorSettings
 

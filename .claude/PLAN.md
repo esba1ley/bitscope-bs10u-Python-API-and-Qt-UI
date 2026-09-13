@@ -386,9 +386,46 @@ widens the first milestone.
 | **M1** | `bitscope/analysis.py` --- pure numpy, no Qt, fully tested | ✅ complete |
 | **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | ✅ complete |
 | **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | ✅ complete |
-| **M4** | Spectrum and waterfall | next |
-| **M5** | Persistence display --- line overlay at low opacity, not a heatmap (D-0015) | |
+| **M4** | Spectrum, waterfall and X/Y | ✅ complete |
+| **M5** | Persistence display --- line overlay at low opacity, not a heatmap (D-0015) | next |
 | **M6** | `[gui]` extra, `bitscope-scope` entry point, docs | |
+
+### M4 outcome
+
+Spectrum, waterfall and X/Y, each in a dock hidden until switched on from a
+**View** menu. Driven against the instrument with all three open: 65 captures,
+no errors, no dropped frames, every view painting every frame.
+
+**X/Y was not in the plan.** It was asked for during the milestone and is a
+good fit: plotting A against B with time eliminated makes the *relationship*
+between two signals the visible thing, and it falls straight out of
+dual-channel capture. It needs both channels and says so in the pane rather
+than showing an empty box, because "why is this blank" otherwise has its answer
+in a different panel.
+
+**A shared base was worth extracting first.** Three more views would have meant
+three more copies of the pending-trace/refresh-timer/frame-counter pattern, so
+it moved to `ThrottledView`. `ScopeView` was refactored onto it with no test
+changes, which is the useful evidence that the base kept the behaviour.
+
+**Three defects, all found by looking at the picture rather than the tests.**
+The unit tests passed throughout:
+
+- The spectrum's log frequency axis read `10^-227` to `10^173` and was labelled
+  "frequency (e27Hz)". pyqtgraph's log mode transforms the *data* to log10 and
+  the axis shows exponents; an automatic SI prefix on top of that is nonsense.
+- The peak marker was positioned with a raw frequency --- 1000 on an axis
+  running 2 to 5, so far off-screen, while the readout beside it still showed
+  the right number. Nothing would have looked wrong.
+- The waterfall sized its image rectangle by the *filled* row count while the
+  buffer is always `depth` rows with the newest last and unfilled rows as
+  `-inf` at the top. The result was mostly empty, upside down, and labelled
+  "captures ago" from the oldest end.
+
+Each now has a test that fails against the old behaviour. A fourth issue was
+usability rather than correctness: at full span a few-kilohertz tone inside a
+300 kHz Nyquist is one pixel wide, so the waterfall gained a span control and
+defaults to 10 kHz.
 
 ### M3 outcome
 

@@ -15,6 +15,7 @@ import sys
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
+    QDockWidget,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -38,7 +39,7 @@ from bitscope.gui.panels import (
     TimebasePanel,
     TriggerPanel,
 )
-from bitscope.gui.views import ScopeView
+from bitscope.gui.views import ScopeView, SpectrumView, WaterfallView, XYView
 
 #: Shown whenever an axis is self-consistent but not traceable to a reference.
 UNCALIBRATED_BADGE = "volts and seconds are uncalibrated"
@@ -63,6 +64,15 @@ class MainWindow(QMainWindow):
         self.controller = AcquisitionController(worker)
 
         self.view = ScopeView()
+        self.spectrum = SpectrumView()
+        self.waterfall = WaterfallView()
+        self.xy = XYView()
+        #: The optional displays, keyed by the name used in the View menu.
+        self.extra_views = {
+            "Spectrum": self.spectrum,
+            "Waterfall": self.waterfall,
+            "X/Y": self.xy,
+        }
         self.timebase = TimebasePanel()
         self.channels = ChannelPanel()
         self.trigger = TriggerPanel()
@@ -98,6 +108,8 @@ class MainWindow(QMainWindow):
         central.setLayout(body)
         self.setCentralWidget(central)
 
+        self.docks = self._build_docks()
+
         self.device_label = QLabel("opening...")
         self.captures_label = QLabel("")
         self.calibration_label = QLabel(UNCALIBRATED_BADGE)
@@ -117,6 +129,38 @@ class MainWindow(QMainWindow):
         if autostart:
             self.controller.start()
 
+    # -- optional displays -------------------------------------------------
+
+    def _build_docks(self) -> dict[str, QDockWidget]:
+        """Put each optional display in a dock, hidden, and add a View menu.
+
+        Docks rather than tabs: a spectrum is most useful *while* watching the
+        waveform it came from, and tabs would make the two mutually exclusive.
+        Hidden by default because each costs an FFT or a raster update per
+        frame, and because a first-time window full of empty plots explains
+        nothing.
+        """
+        menu = self.menuBar().addMenu("&View")
+        docks = {}
+        for title, view in self.extra_views.items():
+            dock = QDockWidget(title, self)
+            dock.setObjectName(f"dock{title.replace('/', '')}")
+            dock.setWidget(view)
+            dock.setAllowedAreas(
+                Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.BottomDockWidgetArea
+            )
+            self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+            dock.hide()
+            menu.addAction(dock.toggleViewAction())
+            docks[title] = dock
+        # Stack them, so opening two does not halve the width of each.
+        previous = None
+        for dock in docks.values():
+            if previous is not None:
+                self.tabifyDockWidget(previous, dock)
+            previous = dock
+        return docks
+
     # -- wiring ------------------------------------------------------------
 
     def _connect(self) -> None:
@@ -124,6 +168,8 @@ class MainWindow(QMainWindow):
         worker.opened.connect(self._on_opened)
         worker.traceReady.connect(self.view.show_traces)
         worker.traceReady.connect(self.meters.show_traces)
+        for view in self.extra_views.values():
+            worker.traceReady.connect(view.show_traces)
         worker.traceReady.connect(self._on_trace)
         worker.failed.connect(self._on_failed)
         worker.runningChanged.connect(self._on_running_changed)

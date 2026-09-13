@@ -26,8 +26,60 @@ What is built
 The GUI is being delivered in milestones, listed in ``.claude/PLAN.md``. A
 usable oscilloscope is there now: both channels, timebase and sample count,
 input window, trigger source, level, edge and position, the built-in generator,
-and per-channel measurements. The spectrum, waterfall and persistence displays
-follow.
+and per-channel measurements --- plus three optional displays. The persistence
+display follows.
+
+Optional displays
+-----------------
+
+Spectrum, waterfall and X/Y each live in a dock, hidden until switched on from
+the **View** menu. Docks rather than tabs, because a spectrum is most useful
+*while* watching the waveform it came from and tabs would make the two mutually
+exclusive; hidden by default because each costs an FFT or a raster update per
+frame, and a first window full of empty plots explains nothing.
+
+.. figure:: _static/gui_m4_views.png
+   :alt: The oscilloscope with the waterfall dock open
+   :width: 100%
+
+   The waterfall, with the generator stepped from 1 kHz to 3 kHz partway
+   through. History runs newest-first from the top, so the step appears about
+   25 captures ago; the fainter stripes at 2x and 3x the fundamental are its
+   harmonics, moving with it.
+
+**Spectrum** shows one channel as either a single FFT or a Welch PSD. Both are
+offered rather than one being chosen, because they answer different questions
+--- see :doc:`analysis`. DC is dropped: the generator is unipolar and the front
+end has an offset, so bin zero towers over everything.
+
+**Waterfall** stacks one spectrum per capture, newest at the top, and shows what
+a single spectrum cannot: whether a peak is steady, drifting or intermittent.
+The span control matters more than it looks --- a few-kilohertz tone inside a
+300 kHz Nyquist is one pixel wide at full span.
+
+**X/Y** plots channel A against channel B with time eliminated, which makes the
+*relationship* between them visible: a straight line means they are in phase, an
+ellipse that they are not, and a closed figure with lobes that their frequencies
+are in a small integer ratio. It needs both channels, and says so rather than
+showing an empty box if only one is captured.
+
+.. figure:: _static/gui_m4_xy.png
+   :alt: The X/Y view with the generator on channel A and channel B grounded
+   :width: 100%
+
+   Honest but undramatic: with the generator on A and B jumpered to ground, B
+   is constant and the figure is a vertical line. A Lissajous needs a signal on
+   *both* channels --- feed the generator to both, or bring in an external
+   source, and the phase relationship becomes the shape of the figure.
+
+.. note::
+
+   pyqtgraph's log mode transforms the data to log10 and lets the axis show
+   exponents. Combining that with ``units=`` and an automatic SI prefix gives
+   ticks reading 10\ :sup:`-227` and an axis labelled "frequency (e27Hz)", and
+   places any marker positioned by raw frequency far off-screen. The spectrum
+   view therefore keeps its peak frequency in hertz and converts when placing
+   the marker, and puts the unit in the label text where nothing can scale it.
 
 Controls
 --------
@@ -121,8 +173,11 @@ Three rules, each with a test behind it:
 Display rate is not acquisition rate
 ------------------------------------
 
-The worker emits every trace it captures; the view keeps only the most recent
-one and repaints on a 30 Hz timer, dropping the rest. The two rates are
+The worker emits every trace it captures; each view keeps only the most recent
+one and repaints on a 30 Hz timer, dropping the rest. Every display inherits
+this from :class:`~bitscope.gui.views.base.ThrottledView`, so opening three
+docks does not mean three times the work per capture --- it means three views
+each drawing at most 30 times a second, whatever the instrument is doing. The two rates are
 deliberately independent --- a backlog would grow without bound and show a
 signal from ten seconds ago.
 
