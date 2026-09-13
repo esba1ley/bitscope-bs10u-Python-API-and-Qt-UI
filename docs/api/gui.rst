@@ -1,0 +1,30 @@
+bitscope.gui
+============
+
+The GUI is an optional subpackage. Importing ``bitscope`` does not import
+it, and it is not re-exported from the top level --- so the headless driver
+keeps working with no Qt installed.
+
+.. automodule:: bitscope.gui
+   :members:
+
+bitscope.gui.acquisition
+------------------------
+
+.. automodule:: bitscope.gui.acquisition
+   :members:
+   :show-inheritance:
+
+bitscope.gui.views.scope
+------------------------
+
+.. automodule:: bitscope.gui.views.scope
+   :members:
+   :show-inheritance:
+
+bitscope.gui.app
+----------------
+
+.. automodule:: bitscope.gui.app
+   :members:
+   :show-inheritance:

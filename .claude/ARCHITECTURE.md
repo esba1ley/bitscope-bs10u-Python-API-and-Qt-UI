@@ -653,3 +653,37 @@ the transition only. A minimal warm-up capture is *slower* than a full one
 The underlying cause --- why the first capture after the mode change lands on
 the wrong interleave phase --- remains unexplained, and no register reporting
 the phase has been found. The workaround is empirical and its evidence is above.
+
+## The GUI layer
+
+`bitscope/gui/` is an optional subpackage behind a `[gui]` extra. Importing
+`bitscope` does not import Qt, and nothing from the GUI is re-exported at the
+top level; three tests enforce that, one of which greps the driver source for
+Qt names so an import hidden inside a function cannot slip through.
+
+```
+GUI thread                        Worker QThread
+----------                        --------------
+widgets, pyqtgraph                AcquisitionWorker
+       |                            owns the Scope
+       |   signals/slots            owns the serial port
+       +---- configure() ---------->|
+       |                            | capture()  (blocking)
+       |<--- traceReady(TraceSet) --+
+```
+
+`AcquisitionController` owns the thread and does the wiring, so a widget never
+has to get `moveToThread`, connection and start in the right order. Control
+crosses the boundary by signal only (D-0016).
+
+**Display rate is independent of acquisition rate.** The worker emits every
+capture; `ScopeView` keeps the most recent and repaints at 30 Hz, dropping the
+rest. Dropped frames are counted separately from captures so the two are never
+confused in the status bar.
+
+**Measured end to end**, 2026-09-13, generator looped back to channel A: 50
+captures in 4.7 s, no errors, no untriggered traces, no dropped frames,
+including a mid-run switch from one channel to two. The dropped count is zero
+because acquisition (~11/s) is well below the 30 Hz refresh --- the throttle
+matters for the faster displays still to come, not yet for this one.
+

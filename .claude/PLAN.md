@@ -384,11 +384,47 @@ widens the first milestone.
 |---|---|---|
 | **M0** | Measure throughput before designing the interaction model | ✅ complete |
 | **M1** | `bitscope/analysis.py` --- pure numpy, no Qt, fully tested | ✅ complete |
-| **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | next |
-| **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | |
+| **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | ✅ complete |
+| **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | next |
 | **M4** | Spectrum and waterfall | |
 | **M5** | Persistence display --- line overlay at low opacity, not a heatmap (D-0015) | |
 | **M6** | `[gui]` extra, `bitscope-scope` entry point, docs | |
+
+### M2 outcome
+
+The threading contract holds, and is covered by tests at three levels: a
+stand-in scope for the contract itself, widgets under
+``QT_QPA_PLATFORM=offscreen``, and the worker driving the real instrument.
+Measured end to end against hardware: 50 captures in 4.7 s with no errors, no
+untriggered traces and no dropped frames, including a mid-run switch from one
+channel to two.
+
+**Four Qt failure modes were hit building it,** all of the same family --- code
+that looks correct, runs, and is wrong about *which thread* something happens
+on. They are written up in `JOURNAL.md` C-14 because none of them announced
+itself:
+
+- `QMetaObject.invokeMethod` with a slot name resolves at run time and returns
+  `False` on failure. Nothing was delivered and nothing was raised. Replaced
+  throughout by signals, which are checked when connected.
+- `worker.finished -> thread.quit()` is a *queued* connection, because the
+  QThread object lives on the GUI thread --- which `shutdown()` was blocking
+  inside `thread.wait()`. Deadlock. Now an explicit direct connection.
+- A `QTimer.singleShot` still pending when a thread exits is destroyed later
+  from another thread. Replaced by timers owned by the worker and stopped in
+  `shutdown()`.
+- Qt picks a connection type from the *receiver*: a bare callable is connected
+  **directly** and runs on the emitting thread. A test asserts this rather than
+  assuming it, because the safety of `traceReady -> ScopeView.show_traces`
+  depends on the view being a QObject.
+
+**Deliberately not met.** M2 was specified as "one channel"; a channel-B toggle
+went in anyway, because the single-to-dual transition is exactly the path that
+C-13 showed to be fragile and it was worth covering while the fix was fresh.
+`AcquisitionWorker.set_generator` also went in without a UI --- the generator
+shares the instrument, so without a slot for it nothing on the GUI side can
+reach the AWG at all, and the hardware tests could not have produced a signal
+to look at. Its panel remains M3.
 
 ### M0 outcome
 

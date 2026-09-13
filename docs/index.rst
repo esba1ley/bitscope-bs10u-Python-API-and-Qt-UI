@@ -32,6 +32,7 @@ that serial port.
    generator
    calibration
    analysis
+   gui
    architecture
    status
 

@@ -26,6 +26,10 @@ dependencies = ["pyserial>=3.5", "numpy>=1.24"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5", "sphinx>=7", "sphinx-rtd-theme>=3"]
+gui = ["PySide6>=6.6", "pyqtgraph>=0.13"]
+
+[project.scripts]
+bitscope-scope = "bitscope.gui:main"
 
 [tool.setuptools.packages.find]
 include = ["bitscope*"]
@@ -34,6 +38,7 @@ include = ["bitscope*"]
 testpaths = ["tests"]
 markers = [
     "hardware: requires a BitScope BS10U attached (deselect with -m 'not hardware')",
+    "gui: requires PySide6 and pyqtgraph (deselect with -m 'not gui')",
 ]
 addopts = "-m 'not hardware'"
 
@@ -53,3 +58,7 @@ convention = "numpy"
 "tests/**" = ["D102", "D103"]
 # Spikes are throwaway bench diagnostics, kept for provenance, not for reuse.
 "spike/**" = ["D103"]
+# Qt signals are camelCase by convention across the whole toolkit; renaming ours
+# to snake_case would make this package read as foreign to every Qt programmer
+# and would not match the signals we connect to. N815 is wrong here, not the code.
+"bitscope/gui/**" = ["N815"]
