@@ -5,6 +5,37 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0012 — EEPROM is not probed; the write opcode is guarded
+**Status:** accepted · 2026-09-12
+
+**Context.** Phase 2 as planned included a read-only EEPROM sweep to settle
+whether per-unit calibration constants live on the device. Auditing the opcode
+set first turned up a hazard: `r` reads EEPROM and `w` writes it, both as
+single characters, and `EepromAddress`/`EepromData` survive `!`. A stray `w`
+therefore writes stale data to a stale address, irreversibly. Neither reference
+implementation ever issues either opcode and no specification for this VM
+generation survives, so there is no way to predict what a write would do.
+
+**Decision.** Do not probe EEPROM. Guard the write opcode instead:
+`Transport` refuses any command containing `w` unless constructed with
+`allow_destructive=True`.
+
+**Rationale.** It is the only irreversible operation in the phase and it is not
+on the critical path — D-0002 already established that Phase 4 calibrates by
+self-measurement regardless of what the device stores. Reading alone is
+probably harmless, but "probably" is doing real work in a sentence about the
+one action that cannot be undone.
+
+**Consequences.** `eeprom_contents` stays `UNKNOWN` in the model table with the
+reason recorded, so Phase 2's second exit criterion is **deliberately unmet**
+rather than quietly dropped. The guard is a denylist of one known-destructive
+opcode, not a proof of safety: we do not have the full opcode set, so an
+undocumented destructive command could still exist. Separately, `encode_writes`
+is *structurally* incapable of emitting `w` — it produces only hex digits and
+`@ n z s [` — which is asserted by a test over every register.
+
+---
+
 ## D-0011 — UML 2.0 in PlantUML, with a pinned Graphviz
 **Status:** accepted · 2026-09-12
 
@@ -247,8 +278,13 @@ and no aarch64 build was ever produced.
   `ConverterHi` as a continuous ADC window clamped to 0.07 .. 0.88. Probably two
   views of one PGA-plus-offset-DAC mechanism. Decidable by sweeping the converter
   registers and checking whether the four range values fall out. Phase 4.
-- **BS10 vs BS05 register divergence.** Narrowed by Phase 0: the transport and
-  addressing layers are confirmed identical — echo discipline, `\r<payload>\r`
+- **BS10 vs BS05 register divergence.** Narrowed twice. Phase 0 confirmed the
+  transport and addressing layers; Phase 2 confirmed that 41 capture-path
+  registers are full-width read/write at exactly the addresses and widths the
+  inherited table declares (`tests/fixtures/register_writability.txt`). What
+  remains unverified is purely *semantic* — what each register makes the
+  hardware do — which needs capture. Phase 3. Original note follows: the
+  transport and addressing layers are confirmed identical — echo discipline, `\r<payload>\r`
   reply framing, `<addr>@p` / `np` walking and little-endian multi-byte registers
   all behave on `BS001003` exactly as upstream encodes them for `BS000501`. What
   remains unverified is *semantic*: whether individual registers mean the same

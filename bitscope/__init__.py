@@ -14,7 +14,9 @@ from bitscope.errors import (
     ReplyTimeoutError,
     ResetFailedError,
     UnknownRegisterError,
+    UnsafeCommandError,
 )
+from bitscope.models import MODELS, Constant, DeviceModel, Provenance, identify
 from bitscope.registers import REGISTERS, Register, register
 from bitscope.transport import FakeLink, Link, RecordingLink, SerialLink, Transport
 from bitscope.vm import VirtualMachine, encode_read, encode_writes
@@ -22,11 +24,15 @@ from bitscope.vm import VirtualMachine, encode_read, encode_writes
 __version__ = "0.1.0"
 
 __all__ = [
+    "MODELS",
     "REGISTERS",
     "BitScopeError",
+    "Constant",
+    "DeviceModel",
     "EchoMismatchError",
     "FakeLink",
     "Link",
+    "Provenance",
     "RecordingLink",
     "Register",
     "ReplyTimeoutError",
@@ -34,8 +40,10 @@ __all__ = [
     "SerialLink",
     "Transport",
     "UnknownRegisterError",
+    "UnsafeCommandError",
     "VirtualMachine",
     "encode_read",
     "encode_writes",
+    "identify",
     "register",
 ]

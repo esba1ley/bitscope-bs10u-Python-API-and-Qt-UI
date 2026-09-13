@@ -29,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
+from bitscope.models import DeviceModel, identify
 from bitscope.registers import REGISTERS, Register, register
 from bitscope.transport import Transport
 
@@ -146,6 +147,20 @@ class VirtualMachine:
         """
         self._transport.issue(b"?")
         return self._transport.read_payload().decode("ascii")
+
+    def model(self) -> DeviceModel:
+        """Identify the attached device and return its constants.
+
+        An unrecognised revision yields a model whose constants are all
+        unknown rather than raising, so the device stays usable at the
+        register level.
+
+        Returns
+        -------
+        DeviceModel
+            Constants for the attached device, each with its provenance.
+        """
+        return identify(self.revision())
 
     def close(self) -> None:
         """Close the underlying transport."""

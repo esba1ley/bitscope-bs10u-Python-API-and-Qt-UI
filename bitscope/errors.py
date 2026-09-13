@@ -28,3 +28,15 @@ class ResetFailedError(BitScopeError):
 
 class UnknownRegisterError(BitScopeError, KeyError):
     """A register name is not present in the register map."""
+
+
+class UnsafeCommandError(BitScopeError):
+    """A command was refused because it can write non-volatile memory.
+
+    The virtual machine's ``w`` opcode writes EEPROM at whatever address
+    ``EepromAddress`` currently holds, with whatever ``EepromData`` holds. Both
+    survive a reset, so a stray ``w`` writes stale data to a stale address --
+    silently, and with no way back. Neither reference implementation of this
+    protocol ever issues it and no specification for it survives, so the driver
+    refuses it unless explicitly unlocked.
+    """

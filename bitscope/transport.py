@@ -30,11 +30,22 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from typing import Protocol
 
-from bitscope.errors import EchoMismatchError, ReplyTimeoutError, ResetFailedError
+from bitscope.errors import (
+    EchoMismatchError,
+    ReplyTimeoutError,
+    ResetFailedError,
+    UnsafeCommandError,
+)
 
 #: The FT245RL is a USB FIFO, not a UART, so the line rate is inert. A value is
 #: still required to open the port.
 NOMINAL_BAUD = 115200
+
+#: Opcodes that write non-volatile memory. ``w`` commits ``EepromData`` to the
+#: address held in ``EepromAddress``; both survive a reset, so a stray ``w``
+#: writes stale data to a stale address, irreversibly. Guarded rather than
+#: removed, so a deliberate investigation can still opt in.
+DESTRUCTIVE_OPCODES = frozenset(b"w")
 
 #: USB identifiers of the FTDI bridge, shared across the BitScope range.
 USB_VID = 0x0403
@@ -284,6 +295,9 @@ class Transport:
         Deadlines in seconds. Every read is bounded; none can block forever.
     clock : callable
         Monotonic time source, injectable for testing.
+    allow_destructive : bool
+        Permit opcodes that write non-volatile memory. Off by default; see
+        :data:`DESTRUCTIVE_OPCODES`.
     """
 
     def __init__(
@@ -293,8 +307,10 @@ class Transport:
         reply_timeout: float = 2.0,
         reset_settle: float = 0.75,
         clock: Callable[[], float] = time.monotonic,
+        allow_destructive: bool = False,
     ):
         self._link = link
+        self._allow_destructive = allow_destructive
         self._echo_timeout = echo_timeout
         self._reply_timeout = reply_timeout
         self._reset_settle = reset_settle
@@ -330,9 +346,20 @@ class Transport:
         EchoMismatchError
             If the echo differs from what was sent. The link has lost framing;
             recover with :meth:`reset`.
+        UnsafeCommandError
+            If the command contains a non-volatile write opcode and
+            ``allow_destructive`` is not set.
         """
         if isinstance(command, str):
             command = command.encode("ascii")
+        if not self._allow_destructive:
+            unsafe = sorted(set(command) & DESTRUCTIVE_OPCODES)
+            if unsafe:
+                names = ", ".join(repr(chr(byte)) for byte in unsafe)
+                raise UnsafeCommandError(
+                    f"refusing to issue {command!r}: contains non-volatile write "
+                    f"opcode(s) {names}. Pass allow_destructive=True if deliberate."
+                )
         self._link.write(command)
         echo = self._read_exact(len(command), self._echo_timeout)
         if echo != command:

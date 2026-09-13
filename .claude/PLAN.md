@@ -94,7 +94,7 @@ write that state explicitly.
 
 ---
 
-## Phase 2 — Identification and per-model constants
+## Phase 2 — Identification and per-model constants  ✅ COMPLETE (2026-09-12)
 
 **Entry:** Phase 1 VM layer working against the fake transport.
 
@@ -116,6 +116,35 @@ whether per-unit calibration constants live on the device. Do not write.
 - The EEPROM question is answered either way and recorded in DECISIONS.md.
 - Every constant is annotated with how it was determined: measured, probed, or
   inherited-unverified.
+
+### Outcome
+
+`bitscope/models.py` holds a model table keyed on the revision string, with 21
+constants each carrying a `Provenance` — measured, derived, documented,
+inherited-unverified, or unknown. Nine are honestly marked untrustworthy.
+`DeviceModel.require()` refuses to hand out anything not established for the
+unit in hand, so a wrong number cannot silently reach a calculation. A test
+asserts that every constant declares its provenance and that every untrusted one
+explains itself.
+
+Unlike upstream, an unrecognised revision does not raise: `identify()` returns a
+model with everything `UNKNOWN`, so an unfamiliar BitScope stays usable at the
+register level. That is precisely the failure this project started from.
+
+**Register table validated on silicon.** 41 capture-path registers proved
+full-width read/write at the declared addresses and widths.
+
+**One exit criterion deliberately unmet.** The EEPROM question is *not* answered.
+The `w` opcode writes non-volatile memory irreversibly and no specification for
+it survives, so probing was deferred and the opcode guarded instead — D-0012.
+`eeprom_contents` stays `UNKNOWN` with the reason recorded.
+
+**Two planned items moved rather than completed.** Source and range probing
+turned out to be unanswerable at the register level, because no source-select or
+range-select register exists; they are host-side abstractions, so the voltages
+need capture (Phase 4). The primary clock rate likewise stays inherited: the PLL
+prescale and multiplier are measured, but the oscillator input frequency is not,
+so verification needs a known-frequency signal (Phase 3).
 
 ---
 

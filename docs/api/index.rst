@@ -19,11 +19,14 @@ package.
    transport.RecordingLink
    registers.Register
    registers.register
+   models.DeviceModel
+   models.identify
 
 .. toctree::
    :maxdepth: 2
 
    vm
    transport
+   models
    registers
    errors

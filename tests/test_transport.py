@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from bitscope.errors import EchoMismatchError, ReplyTimeoutError, ResetFailedError
+from bitscope.errors import (
+    EchoMismatchError,
+    ReplyTimeoutError,
+    ResetFailedError,
+    UnsafeCommandError,
+)
 from bitscope.transport import FakeLink, SerialLink, Transport
 
 
@@ -154,3 +159,48 @@ def test_transport_closes_its_link():
     with Transport(link):
         pass
     assert link.closed
+
+
+# -- destructive-opcode guard ---------------------------------------------
+
+
+def test_eeprom_write_opcode_is_refused_by_default():
+    """'w' commits EEPROM at a stale address with stale data, irreversibly."""
+    link = FakeLink([])
+    with pytest.raises(UnsafeCommandError, match="non-volatile write"):
+        Transport(link).issue(b"w")
+    assert link.writes == [], "the command must not reach the device"
+
+
+def test_the_guard_catches_an_embedded_opcode():
+    """A stray 'w' inside an otherwise ordinary command is the realistic case."""
+    link = FakeLink([])
+    with pytest.raises(UnsafeCommandError):
+        Transport(link).issue(b"10@00s11@05sw")
+    assert link.writes == []
+
+
+def test_the_guard_can_be_unlocked_deliberately():
+    link = FakeLink([(b"w", [b"w"])])
+    Transport(link, allow_destructive=True).issue(b"w")
+    assert link.writes == [b"w"]
+
+
+def test_ordinary_commands_are_unaffected():
+    link = FakeLink([(b"2e@14z[s", [b"2e@14z[s"])])
+    Transport(link).issue(b"2e@14z[s")
+    assert link.writes == [b"2e@14z[s"]
+
+
+def test_the_encoder_cannot_emit_a_destructive_opcode():
+    """The encoder is structurally incapable of emitting a destructive opcode.
+
+    Not a matter of care: encode_writes emits only hex digits and ``@ n z s [``,
+    and ``w`` is not a hex digit.
+    """
+    from bitscope.registers import REGISTERS
+    from bitscope.vm import encode_writes
+
+    for name, reg in REGISTERS.items():
+        for probe in (0, reg.maximum_value, reg.minimum_value):
+            assert b"w" not in encode_writes({name: probe}), name

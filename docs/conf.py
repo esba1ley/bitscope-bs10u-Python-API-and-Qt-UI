@@ -75,6 +75,9 @@ napoleon_type_aliases = {
     "Transport": ":class:`~bitscope.transport.Transport`",
     "VirtualMachine": ":class:`~bitscope.vm.VirtualMachine`",
     "Register": ":class:`~bitscope.registers.Register`",
+    "DeviceModel": ":class:`~bitscope.models.DeviceModel`",
+    "Constant": ":class:`~bitscope.models.Constant`",
+    "Provenance": ":class:`~bitscope.models.Provenance`",
 }
 
 # -- autodoc -----------------------------------------------------------------

@@ -88,3 +88,26 @@ def test_echo_verification_actually_fires_on_a_bad_command(device):
         # 0x00 is not a valid opcode; the device will not echo it verbatim.
         device._transport.issue(b"\x00\x00\x00\x00")
     device.reset()
+
+
+def test_the_attached_device_is_identified(device):
+    """The model table resolves this unit rather than refusing it."""
+    model = device.model()
+    assert model.revision == "BS001003"
+    assert "BS10U" in model.name
+
+
+def test_measured_constants_still_match_the_hardware(device):
+    """Guards against the model table drifting from the silicon it describes."""
+    model = device.model()
+    assert device.get_register("PrimaryClockN") == model["pll_prescale_n"]
+    assert device.get_register("PrimaryClockM") == model["pll_multiplier_m"]
+
+
+def test_allowlisted_registers_are_full_width_read_write(device):
+    """Spot-check the writability survey through the public API."""
+    for name, probe in (("ClockTicks", 0x55AA), ("TraceIntro", 0xAA55), ("DumpCount", 0x1234)):
+        original = device.get_register(name)
+        device.set_registers(**{name: probe})
+        assert device.get_register(name) == probe, name
+        device.set_registers(**{name: original})

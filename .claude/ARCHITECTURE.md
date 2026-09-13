@@ -192,6 +192,25 @@ transcripts in `tests/fixtures/`.
   `KitchenSinkA`, `KitchenSinkB`, `SampleAddress` all zero; `ClockTicks` = 20;
   `ClockScale` = 1. At a 40 MHz primary clock that idles at 2 MSa/s.
 
+### Verified on BS10 silicon (Phase 2)
+
+- **41 capture-path registers are full-width read/write** at exactly the
+  addresses and widths the inherited table declares. Each was written with
+  `0x55..` and `0xAA..` and read back; none masked bits, none ignored writes,
+  all restored. Survey in `tests/fixtures/register_writability.txt`, method and
+  the safety allowlist in `spike/probe_writability.py`.
+- **There is no source-select and no range-select register anywhere in the map.**
+  Combined with this model having no BNC and no attenuator, that is strong
+  evidence that bitlib's `BL_SOURCE` set and its four POD ranges are *host-side
+  abstractions* over `ConverterLo`/`ConverterHi`, not hardware settings. It also
+  explains why upstream models the analog path as a continuous converter window
+  and never mentions ranges. The numeric range voltages remain a Phase 4
+  question.
+- Registers excluded from the survey on safety grounds, and why, are documented
+  in `spike/probe_writability.py`. The genuine electrical hazard is
+  `Map0..Map7` (peripheral pin select): misrouting a peripheral output onto an
+  externally driven pin causes contention and can damage a pin permanently.
+
 ### Register map
 
 ~70 registers, grouped:
