@@ -387,7 +387,7 @@ widens the first milestone.
 | **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | next |
 | **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | |
 | **M4** | Spectrum and waterfall | |
-| **M5** | Persistence display | |
+| **M5** | Persistence display --- line overlay at low opacity, not a heatmap (D-0015) | |
 | **M6** | `[gui]` extra, `bitscope-scope` entry point, docs | |
 
 ### M0 outcome

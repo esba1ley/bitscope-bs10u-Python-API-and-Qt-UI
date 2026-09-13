@@ -297,8 +297,10 @@ class PersistenceAccumulator:
 
     Consecutive samples are joined rather than plotted as points: a fast edge
     crossing many voltage bins between two samples would otherwise appear as a
-    gap. Each pair fills the bins it spans, which is what makes a rising edge
-    look like an edge.
+    gap. Each pair is drawn as a straight segment, on both axes --- so the
+    display stays connected whether the grid is coarser than the sample rate
+    (several samples per column) or finer than it (several columns per sample,
+    which is what zooming in produces).
 
     Parameters
     ----------
@@ -350,9 +352,23 @@ class PersistenceAccumulator:
         Parameters
         ----------
         seconds, volts : array_like
-            Sample times and values. Samples outside the configured ranges are
-            clipped to the edge rather than dropped, so a clipped signal stays
-            visible as a pile-up at the boundary instead of vanishing.
+            Sample times and values.
+
+        Notes
+        -----
+        The two axes are treated differently, deliberately.
+
+        A sample **outside the voltage range** is clipped to the edge, because
+        a signal that leaves the top of the view really did go there and a
+        pile-up at the boundary is the honest display, as on any scope.
+
+        A sample **outside the time range** is dropped, because it is evidence
+        about a moment the view does not cover. Clipping it instead would
+        credit the edge columns with samples that never occurred there --- and
+        since :meth:`normalised` divides by the grid maximum, a trace much
+        longer than the window would bury its own in-range data. Viewing a
+        2 ms trace through an 80 us window put 96 % of the samples in two
+        columns and rendered everything real at under 1 % brightness.
         """
         times = np.asarray(seconds, dtype=float)
         values = np.asarray(volts, dtype=float)
@@ -363,21 +379,50 @@ class PersistenceAccumulator:
 
         t0, t1 = self.time_range
         v0, v1 = self.volt_range
+        # Only used to size the subdivision below; the bins actually written
+        # are computed from the subdivided points.
         columns = np.clip(
             ((times - t0) / (t1 - t0) * self.time_bins).astype(int), 0, self.time_bins - 1
         )
-        rows = np.clip(
-            ((values - v0) / (v1 - v0) * self.volt_bins).astype(int), 0, self.volt_bins - 1
+
+        # A span is drawn only where both of its samples lie inside the time
+        # window. See the note above on why time is not clipped the way volts
+        # are.
+        visible = (times >= t0) & (times <= t1)
+        spans = visible[:-1] & visible[1:]
+        if not spans.any():
+            self.traces += 1
+            return
+        starts = np.flatnonzero(spans)
+
+        # Subdivide any span that crosses more than one column, so the segment
+        # is drawn as a line on both axes rather than as a vertical bar in the
+        # earlier sample's column. Without this, zooming in far enough that the
+        # grid outresolves the sample rate breaks the trace into stripes.
+        stride = int(np.abs(columns[starts + 1] - columns[starts]).max())
+        steps = max(1, min(stride, self.time_bins))
+        fraction = np.arange(steps + 1, dtype=float) / steps
+        head, tail = times[starts, None], times[starts + 1, None]
+        sub_times = head + (tail - head) * fraction
+        head, tail = values[starts, None], values[starts + 1, None]
+        sub_values = head + (tail - head) * fraction
+
+        sub_columns = np.clip(
+            ((sub_times - t0) / (t1 - t0) * self.time_bins).astype(int), 0, self.time_bins - 1
+        )
+        sub_rows = np.clip(
+            ((sub_values - v0) / (v1 - v0) * self.volt_bins).astype(int), 0, self.volt_bins - 1
         )
 
         # Fill between consecutive samples. Marking the span's ends in a
         # difference array and taking a cumulative sum fills every column in one
         # pass, rather than looping over spans of varying length.
-        low = np.minimum(rows[:-1], rows[1:])
-        high = np.maximum(rows[:-1], rows[1:])
+        left = sub_columns[:, :-1].ravel()
+        low = np.minimum(sub_rows[:, :-1], sub_rows[:, 1:]).ravel()
+        high = np.maximum(sub_rows[:, :-1], sub_rows[:, 1:]).ravel()
         edges = np.zeros((self.time_bins, self.volt_bins + 1), dtype=float)
-        np.add.at(edges, (columns[:-1], low), 1.0)
-        np.add.at(edges, (columns[:-1], high + 1), -1.0)
+        np.add.at(edges, (left, low), 1.0)
+        np.add.at(edges, (left, high + 1), -1.0)
         self._grid += np.cumsum(edges, axis=1)[:, : self.volt_bins]
         self.traces += 1
 

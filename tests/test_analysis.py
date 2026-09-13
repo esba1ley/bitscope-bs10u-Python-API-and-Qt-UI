@@ -27,7 +27,7 @@ TONE = 1000.0
 
 
 def sine(frequency=TONE, amplitude=1.65, offset=1.65, n=4000, rate=RATE, phase=0.0):
-    """A clean sinusoid with known parameters."""
+    """Build a clean sinusoid with known parameters."""
     t = np.arange(n) / rate
     return t, offset + amplitude * np.sin(2 * np.pi * frequency * t + phase)
 
@@ -68,7 +68,6 @@ def test_the_peak_is_the_reference_by_default():
 def test_amplitude_is_recovered_whatever_the_window(window):
     """Coherent gain is divided out, so windows do not change the reading."""
     _, values = sine(amplitude=1.0, offset=0.0)
-    freqs, _ = spectrum(values, RATE, window=window)
     _, db = spectrum(values, RATE, window=window, reference=1.0)
     assert db.max() == pytest.approx(0.0, abs=0.5)
 
@@ -90,7 +89,7 @@ def test_two_tones_both_appear():
 
 
 def test_silence_does_not_produce_infinities():
-    freqs, db = spectrum(np.zeros(256), RATE)
+    _, db = spectrum(np.zeros(256), RATE)
     assert np.all(np.isfinite(db))
 
 
@@ -126,7 +125,7 @@ def test_psd_averaging_reduces_the_spread_of_a_noise_floor():
 
 def test_a_segment_longer_than_the_record_is_clamped():
     _, values = sine(n=300)
-    freqs, db = psd(values, RATE, segment=4096)
+    freqs, _ = psd(values, RATE, segment=4096)
     assert len(freqs) == 300 // 2 + 1
 
 
@@ -267,12 +266,81 @@ def test_consecutive_samples_are_joined_rather_than_plotted_as_points():
     assert filled > 50, f"only {filled} bins filled; the edge is not connected"
 
 
-def test_samples_outside_the_range_clip_rather_than_vanish():
+def test_a_span_is_joined_across_time_as_well_as_voltage():
+    """Zooming in must not break the trace into stripes.
+
+    When the grid is finer than the sample rate, each pair of samples covers
+    several columns. Drawing the pair as a vertical bar in the earlier sample's
+    column leaves the columns between it empty.
+    """
+    acc = make_accumulator(time_bins=200, volt_bins=100)
+    t = np.linspace(0, 1, 21)
+    acc.add(t, np.linspace(-0.9, 0.9, 21))
+    occupied = np.count_nonzero(acc.image.sum(axis=1))
+    assert occupied > 180, f"only {occupied} of 200 columns drawn; the trace is broken up"
+
+
+def test_subdividing_a_span_does_not_change_the_coarse_case():
+    """A grid coarser than the sample rate must behave exactly as before."""
+    acc = make_accumulator(time_bins=4, volt_bins=100)
+    acc.add([0.0, 0.3], [-0.9, 0.9])
+    assert not acc.image[1:].any(), "the span belongs to one column at this resolution"
+    assert np.count_nonzero(acc.image[0]) > 50
+
+
+def test_samples_outside_the_voltage_range_clip_rather_than_vanish():
     """A clipped signal should pile up at the boundary, not disappear."""
     acc = make_accumulator()
     t = np.linspace(0, 1, 100)
     acc.add(t, np.full_like(t, 5.0))
     assert acc.image[:, -1].any()
+
+
+def test_samples_outside_the_time_range_are_dropped_not_piled_at_the_edge():
+    """Time is not clipped the way voltage is.
+
+    A sample taken at a moment the view does not cover is evidence about that
+    moment, not about the edge of the window. Crediting it to the edge column
+    invents data that was never measured there.
+    """
+    acc = make_accumulator(time_range=(0.4, 0.6))
+    t = np.linspace(0.0, 1.0, 1001)
+    acc.add(t, np.zeros_like(t))
+    occupied = np.flatnonzero(acc.image.sum(axis=1))
+    assert occupied.size, "the in-range samples should still be drawn"
+    # Nothing may accumulate beyond what the 0.4..0.6 window actually contains.
+    weights = acc.image.sum(axis=1)
+    typical = np.median(weights[weights > 0])
+    assert weights[0] <= 2 * typical, "samples before the window piled into column 0"
+    assert weights[-1] <= 2 * typical, "samples after the window piled into the last column"
+
+
+def test_a_long_trace_seen_through_a_short_window_stays_visible():
+    """The regression this guards: out-of-range time swamping normalised().
+
+    A 2 ms capture viewed through an 80 us window put 96 % of its samples into
+    two columns. Since :meth:`normalised` divides by the grid maximum, the real
+    data rendered at under 1 % brightness --- a black image.
+    """
+    acc = make_accumulator(time_bins=480, volt_bins=360, time_range=(0.4, 0.6))
+    t = np.linspace(0.0, 1.0, 4000)
+    acc.add(t, np.sin(2 * np.pi * t))
+    assert acc.normalised().max() == pytest.approx(1.0)
+    # Every occupied column should carry comparable weight, rather than two
+    # edge columns dwarfing the rest.
+    weights = acc.image.sum(axis=1)
+    occupied = weights[weights > 0]
+    assert occupied.max() <= 4 * np.median(occupied), (
+        f"one column holds {occupied.max():.0f} against a median of "
+        f"{np.median(occupied):.0f}; out-of-range samples are piling up"
+    )
+
+
+def test_a_trace_entirely_outside_the_window_draws_nothing():
+    acc = make_accumulator(time_range=(0.4, 0.6))
+    acc.add(np.linspace(0.8, 0.9, 50), np.zeros(50))
+    assert not acc.image.any()
+    assert acc.traces == 1, "the trace was still offered, so it should still be counted"
 
 
 def test_decay_fades_without_clearing():
