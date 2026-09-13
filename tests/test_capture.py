@@ -165,3 +165,12 @@ def test_single_and_dual_modes_are_both_available():
     singles = [m for m in CAPTURE_MODES if m.analog_channels == 1]
     duals = [m for m in CAPTURE_MODES if m.analog_channels == 2]
     assert singles and duals
+
+
+def test_the_analog_filter_can_be_disabled():
+    """Needed to establish what the filter contributes to frequency response."""
+    import inspect
+
+    from bitscope.capture import capture
+
+    assert inspect.signature(capture).parameters["analog_filter"].default is True

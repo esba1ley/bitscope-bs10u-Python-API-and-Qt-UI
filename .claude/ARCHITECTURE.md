@@ -320,6 +320,46 @@ element --- the generator output stage, or the loopback wiring. Not proof, since
 the two channels may share input circuitry, but it makes per-channel input
 distortion the less likely explanation.
 
+### Loopback frequency response
+
+Swept 24 Hz to 100 kHz with the generator into channel B, pinned to Macro mode
+throughout (`docs/_static/phase3_loopback_response.png`):
+
+- **Flat to +/-0.02 dB from 24 Hz to about 7 kHz.**
+- Gentle rolloff above ~20 kHz: -0.27 dB at 30 kHz, -1.12 dB at 55 kHz,
+  -1.80 dB at 74 kHz, **-3.17 dB at 100 kHz**.
+
+**This is not the instrument's input bandwidth.** It is the whole loop --- DAC,
+output stage, wiring, input path, ADC --- and the generator ceiling of ~100 kHz
+is three orders of magnitude below the 100 MHz analog specification, so most of
+the instrument's range cannot be reached from here at all. Two candidate causes
+were eliminated:
+
+- *Not the input analog filter.* Toggling `KitchenSinkB.AnalogFilterEnable`
+  changes the response by at most 0.22 dB anywhere in the sweep.
+- *Not generator reconstruction.* At 100 kHz the generator emits ~12 samples per
+  cycle, whose zero-order-hold sinc loss is 0.1 dB against the 3.17 dB measured.
+
+Separating generator rolloff from input rolloff needs an instrument on the
+generator pin itself. A bench oscilloscope across AWG and ground would settle it
+in minutes.
+
+### Capture mode affects measured amplitude
+
+**A trap for any frequency-response measurement.** At 100 kHz the same signal
+measures differently depending on the capture mode chosen:
+
+| Mode | Sample width | Rate | Samples/cycle | Amplitude |
+|---|---|---|---|---|
+| Macro | 2 bytes | 1 MSa/s | 10 | 0.0786 .. 0.0823 |
+| AnalogShot | 1 byte | 8 MSa/s | 80 | 0.0614 |
+
+A 2.3 dB discrepancy from the mode alone. At 1 kHz and 77 kHz every mode agrees,
+so this is specific to AnalogShot at high frequency --- plausibly acquisition
+aperture, but not established. The first sweep let the planner choose freely and
+drifted through four modes, which inflated the apparent rolloff at 100 kHz from
+3.2 dB to 5.3 dB. **Any sweep must pin the mode.**
+
 ### Register map
 
 ~70 registers, grouped:

@@ -434,6 +434,7 @@ def capture(
     converter_lo: float | None = None,
     converter_hi: float | None = None,
     awg_running: bool = False,
+    analog_filter: bool = True,
 ) -> CaptureSet:
     """Run one triggered capture on channel A and return raw counts.
 
@@ -465,6 +466,10 @@ def capture(
     awg_running : bool
         Keep the waveform generator enabled during the capture. Required when
         capturing the generator's own output in loopback.
+    analog_filter : bool
+        Enable the input analog filter. On by default, matching upstream.
+        Disabling it is useful for establishing what the filter contributes to
+        the frequency response.
 
     Returns
     -------
@@ -511,7 +516,7 @@ def capture(
 
     analog_enable = sum(1 << (ord(c) - ord("A")) for c in requested)
 
-    kitchen_b = KitchenSinkB.AnalogFilterEnable
+    kitchen_b = KitchenSinkB.AnalogFilterEnable if analog_filter else 0
     if awg_running:
         kitchen_b |= KitchenSinkB.WaveformGeneratorEnable
 

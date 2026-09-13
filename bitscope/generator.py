@@ -150,6 +150,7 @@ def start_waveform(
     low_v: float = 0.0,
     high_v: float | None = None,
     duty: float = 0.5,
+    min_samples: int = 50,
 ) -> WaveformPlan:
     """Start the waveform generator.
 
@@ -165,6 +166,11 @@ def start_waveform(
         Output range in volts. ``high_v`` defaults to the device maximum.
     duty : float
         Duty ratio for shapes that use one.
+    min_samples : int
+        Minimum samples per output cycle. This sets the frequency ceiling:
+        roughly ``primary_clock / awg_minimum_clock / min_samples``, or about
+        24 kHz at the default of 50. Lower it to reach higher frequencies at the
+        cost of a coarser reconstructed waveform.
 
     Returns
     -------
@@ -184,6 +190,7 @@ def start_waveform(
         wavetable_size=model.get("awg_wavetable_size", 1024),
         sample_buffer_size=model.get("awg_sample_buffer_size", 1024),
         minimum_clock=model.get("awg_minimum_clock", 33),
+        min_samples=min_samples,
     )
 
     # 1. Synthesise the shape into the wavetable.
