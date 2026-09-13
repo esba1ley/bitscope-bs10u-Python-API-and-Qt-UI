@@ -150,44 +150,45 @@ def _grab_set(device, **kwargs):
 
 def _grab(device, channel="A", **kwargs):
     """Capture and return one channel's trace."""
+    kwargs.setdefault("channels", (channel,))
     return _grab_set(device, **kwargs)[channel]
 
 
-def test_capture_returns_the_requested_sample_count(device, loopback):
-    result = _grab(device)
+def test_capture_returns_the_requested_sample_count(device, loopback, loopback_channel):
+    result = _grab(device, loopback_channel)
     assert len(result) == result.plan.nsamples == 1000
 
 
-def test_capture_triggers_rather_than_timing_out(device, loopback):
+def test_capture_triggers_rather_than_timing_out(device, loopback, loopback_channel):
     from bitscope.capture import TraceStatus
 
-    result = _grab(device)
+    result = _grab(device, loopback_channel)
     assert result.cause is TraceStatus.Done, "trace timed out; is the loopback wired?"
     assert result.trigger_index is not None
 
 
-def test_the_trigger_lands_where_it_was_asked_to(device, loopback):
-    result = _grab(device, trigger_position=0.25)
+def test_the_trigger_lands_where_it_was_asked_to(device, loopback, loopback_channel):
+    result = _grab(device, loopback_channel, trigger_position=0.25)
     assert result.trigger_index == pytest.approx(0.25 * len(result), abs=16)
 
 
-def test_a_signal_is_actually_present(device, loopback):
-    result = _grab(device)
+def test_a_signal_is_actually_present(device, loopback, loopback_channel):
+    result = _grab(device, loopback_channel)
     span = max(result.samples) - min(result.samples)
     assert span > result.full_scale * 0.05, "flat capture; is the AWG jumpered to CHA?"
 
 
-def test_samples_are_within_the_representable_range(device, loopback):
-    result = _grab(device)
+def test_samples_are_within_the_representable_range(device, loopback, loopback_channel):
+    result = _grab(device, loopback_channel)
     assert min(result.samples) >= 0
     assert max(result.samples) <= result.full_scale
 
 
-def test_the_captured_frequency_matches_what_was_programmed(device, loopback):
+def test_the_captured_frequency_matches_what_was_programmed(device, loopback, loopback_channel):
     """Self-consistency only: generator and sampler share the primary clock."""
     import numpy as np
 
-    result = _grab(device)
+    result = _grab(device, loopback_channel)
     samples = np.asarray(result.samples, dtype=float)
     centred = samples - samples.mean()
     spectrum = np.abs(np.fft.rfft(centred * np.hanning(len(centred))))
@@ -196,19 +197,19 @@ def test_the_captured_frequency_matches_what_was_programmed(device, loopback):
     assert measured == pytest.approx(loopback.actual_frequency_hz, rel=0.02)
 
 
-def test_the_sample_rate_is_reported_as_unverified(device, loopback):
+def test_the_sample_rate_is_reported_as_unverified(device, loopback, loopback_channel):
     """It is derived from an inherited clock rate and must say so."""
-    result = _grab(device)
+    result = _grab(device, loopback_channel)
     assert result.sample_rate_is_verified is False
     assert any("inherited" in note for note in result.notes)
 
 
-def test_repeat_captures_agree(device, loopback):
+def test_repeat_captures_agree(device, loopback, loopback_channel):
     """The residual is dominated by deterministic distortion, not noise."""
     import numpy as np
 
-    first = np.asarray(_grab(device).samples, dtype=float)
-    second = np.asarray(_grab(device).samples, dtype=float)
+    first = np.asarray(_grab(device, loopback_channel).samples, dtype=float)
+    second = np.asarray(_grab(device, loopback_channel).samples, dtype=float)
     assert len(first) == len(second)
     correlation = np.corrcoef(first, second)[0, 1]
     assert correlation > 0.9
@@ -235,8 +236,8 @@ def test_capture_rejects_duplicate_channels(device):
         capture(device, channels=("A", "A"))
 
 
-def test_a_capture_set_reports_its_channels(device, loopback):
-    result = _grab_set(device, channels=("A",))
-    assert result.channels == ["A"]
+def test_a_capture_set_reports_its_channels(device, loopback, loopback_channel):
+    result = _grab_set(device, channels=(loopback_channel,))
+    assert result.channels == [loopback_channel]
     assert len(result) == 1
-    assert result["A"] is result["a"]
+    assert result[loopback_channel] is result[loopback_channel.lower()]

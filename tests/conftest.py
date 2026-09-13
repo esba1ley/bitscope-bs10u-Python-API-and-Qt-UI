@@ -28,6 +28,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=DEFAULT_PORT,
         help="serial device node for hardware-in-the-loop tests",
     )
+    parser.addoption(
+        "--loopback-channel",
+        action="store",
+        default="A",
+        choices=("A", "B"),
+        help="analog channel the generator output is jumpered to",
+    )
 
 
 class FrozenClock:
@@ -110,6 +117,17 @@ def vm_from_script(script, **kwargs) -> tuple[VirtualMachine, FakeLink]:
 @pytest.fixture
 def port(request: pytest.FixtureRequest) -> str:
     return request.config.getoption("--port")
+
+
+@pytest.fixture
+def loopback_channel(request: pytest.FixtureRequest) -> str:
+    """Analog channel the generator is physically jumpered to.
+
+    The hardware tier depends on wiring. Rather than auto-detecting which
+    channel carries a signal --- which would silently pass a miswired rig ---
+    the expected channel is declared and a flat capture fails loudly.
+    """
+    return request.config.getoption("--loopback-channel")
 
 
 #: Power-on values, measured from a freshly power-cycled unit and recorded in

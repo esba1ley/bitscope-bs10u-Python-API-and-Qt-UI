@@ -66,6 +66,7 @@ def main(argv=None):
     ap.add_argument("-p", "--period", type=float, default=4e-3)
     ap.add_argument("--low", type=float, default=0.0)
     ap.add_argument("--high", type=float, default=3.3)
+    ap.add_argument("-c", "--channel", default="A", choices=("A", "B"))
     ap.add_argument("-o", "--output", default="docs/_static/phase3_loopback.png")
     args = ap.parse_args(argv)
 
@@ -80,6 +81,7 @@ def main(argv=None):
             grabs = [
                 capture(
                     vm,
+                    channels=(args.channel,),
                     period_s=args.period,
                     nsamples=args.nsamples,
                     trigger_level=0.5,
@@ -93,7 +95,7 @@ def main(argv=None):
             stop_waveform(vm)
     finally:
         vm.close()
-    result, repeat = (g["A"] for g in grabs)
+    result, repeat = (g[args.channel] for g in grabs)
 
     measured = np.asarray(result.samples, dtype=float)
     rate = result.sample_rate_sa_per_s
@@ -142,7 +144,7 @@ def main(argv=None):
     ms = t * 1e3
     fig, axes = plt.subplots(3, 1, figsize=(11, 9), sharex=True)
     fig.suptitle(
-        f"BitScope {revision} - AWG loopback, {f:g} Hz sine into CHA\n"
+        f"BitScope {revision} - AWG loopback, {f:g} Hz sine into CH{args.channel}\n"
         f"{len(measured)} samples at {rate:,.0f} Sa/s "
         f"({result.plan.mode.trace_mode.name} mode, {result.sample_width}-byte)",
         fontsize=11,

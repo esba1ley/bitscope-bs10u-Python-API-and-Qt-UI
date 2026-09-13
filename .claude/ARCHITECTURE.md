@@ -247,13 +247,38 @@ half the samples, and halves the per-channel rate. `DumpChan` indexes the
 index 0 --- confirmed by B alone returning its own flat trace rather than A's
 signal.
 
-**A Phase 4 lead, not yet a measurement.** The unconnected B input reads ~22495
-counts, essentially where A's sine bottoms out at 0 V (22512). Treating that as
-0 V and A's peak as 3.3 V gives roughly 4538 counts/V, which extrapolates the
-power-on converter window to about **-5.0 V to +9.5 V**. That is consistent with
-the BS05 reporting a 9.20 V top range and an offset span of +2.917 to -6.217 V,
-but a floating input is not guaranteed to sit at 0 V. Confirm against a DC
-reference before relying on it.
+**A Phase 4 lead that did not survive.** The unconnected B input read ~22495
+counts, essentially where A's sine bottoms out at 0 V, suggesting 0 V ~ 22500
+counts and a converter window near -5.0 V to +9.5 V. **Retracted.** Moving the
+jumper to B left A unconnected -- **not** tied to ground -- and A then read
+~30042, near the sine's *midpoint* rather than its minimum. A floating input
+drifts to whatever leakage and stray capacitance dictate, so neither reading is
+a voltage measurement and the extrapolation has no support. The gain figure of ~4538 counts/V rested on the same assumption and
+goes with it.
+
+Establishing the converter window needs a **deliberately driven** reference:
+tie an input to the adjacent ground pin for 0 V, and to the +3.3 V rail for a
+second point. Phase 4.
+
+### Both analog channels, measured
+
+Channel B, with the generator jumpered to it, behaves indistinguishably from A:
+
+| | CHA | CHB |
+|---|---|---|
+| span, 0-3.3 V input | 14976 | 14960 |
+| residual RMS | 69.3 (0.46 %) | 69.4 (0.46 %) |
+| residual determinism | r = +0.87 | r = +0.88 |
+| dominant residual harmonic | 2.00x | 2.00x |
+| random floor | 25.1 counts | 23.6 counts |
+
+**This narrows where the distortion comes from.** Phase 3 could not separate
+generator-side from input-side distortion. The second-harmonic signature is now
+known to be identical on both channels, matched to ~0.1 %. Independent input
+stages would be expected to differ; a common signature points at a common
+element --- the generator output stage, or the loopback wiring. Not proof, since
+the two channels may share input circuitry, but it makes per-channel input
+distortion the less likely explanation.
 
 ### Register map
 
