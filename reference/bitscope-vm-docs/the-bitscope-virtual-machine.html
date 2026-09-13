@@ -1,0 +1,4531 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
+<head>
+<!-- 2020-08-06 Thu 10:32 -->
+<meta http-equiv="Content-Type" content="text/html;charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>The BitScope Virtual Machine</title>
+<meta name="generator" content="Org mode" />
+<meta name="author" content="BitScope R&amp;D" />
+<link rel="stylesheet" type="text/css" href="https://cdn.bitscope.com/G9VVRU4S/K2A3LZB8/css/htmlize.css"/>
+<link rel="stylesheet" type="text/css" href="https://cdn.bitscope.com/G9VVRU4S/K2A3LZB8/css/grasp.css"/>
+<link rel="stylesheet" type="text/css" href="https://cdn.bitscope.com/G9VVRU4S/K2A3LZB8/css/kbd.css"/>
+<script src="https://cdn.bitscope.com/G9VVRU4S/6UDRDYC2/2.1.3/jquery.min.js"></script>
+<script src="https://cdn.bitscope.com/G9VVRU4S/VYC3A7G2/3.3.4/bootstrap.min.js"></script>
+<script type="text/javascript" src="https://cdn.bitscope.com/G9VVRU4S/K2A3LZB8/js/jquery.stickytableheaders.min.js"></script>
+<script type="text/javascript" src="https://cdn.bitscope.com/G9VVRU4S/K2A3LZB8/js/grasp.js"></script>
+</head>
+<body>
+<div id="content">
+<h1 class="title">The BitScope Virtual Machine</h1>
+<div id="table-of-contents">
+<h2>Table of Contents</h2>
+<div id="text-table-of-contents">
+<ul>
+<li><a href="#api">Overview</a>
+<ul>
+<li><a href="#vm-programming">VM Programming</a></li>
+<li><a href="#command-types">Command Types</a></li>
+<li><a href="#data-entry">Data Entry</a></li>
+<li><a href="#register-programming">Register Programming</a></li>
+<li><a href="#reading-register-values">Reading Register Values</a></li>
+<li><a href="#multi-byte-registers">Multi-byte Registers</a></li>
+<li><a href="#special-commands">Special Commands</a></li>
+</ul>
+</li>
+<li><a href="#operation">Operation</a>
+<ul>
+<li><a href="#primary-functions">Primary Functions</a></li>
+<li><a href="#secondary-functions">Secondary Functions</a></li>
+<li><a href="#command-groups">Command Groups</a></li>
+<li><a href="#register-groups">Register Groups</a></li>
+<li><a href="#programming-example">Example</a></li>
+</ul>
+</li>
+<li><a href="#capture">Capture</a>
+<ul>
+<li><a href="#trace-setup">Trace Setup</a></li>
+<li><a href="#trigger-setup">Trigger Setup</a></li>
+<li><a href="#trace-completion">Trace Completion</a></li>
+<li><a href="#status-packets">Status Packets</a></li>
+<li><a href="#timestamps">Timestamps</a></li>
+<li><a href="#capture-buffer">Capture Buffer</a></li>
+<li><a href="#trace-termination">Trace Termination</a></li>
+</ul>
+</li>
+<li><a href="#upload">Upload</a>
+<ul>
+<li><a href="#buffer-mode">Buffer Mode</a></li>
+<li><a href="#dump-mode">Dump Mode</a></li>
+<li><a href="#dump-channel">Dump Channel</a></li>
+<li><a href="#dump-count">Dump Count</a></li>
+<li><a href="#dump-repeat">Dump Repeat</a></li>
+<li><a href="#dump-send-and-skip">Dump Send and Skip</a></li>
+</ul>
+</li>
+<li><a href="#acquisition">Acquisition</a></li>
+<li><a href="#generation">Generation</a>
+<ul>
+<li><a href="#waveform-generator-registers">Generator Registers</a></li>
+<li><a href="#synthesize-command">Synthesize Command (Y)</a></li>
+<li><a href="#write-command">Write Command (W)</a></li>
+<li><a href="#translate-command">Translate Command</a></li>
+<li><a href="#generate-command">Generate Command</a></li>
+<li><a href="#waveforms">Waveforms</a></li>
+<li><a href="#clocks">Clocks</a></li>
+</ul>
+</li>
+<li><a href="#commands">Commands</a></li>
+<li><a href="#registers">Registers</a></li>
+<li><a href="#programming">Programming</a>
+<ul>
+<li><a href="#trigger-programming">Trigger Programming</a>
+<ul>
+<li><a href="#vrspockoption">vrSpockOption</a></li>
+</ul>
+</li>
+<li><a href="#range-programming">Range Programming</a>
+<ul>
+<li><a href="#vrconvertor">High &amp; Low Registers</a></li>
+</ul>
+</li>
+<li><a href="#kitchen-sink">Kitchen Sink Registers</a>
+<ul>
+<li><a href="#vrkitchensinka">vrKitchenSinkA</a></li>
+<li><a href="#vrkitchensinkb">vrKitchenSinkB</a></li>
+<li><a href="#logic-buffer-direction">Logic Buffer</a></li>
+</ul>
+</li>
+<li><a href="#peripheral-pin-select">Peripheral Pin Select</a>
+<ul>
+<li><a href="#vpmap">vpMap0 &#x2026; vpMap7</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li><a href="#machine-modes">Machine Modes</a>
+<ul>
+<li><a href="#trace-modes">Trace Modes</a></li>
+<li><a href="#stream-modes">Stream Modes</a></li>
+<li><a href="#generator-modes">Generator Modes</a></li>
+<li><a href="#buffer-modes">Buffer Modes</a></li>
+<li><a href="#clock-modes">Clock Modes</a></li>
+</ul>
+</li>
+<li><a href="#references">Impressum</a></li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org573c4e0" class="outline-2">
+<h2 id="api">Virtual Machine</h2>
+<div class="outline-text-2" id="text-api">
+<div class="labeller">
+<p>
+Lithium
+</p>
+
+</div>
+<p>
+The BitScope Virtual Machine (VM) implements the entire functionality of the device. 
+</p>
+
+<p>
+It is designed for use with a host side driver or for direct programming. 
+</p>
+
+<p>
+The VM is a RISC with a set of byte code instructions operating on a set of byte wide registers. 
+</p>
+
+<p>
+Registers are arranged in groups for each command and sets of adjacent registers are often used in little-endian order to represent larger 16, 24 or 32 bit values. 
+</p>
+
+<div class="tip">
+<p>
+Simply program a set of registers and issue a command that uses them. 
+</p>
+
+<p>
+Everything BitScope does is programmed this way.
+</p>
+
+</div>
+</div>
+
+<div id="outline-container-orgff40273" class="outline-3">
+<h3 id="vm-programming">VM Programming</h3>
+<div class="outline-text-3" id="text-vm-programming">
+<div class="expander">
+<ol class="org-ol">
+<li>Every character sent to the VM is "executed" as a VM command.</li>
+<li>Execution is atomic and acknowledged; the VM echoes the character when done.</li>
+<li>Some commands reply with additional information after the echo.</li>
+</ol>
+
+</div>
+
+<p>
+All commands execute in the context of a set of byte wide registers:
+</p>
+
+<div class="expander">
+<ol class="org-ol">
+<li>Up to 255 registers are available to be used.</li>
+<li>The definition of all the other registers depends on the VM and command being executed.</li>
+<li>The first two registers are special; R0 is the <b>data register</b> and R1 is the <b>address register</b>.</li>
+</ol>
+
+</div>
+
+<p>
+Register addresses are expressed in bracketed hexadecimal notation, for example:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Reg</th>
+<th scope="col" class="org-left">Hex</th>
+<th scope="col" class="org-left">Name</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">R0</td>
+<td class="org-left"><code>[00]</code></td>
+<td class="org-left">Data Register</td>
+</tr>
+
+<tr>
+<td class="org-left">R1</td>
+<td class="org-left"><code>[01]</code></td>
+<td class="org-left">Address Registers</td>
+</tr>
+
+<tr>
+<td class="org-left">R134</td>
+<td class="org-left"><code>[86]</code></td>
+<td class="org-left">General Purpose Register 134</td>
+</tr>
+
+<tr>
+<td class="org-left">R201</td>
+<td class="org-left"><code>[c9]</code></td>
+<td class="org-left">General Purpose Register 201</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+Data is expressed in the same way.
+</p>
+
+<p>
+Eg. <code>[10]</code> means the number <code>16</code> and <code>[da]</code> means the number <code>218</code>.
+</p>
+</div>
+</div>
+
+<div id="outline-container-org0543593" class="outline-3">
+<h3 id="command-types">Command Types</h3>
+<div class="outline-text-3" id="text-command-types">
+<p>
+Every VM command token is echoed back to the host to acknowledge its execution. Most commands execute and acknowledge within the time it takes to receive the next command (aka the "command window").
+</p>
+
+<p>
+This simple protocol means that in most cases no other form of flow control is required because the command echo itself can be used; no "out of band" signalling is required (e.g. no XON/XOFF or RTS/CTS etc).
+</p>
+
+<p>
+It also means that any octet stream comms link can be used quite easily either in half duplex or full duplex mode. For example, any serial link including RS-232, 1-wire, USB, TCP or UDP can be used from a protocol perspective.
+</p>
+
+<p>
+There are some commands that may not execute within the command window (because they have more work to do than can be completed within that time). There are others that produce data after the command echo which must be received and there are others that take an indeterminate period of time to
+complete (e.g. trace command <code>D</code> which will not complete until a trigger or timeout occurs). It is therefore important to distinguish between these types of commands and use them appropriately.
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Type</th>
+<th scope="col" class="org-left">Example Commands</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Simple</td>
+<td class="org-left"><code>[ ] 0 a @ s z .</code></td>
+<td class="org-left">Guaranteed to execute within the command window. May be concatenated into strings without waiting for each command to be acknowledged. For example <code>[08]@[12]z[34]z[56]z[78]s</code></td>
+</tr>
+
+<tr>
+<td class="org-left">Delayed</td>
+<td class="org-left"><code>X Y Z U &gt;</code></td>
+<td class="org-left">These commands may take longer than the command window to execute. This means they must appear at the end of the command string. For example <code>[08]@[12]z[34]z[56]z[78]s&gt;</code> where the <code>&gt;</code> command must not be followed by any other command until its reply is acknowledged.</td>
+</tr>
+
+<tr>
+<td class="org-left">Complex</td>
+<td class="org-left"><code>T D A S p !</code></td>
+<td class="org-left">These commands produce additional data following the acknowledge and therefore must only ever appear at the end of a command string and their payload data must be received by the host before any further commands are issued to the VM. What the payload data is depends on the command and how it's being used. The host knows this (it programmed the command) and it must act accordingly. So <code>[08]@[12]z[34]z[56]z[78]s&gt;D</code> is legal but <code>[22]@[d2]&gt;DA</code> is not (because the D command must be acknowledged and its payload received before the A command can be issued).</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+
+<div id="outline-container-org09d2bd1" class="outline-3">
+<h3 id="data-entry">Data Entry</h3>
+<div class="outline-text-3" id="text-data-entry">
+<p>
+All ASCII characters are commands.
+</p>
+
+<p>
+A sub-set of these commands are used exlusively for <i>data entry</i>.
+</p>
+
+<p>
+Data entry commands "assemble the data" in Data Register R0 as follows:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Character</th>
+<th scope="col" class="org-left">Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>[</code></td>
+<td class="org-left">Clear R0. Usually commences byte entry. (optional)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>0..9..f</code></td>
+<td class="org-left">Left shift R0 4 bits and write the specified digit to the lower nibble.</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>]</code></td>
+<td class="org-left">NOP. Concludes byte entry. (optional)</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+For example, to put the value <code>193</code> into the data register R0 simply requires the following command string: <code>[c1]</code>. This implicitly results in the <code>[??]</code> notation used for representing data values where <code>??</code> are the hex digits of the value.
+</p>
+</div>
+</div>
+
+<div id="outline-container-org3d39206" class="outline-3">
+<h3 id="register-programming">Register Programming</h3>
+<div class="outline-text-3" id="text-register-programming">
+<p>
+Register programming means to assign values to set registers other than R0 and R1.
+</p>
+
+<p>
+There are two command defined specifically for this purpose:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Character</th>
+<th scope="col" class="org-left">Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>@</code></td>
+<td class="org-left">Set Address Register R1.</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>s</code></td>
+<td class="org-left">Store the value in R0 to the register pointed at by R1.</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+When a value is assembled in the data register R0 it may be used to address another register via R1 by:
+</p>
+
+<div class="expander">
+<ul class="org-ul">
+<li>Moving the data register value from R0 to R1 using the <code>@</code> command.</li>
+<li>Assembling the data value in R0 to be programmed to the addressed register R1.</li>
+<li>Storing this assembled value to the addressed register using the s command.</li>
+</ul>
+
+</div>
+
+<p>
+For example to program the value <code>184</code> to register R69: <code>[45]@[b8]s</code>
+</p>
+
+<p>
+That is, the modus operandi for register programming is:
+</p>
+
+<pre class="example">
+[XX]@[YY]s
+</pre>
+
+<p>
+where <code>XX</code> is the (lower case) hexadecimal register address and <code>YY</code> is the byte value to be stored there.
+</p>
+</div>
+</div>
+
+<div id="outline-container-org3acc7fa" class="outline-3">
+<h3 id="reading-register-values">Reading Register Values</h3>
+<div class="outline-text-3" id="text-reading-register-values">
+<p>
+Most registers are used to control the operation of the device.
+</p>
+
+<p>
+Once a value is written it does not change.
+</p>
+
+<p>
+However, other registers may be used to report value which are changed by the VM itself or shared between multiple clients of the VM. In these cases (and for debugging) it is necessary to be able to read register values:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Character</th>
+<th scope="col" class="org-left">Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>p</code></td>
+<td class="org-left">Print the register pointed to by R1.</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+The p command prints the value of the register pointed to by R1 as a carriage return bounded hexadecimal value:
+</p>
+
+<pre class="example">
+&lt;CR&gt;XY&lt;CR&gt;
+</pre>
+
+<p>
+where XY are two ascii characters representing the register value.
+</p>
+
+<p>
+The carriage returns are a convenience; it means you can talk to the VM using a standard terminal and read back any register value required, for example:
+</p>
+
+<pre class="example">
+[45]@p
+</pre>
+
+<p>
+to read the value of register R69 which would per the earlier example return
+</p>
+
+<pre class="example">
+&lt;CR&gt;ba&lt;CR&gt;
+</pre>
+</div>
+</div>
+
+<div id="outline-container-org20ef079" class="outline-3">
+<h3 id="multi-byte-registers">Multi-byte Registers</h3>
+<div class="outline-text-3" id="text-multi-byte-registers">
+<p>
+Everything needed to program and view register values can be done using commands already described. However, there are a number of commands and shortcuts which can simplify the addressing and programming of VM registers, especially multi-byte registers.
+</p>
+
+<p>
+These are listed in the <a href="#commands">Command Chapter</a> but two of the most useful are:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Character</th>
+<th scope="col" class="org-left">Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>z</code></td>
+<td class="org-left">Store value in R0 and increment the value of R1.</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>n</code></td>
+<td class="org-left">Increment Address Register</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+Sets of adjacent registers are used by some VM commands to represent 16, 24 or 32 bit values. They are arranged in little-endian order and the z command makes their programming easy. For example, to program the 32 bit value <code>305</code>, <code>419</code>, <code>896</code> to the 32 bit register set R80 to R83 can be done as follows:
+</p>
+
+<pre class="example">
+[50]@[78]z[56]z[34]z[12]s
+</pre>
+
+<p>
+This can be further simplified in most VM versions because the <code>[</code> and <code>]</code> commands are optional:
+</p>
+
+<pre class="example">
+50@78z56z34z12s
+</pre>
+
+<p>
+The <code>[</code> and <code>]</code> commands will usually be used throughout the remainder of this document for clarity and portability. They are also often used in driver code to parse command string templates (used to generate command strings).
+</p>
+</div>
+</div>
+
+<div id="outline-container-org98e466a" class="outline-3">
+<h3 id="special-commands">Special Commands</h3>
+<div class="outline-text-3" id="text-special-commands">
+<p>
+There are a few special commands reserved for or used by the VM (in all versions):
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Command</th>
+<th scope="col" class="org-left">Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>?</code></td>
+<td class="org-left">Print a <code>&lt;CR&gt;</code> delimited 8 character string identifying the VM version.</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>!</code></td>
+<td class="org-left">Soft VM reset, stop active operations, terminate command sequence.</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>.</code></td>
+<td class="org-left">Terminate a command sequence (with optional context switch).</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+Use of these commands is optional but <code>?</code> is recommended (to confirm the VM version being used) and <code>!</code> or <code>.</code> to stop the device from active operations and return it to its quiescent (i.e. low power) state when required.
+</p>
+</div>
+</div>
+</div>
+
+<div id="outline-container-orgd56634f" class="outline-2">
+<h2 id="operation">Operation</h2>
+<div class="outline-text-2" id="text-operation">
+<div class="labeller">
+<p>
+BitScope Virtual Circuit
+</p>
+
+</div>
+<p>
+The <a href="#api">first chapter</a> described the API for the universal VM that provide access to everything BitScope can do.
+This chapter and those that follow describe the actual registers, types, values and commands required to program the virtual and physical circuits of the data acquisition, synthesis and analysis hardware in BitScope.
+</p>
+</div>
+
+<div id="outline-container-org6404436" class="outline-3">
+<h3 id="primary-functions">Primary Functions</h3>
+<div class="outline-text-3" id="text-primary-functions">
+<p>
+The primary functions of BitScope are:
+</p>
+
+<ol class="org-ol">
+<li>High speed analog and logic waveform capture to internal buffers</li>
+<li>Acquisition of previously captured data from those buffers to the host</li>
+<li>Lower speed continuous streaming capture to the connected host device</li>
+<li>Generation of analog and logic waveforms, voltages and clocks</li>
+</ol>
+
+<p>
+Different models offer different performance characteristics but all devices include these functions.
+</p>
+</div>
+</div>
+
+<div id="outline-container-org30b84c9" class="outline-3">
+<h3 id="secondary-functions">Secondary Functions</h3>
+<div class="outline-text-3" id="text-secondary-functions">
+<p>
+Most BitScopes offer a range of secondary functions including:
+</p>
+
+<ol class="org-ol">
+<li>Providing power, ground, clocks and control signals to connected circuits</li>
+<li>Storing and recalling persistent values from on-board FLASH (e.g.  calibration coefficients)</li>
+<li>Driving various physical indicators including LEDs and control voltages</li>
+<li>Communicating and controlling connected Smart POD devices (using VM byte-code)</li>
+<li>Performing post-capture signal processing such as decimation and filtering</li>
+</ol>
+
+<p>
+Not all BitScopes include all of these functions but this is indicated elsewhere in this document.
+</p>
+</div>
+</div>
+
+<div id="outline-container-org7c0b07c" class="outline-3">
+<h3 id="command-groups">Command Groups</h3>
+<div class="outline-text-3" id="text-command-groups">
+<p>
+Viewed as a generic virtual machine, the register map is simply a set of 256 byte-wide registers where the first two registers (R0 and R1) and a small sub-set of commands have functionality dedicated to the operation of the VM itself.
+</p>
+
+<p>
+All the other registers are defined and used in the context of the BitScope commands that perform the waveform capture, generation and acquisition functions of the device. These are managed in command groups follows:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Group</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Core</td>
+<td class="org-left">Core Virtual Machine functionality (<code>R0</code>, <code>R1</code>)</td>
+</tr>
+
+<tr>
+<td class="org-left">Entry</td>
+<td class="org-left">Data entry commands and registers (<code>[</code> , <code>]</code>, <code>0..9..f</code>)</td>
+</tr>
+
+<tr>
+<td class="org-left">RegOps</td>
+<td class="org-left">Register operations to store, print and manage registers (<code>s</code>, <code>p</code>, <code>z</code>)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left">Frame based high speed waveform and logic capture (<code>D</code> &amp; <code>C</code>)</td>
+</tr>
+
+<tr>
+<td class="org-left">Stream</td>
+<td class="org-left">Continuous streaming waveform and logic data capture (<code>T</code>)</td>
+</tr>
+
+<tr>
+<td class="org-left">Acquire</td>
+<td class="org-left">High speed data acquisition to the host (<code>S</code> and <code>A</code>, usually user after a Trace)</td>
+</tr>
+
+<tr>
+<td class="org-left">Generate</td>
+<td class="org-left">Programmable voltage, waveform, clock and logic/protocol pattern generation.</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left">System commands to control host communications with the BitScope.</td>
+</tr>
+
+<tr>
+<td class="org-left">I/O</td>
+<td class="org-left">Smart POD I/O commands for communicating with connected peripherals.</td>
+</tr>
+
+<tr>
+<td class="org-left">Flash</td>
+<td class="org-left">Access to BitScope's onboard persistent storage.</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+
+<div id="outline-container-org638b9cf" class="outline-3">
+<h3 id="register-groups">Register Groups</h3>
+<div class="outline-text-3" id="text-register-groups">
+<p>
+In addition to the command groups, registers may be further classified as follows:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Group</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Spock</td>
+<td class="org-left">High speed capture hardware control registers (<code>&lt;</code> and <code>&gt;</code> commands).</td>
+</tr>
+
+<tr>
+<td class="org-left">Config</td>
+<td class="org-left">Pre-op hardware configuration registers, automatically applied.</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left">Waveform and logic generator control registers (<code>R</code>, <code>W</code>, <code>X</code>, <code>Y</code>, and <code>Z</code> commands).</td>
+</tr>
+
+<tr>
+<td class="org-left">Comms</td>
+<td class="org-left">Baud rate control for host communications (only some models).</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left">Pre-op hardware configuration registers requiring the <code>U</code> command.</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+There are many registers associated with programming each of BitScope's functions so the command and register tables at the end of this document are defined in terms of these command and register groups.
+</p>
+</div>
+</div>
+
+<div id="outline-container-org53c6ae4" class="outline-3">
+<h3 id="programming-example">Example</h3>
+<div class="outline-text-3" id="text-programming-example">
+<p>
+Using VM10 (BS10) one can control the intensity of the front panel LEDs via their respective registers:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Group</th>
+<th scope="col" class="org-left">Register</th>
+<th scope="col" class="org-right">N</th>
+<th scope="col" class="org-left">A</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">System</td>
+<td class="org-left"><code>vrLedLevelRED</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[fa]</code></td>
+<td class="org-left">Red LED Intensity</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left"><code>vrLedLevelGRN</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[fb]</code></td>
+<td class="org-left">Green LED Intensity</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left"><code>vrLedLevelYEL</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[fc]</code></td>
+<td class="org-left">Yellow LED Intensity</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+To turn the RED LED on to full intensity:
+</p>
+
+<pre class="example">
+[fa]@[ff]s
+</pre>
+
+<p>
+To turn it off (note: it will continue to glow very dimly to indicate that BS10 has power applied):
+</p>
+
+<pre class="example">
+[00]s
+</pre>
+
+<p>
+and to enable it at low intensity:
+</p>
+
+<pre class="example">
+[10]s
+</pre>
+
+<p>
+Note that it's not necessary to reprogram R1 each time, it already has the correct value from the first call. Also, the short-cuts (omitting <code>[</code> and <code>]</code>) mean turning all three LEDs on can be done as:
+</p>
+
+<pre class="example">
+fa@ffzffzffs
+</pre>
+
+<p>
+or even:
+</p>
+
+<pre class="example">
+fa@ffzzs
+</pre>
+
+<p>
+and off again as:
+</p>
+
+<pre class="example">
+fa@00zzs
+</pre>
+
+<p>
+Note that in this case it is necessary to reprogram the address register because the z commands modified it. All register programming is as simple as this but unlike most, this example has results that are immediately visible (the LEDs turning on and off).
+</p>
+</div>
+</div>
+</div>
+
+<div id="outline-container-org93d4278" class="outline-2">
+<h2 id="capture">Capture</h2>
+<div class="outline-text-2" id="text-capture">
+<p>
+The most frequent use for BitScope is the triggered capture of analog and/or logic waveforms. 
+</p>
+
+<p>
+This is referred to as a trace and the command to initiate it is <code>D</code>.
+</p>
+
+<p>
+A set of registers are programmed to establish the sample rate and duration, analog input scaling and offset, trigger condition, pre and post trigger delays, timeout and trace, buffer and clock mode.
+</p>
+
+<p>
+These register settings define exactly what type of data to capture and how to capture it.
+</p>
+
+<p>
+After the registers are assigned, the Spock <code>&gt;</code> and configuration <code>U</code> commands are issued to set up the high speed data acquisition hardware, configure signal ranges and related settings for the pending trace.
+</p>
+
+<p>
+The <code>D</code> command is then issued to commence the trace.
+</p>
+
+<p>
+When the trace completes, BitScope returns the buffer sample address and one or more timestamps to report when the trace commenced and when it completed (which depends on specified trigger and/or timeout values). 
+</p>
+
+<p>
+The whole process takes between 2 and 5 ms plus the time to actually capture the signals.
+</p>
+</div>
+<div id="outline-container-orgec0721d" class="outline-3">
+<h3 id="trace-setup">Trace Setup</h3>
+<div class="outline-text-3" id="text-trace-setup">
+<p>
+The core set of registers used to program a trace are:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Group</th>
+<th scope="col" class="org-left">Register</th>
+<th scope="col" class="org-right">N</th>
+<th scope="col" class="org-left">A</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTraceMode</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[21]</code></td>
+<td class="org-left">Trace Mode</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrClockTicks</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[2e]</code></td>
+<td class="org-left">Master Sample (clock) period (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrClockScale</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[14]</code></td>
+<td class="org-left">Clock divide by N (low byte)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTraceIntro</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[26]</code></td>
+<td class="org-left">Pre-trigger capture count (samples)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTraceOutro</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[2a]</code></td>
+<td class="org-left">Post-trigger capture count (samples)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTraceDelay</code></td>
+<td class="org-right">4</td>
+<td class="org-left"><code>[22]</code></td>
+<td class="org-left">Delay period (us)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTimeout</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[2c]</code></td>
+<td class="org-left">Auto trace timeout (auto-ticks)</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+The most important register is <code>vrTraceMode</code>.
+</p>
+
+<p>
+It selects the method by which the device will perform the trace.
+</p>
+
+<p>
+The trace mode automatically selects the associated clock and buffer modes used which in turn define the available sample rates and capture channels. For example the <code>tmMixedChop</code> trace mode selects <code>ckChop</code> and <code>bmChopDual</code> clock and buffer modes. See the <a href="#trace-modes">trace mode table</a> for the full list of trace modes and associated clock and buffer modes.
+</p>
+
+<p>
+When the trace mode is selected the sample rate is programmed via the <code>vrClockTicks</code> and <code>vrClockScale</code> registers. With reference to the <a href="#clock-modes">clock mode table</a>, the <code>vrClockTicks</code> register must be programmed with a value within the clock tick limits defined for the selected clock mode. A "tick" is a divisor of the master clock (40 MHz) to produce the desired sample rate. In some modes this may be further divided via the <code>vrClockScale</code> register.
+</p>
+
+<p>
+The sample rate (Fs) used for the trace can therefore be calculated as:
+</p>
+
+<pre class="example">
+Fs = 40 MHz / (vrClockTicks * vrClockScale)
+</pre>
+
+<p>
+Next the duration of the post trigger capture is programmed via <code>vrTraceOutro</code> (expressed in sample units at the programmed sample rate) and (optionally) the pre-trigger capture duration via <code>vrTraceIntro</code> (also in samples).
+</p>
+
+<p>
+The post trigger duration is very important because it defines the minimum number of samples the trace will acquire after the trigger.  Depending on the trigger event more samples than <code>vrTraceIntro</code> samples may be acquired but at least this number is guaranteed to be captured (so long as the sum of both registers does not exceed the buffer size).
+</p>
+
+<p>
+If the trace is to start the data capture at some point in time after the trigger event, the duration of this post- trigger delay may be specified via the <code>vrTraceDelay</code> register. Unlike the intro and outro registers, this value is expressed in microseconds (not samples). When a non-zero value is used for trace delay means there will be a discontinuity in the captured data at the trigger point because capture ceases (for <code>vrTraceDelay</code> microseconds) before resuming (for <code>vrTraceOutro</code> samples).
+</p>
+
+<p>
+An optional (auto trace) timeout may also be specified via <code>vrTimeout</code>.  The best way to understand the steps involved to set up a trace is to work through an example, in this case an analog signal is captured for 1.76mS following a rising edge zero crossing sampled at 1MHz on Channel A:
+</p>
+
+<pre class="example">
+[7b]@[80]s                      # KitchenSinkA* (enable hardware comparators)
+[7c]@[80]s                      # KitchenSinkB* (enable analog filter)
+[fb]@[00]s                      # LedLevelGRN (turn CHB LED off, VM10 only)
+[fc]@[c0]s                      # LedLevelYEL (turn CHA LED on, VM10 only)
+[37]@[01]s                      # AnalogAnable (enable CHA input circuits)
+[64]@[28]s[65]@[1c]s            # ConvertorLo (set convertor range, low side)
+[66]@[c1]s[67]@[b5]s            # ConvertorHi (set convertor range, high side)
+[14]@[01]s[15]@[00]s            # ClockScale (set clock prescaler)
+[2e]@[28]s[2f]@[00]s            # ClockTicks (set clock divider)
+[31]@[00]s                      # BufferMode (choose the capture buffer mode)
+[21]@[00]s                      # TraceMode (choose the trace mode)
+[22]@[00]s[23]@[00]s            # TraceDelay (set post trigger delay, low)
+[24]@[00]s[25]@[00]s            # TraceDelay (set post trigger delay, high)
+[26]@[80]s[27]@[00]s            # TraceIntro (set pre-trigger capture count)
+[2a]@[e0]s[2b]@[06]s            # TraceOutro (set post-trigger capture count)
+[06]@[7f]s                      # TriggerMask (set the trigger logic mask)
+[05]@[80]s                      # TriggerLogic (program the trigger logic)
+[32]@[04]s[33]@[00]s            # TriggerIntro (set trigger hold-off filter duration)
+[34]@[04]s[35]@[00]s            # TriggerOutro (set trigger hold-on filter duration)
+[44]@[00]s[45]@[00]s            # TriggerValue (set digital trigger level, optional)
+[68]@[f5]s[69]@[68]s            # TriggerLevel (set analog trigger level)
+[07]@[20]s                      # SpockOption* (choose edge triggered comparator mode)
+[2c]@[00]s[2d]@[00]s            # Timeout (specify a timeout, forever in this case)
+[3a]@[00]s[3b]@[00]s            # Prelude (set the buffer default value; zero)
+[08]@[00]s[09]@[00]s[0a]@[00]s  # SampleAddress (assign the trace start address)
+&gt;                               # (program capture hardware registers)
+U                               # (programming other hardware registers)
+D                               # commence the trace!
+</pre>
+</div>
+</div>
+
+<div id="outline-container-orgd10eceb" class="outline-3">
+<h3 id="trigger-setup">Trigger Setup</h3>
+<div class="outline-text-3" id="text-trigger-setup">
+<p>
+Normally, the trace will be triggered. The registers used are:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Group</th>
+<th scope="col" class="org-left">Register</th>
+<th scope="col" class="org-right">N</th>
+<th scope="col" class="org-left">A</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Spock</td>
+<td class="org-left"><code>vrSpockOption</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[07]</code></td>
+<td class="org-left">Spock Option Register</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTriggerIntro</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[32]</code></td>
+<td class="org-left">Edge trigger intro filter counter (samples/2)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTriggerOutro</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[34]</code></td>
+<td class="org-left">Edge trigger outro filter counter (samples/2)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTriggerValue</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[44]</code></td>
+<td class="org-left">Digital (comparator) trigger (signed)</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vrTriggerLevel</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[68]</code></td>
+<td class="org-left">Trigger Level (comparator, unsigned)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTimeout</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[2c]</code></td>
+<td class="org-left">Auto trace timeout (auto-ticks)</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+First choose the trigger type, source, edge and channel swap via <code>vrSpockOption</code> register. Next set up the trigger filter parameters via the <code>vrTriggerIntro</code> and <code>vrTriggerOutro</code> registers. Finally, assign the level via <code>vrTriggerValue</code> (if using SALT) or <code>vrTriggerLevel</code> (if using COMP).
+</p>
+
+<p>
+If the trace should trigger when no trigger event is seen, put a non-zero value (in auto-tick) in the <code>vrTimeout</code> register.
+</p>
+
+<p>
+The values used for the trigger intro and outro define the number of samples the signal must be seen to be FALSE followed by the number of samples it must be seen to be TRUE for a trigger event to be registered.
+</p>
+
+<p>
+The minimum intro is zero but the minimum outro must be one or more. If the intro is set to zero it means the trigger will occur as soon as it is seen to be true (i.e. it will effectively be a LEVEL trigger not an EDGE) trigger. The recommended default for both registers is 4. This will ensure that the signal must be in the trigger false condition for at least 4 samples followed by the true condition for another 4 samples.  This will reject most noise and glitches appearing in the signal. For a hair trigger use the values 1 and 2 or for greater noise rejection (but slower trigger) values larger than 4.
+</p>
+</div>
+</div>
+
+<div id="outline-container-orga0cc291" class="outline-3">
+<h3 id="trace-completion">Trace Completion</h3>
+<div class="outline-text-3" id="text-trace-completion">
+<p>
+While tracing and upon completion, the <code>D</code> command returns a series of status packets that look like this.
+</p>
+
+<pre class="example">
+02           # stWait (trace started)
+41b799c8     # timestamp
+00           # stDone (trace complete)
+41b8d784     # timestamp
+000007eb     # address
+</pre>
+
+<p>
+Each packet comprises a status token (e.g. stWait, stDone) followed by one or more payload fields. Each token and all the fields that follow are delimited by carriage return characters.
+</p>
+</div>
+</div>
+
+<div id="outline-container-org8d11efe" class="outline-3">
+<h3 id="status-packets">Status Packets</h3>
+<div class="outline-text-3" id="text-status-packets">
+<p>
+The set of all status tokens and their payloads returned by the D and K commands are:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Name</th>
+<th scope="col" class="org-right">Token</th>
+<th scope="col" class="org-left">Payload</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>stDone</code></td>
+<td class="org-right">0</td>
+<td class="org-left">timestamp, address</td>
+<td class="org-left">trace complete (normally)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>stAuto</code></td>
+<td class="org-right">1</td>
+<td class="org-left">timestamp, address</td>
+<td class="org-left">trace terminated (timed out)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>stWait</code></td>
+<td class="org-right">2</td>
+<td class="org-left">timestamp</td>
+<td class="org-left">trace in progress (waiting for trigger)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>stStop</code></td>
+<td class="org-right">3</td>
+<td class="org-left">timestamp, address</td>
+<td class="org-left">trace terminated (manually, K command)</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+The D command always returns <code>stWait</code> immediately (to report when the trace actually commenced). When the trace completes normally the <code>stDone</code> token is returned or if a timeout occurs or the trace is terminated the <code>stAuto</code> or <code>stStop</code> tokens is returned instead.
+</p>
+
+<p>
+Every packet reports a timestamp and most report a buffer capture address as well.
+</p>
+</div>
+</div>
+
+<div id="outline-container-org70d6c1f" class="outline-3">
+<h3 id="timestamps">Timestamps</h3>
+<div class="outline-text-3" id="text-timestamps">
+<p>
+BitScope applies a timer to all trace operations. The timer is maintained to very high precision (25 ns) regardless of the sample rate used for the trace and it is reported (as a timestamp) each time a status packet is returned. It is reported as a 32 bit value in units of 25 ns ticks.
+</p>
+
+<p>
+The timer operates continuously and rolls over in epochs of approximately 107 seconds. The host can synchronise its own time of day with the timer via timestamps to reconcile the epoch periodically (once a minute or more often is recommended).
+</p>
+
+<p>
+In many applications timestamps may be ignored. However, they are very useful if performing multiple high speed episodic waveform captures where all the results need to be precisely time referenced to each other. This is exceptionally useful in data acquisition, remote telemetry and phase coherent monitoring applications.
+</p>
+</div>
+</div>
+
+<div id="outline-container-org1e300b4" class="outline-3">
+<h3 id="capture-buffer">Capture Buffer</h3>
+<div class="outline-text-3" id="text-capture-buffer">
+<p>
+When performing a trace the acquired signal data is written to a high speed internal capture buffer. The number of channels and data types captured depends on the buffer mode used by the selected trace mode but in all cases the buffer is circular. Acquisition continues "forever" (oldest data is overwritten by the newest) until the specified trigger event, a timeout or a cancellation event occurs.
+</p>
+
+<p>
+The buffer address to which the next sample is written is to be written is maintained by the <code>vrSampleAddress</code> register. This register may be manually programmed (normally to start at "zero") but it need not be. It may also be read (via the <code>vrSampleCounter</code> register) but usually this is usually not necessary either because its value is reported as the address payload in the <code>stDone</code>, <code>stAuto</code> and <code>stStop</code> status packets upon completion of a trace.
+</p>
+
+<p>
+This address is used to calculate the starting point of the captured data when uploading it to the host. Important: the address is that of the <i>next sample</i> to be written. Upon trace completion this address must be "rewound modulo the buffer size" by the number of post trigger samples requested for the trace (i.e. <code>vrTraceOutro=samples). This value is then written to =vrSampleAddress</code> prior to issuing the dump command to acquire the data.
+</p>
+</div>
+</div>
+
+<div id="outline-container-org45508fc" class="outline-3">
+<h3 id="trace-termination">Trace Termination</h3>
+<div class="outline-text-3" id="text-trace-termination">
+<p>
+If a trace is initiated which never triggers (either because the trigger condition programmed for the trace is incorrect or the expected event never occurs) the trace will never complete. To prevent this a timeout can be used to force an "auto trace" or the trace can be cancelled manually (and signals captured up until that point may then be acquired).
+</p>
+
+<p>
+Trace termination is achieved in one of two ways:
+</p>
+
+<div class="expander">
+<ol class="org-ol">
+<li>A non-zero timeout value is specified via the <code>vrTimeout</code> register, and/or</li>
+<li>the trace is manually terminated using the <code>K</code> command.</li>
+</ol>
+
+</div>
+
+<p>
+If a non-zero value is assigned to the <code>vrTimeout</code> register a timeout down-counter is activated upon trace start which counts in "auto ticks".  When the count reaches zero a timeout event occurs. This is identical to a trigger event in that the trace terminates and the completion data is returned but the <code>stAuto</code> token is returned instead of <code>stDone</code>. A timeout tick period is 6400 nS and <code>vrTimeout</code> is 16 bits which supports a maximum timeout of 419 ms. If a timeout longer than this is required the K command must be issued to terminate the trace instead.
+</p>
+</div>
+</div>
+</div>
+
+<div id="outline-container-orgb35e3ef" class="outline-2">
+<h2 id="upload">Upload</h2>
+<div class="outline-text-2" id="text-upload">
+<p>
+Once data has been captured to the internal buffer it is uploaded to the host. The following sample continues the one started above. In this case, dump 128 samples about the trigger:
+</p>
+
+<pre class="example">
+[31]@[00]s                         # BufferMode (selected buffer mode)
+[08]@[cc]s[09]@[00]s[0a]@[00]s     # SampleAddress (assign the dump start address)
+[1e]@[00]s                         # DumpMode (dump mode, raw in this case)
+[30]@[00]s                         # DumpChan (channel selected to dump)
+[1c]@[80]s[1d]@[00]s               # DumpCount (samples to dump, 128 in this case)
+[16]@[01]s[17]@[00]s               # DumpRepeat (number of times to repeat the dump)
+[18]@[01]s[19]@[00]s               # DumpSend (points per sample, N/A in this case)
+[1a]@[ff]s[1b]@[ff]s               # DumpSkip (points per skip, N/A in this case)
+&gt;                                  # (program capture hardware registers)
+A                                  # (commence the data dump)
+</pre>
+</div>
+
+<div id="outline-container-org97b36cb" class="outline-3">
+<h3 id="buffer-mode">Buffer Mode</h3>
+<div class="outline-text-3" id="text-buffer-mode">
+<p>
+The buffer address <code>vrSampleAddress</code> and the buffer mode <code>vrBufferMode</code> registers are shared with the trace command <code>D</code> and perform the same functions. Once programmed (for a trace) they may not need to be changed for the dump <code>A</code> when dumping the entire buffer to the host. To dump only part of the buffer the (start) sample address may be programmed each time the dump is performed to start at the trigger point or some point before the trigger.
+</p>
+</div>
+</div>
+<div id="outline-container-orgcbfa55f" class="outline-3">
+<h3 id="dump-mode">Dump Mode</h3>
+<div class="outline-text-3" id="text-dump-mode">
+<p>
+BitScope offers a range of dump modes which define how data is uploaded to the host:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Name</th>
+<th scope="col" class="org-right">Token</th>
+<th scope="col" class="org-left">Format</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>dmRaw</code></td>
+<td class="org-right">0</td>
+<td class="org-left">unsigned 8 bit</td>
+<td class="org-left">raw dump (send/skip ignored)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>dmBurst</code></td>
+<td class="org-right">1</td>
+<td class="org-left">unsigned 8 bit</td>
+<td class="org-left">decimated send burst, skip block (depreciated)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>dmSummed</code></td>
+<td class="org-right">2</td>
+<td class="org-left">signed 16 bit</td>
+<td class="org-left">decimated (skip), summed (send)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>dmMinMax</code></td>
+<td class="org-right">3</td>
+<td class="org-left">unsigned 8+8 bit</td>
+<td class="org-left">decimated (skip), min/max (send)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>dmAndOr</code></td>
+<td class="org-right">4</td>
+<td class="org-left">unsigned 8+8 bit</td>
+<td class="org-left">decimated (skip), and/or (send)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>dmNative</code></td>
+<td class="org-right">5</td>
+<td class="org-left">signed 1.15 bit</td>
+<td class="org-left">raw dump (send/skip ignored)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>dmFilter</code></td>
+<td class="org-right">6</td>
+<td class="org-left">signed 1.15 bit</td>
+<td class="org-left">decimated (skip), decimated &amp; filtered (send)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>dmSpan</code></td>
+<td class="org-right">7</td>
+<td class="org-left">signed 1.15 bit</td>
+<td class="org-left">decimated (skip), min/max (send)</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+The default and recommended mode is dmRaw which is used in the examples.  The other modes are documented later.
+</p>
+</div>
+</div>
+<div id="outline-container-org4cad99a" class="outline-3">
+<h3 id="dump-channel">Dump Channel</h3>
+<div class="outline-text-3" id="text-dump-channel">
+<p>
+BitScope can trace multiple channels simultaneously but one normally dumps them one at a time. The dump channel register <code>vrDumpChan</code> specifies which of several channels to dump next.
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Type</th>
+<th scope="col" class="org-right">H</th>
+<th scope="col" class="org-right">Index</th>
+<th scope="col" class="org-right">Value</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Analog</td>
+<td class="org-right">0</td>
+<td class="org-right">0..127</td>
+<td class="org-right">0..127</td>
+<td class="org-left">Analog channel index</td>
+</tr>
+
+<tr>
+<td class="org-left">Logic</td>
+<td class="org-right">1</td>
+<td class="org-right">0..126</td>
+<td class="org-right">128..254</td>
+<td class="org-left">Logic channel index</td>
+</tr>
+
+<tr>
+<td class="org-left">Diagnostic</td>
+<td class="org-right">1</td>
+<td class="org-right">127</td>
+<td class="org-right">255</td>
+<td class="org-left">Diagnostic channel</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+There are only two analogue channel indexes (0 and 1) and eight logic (128..135). The other values are reserved for models with different numbers of channels.
+</p>
+</div>
+</div>
+<div id="outline-container-orgf2e7dea" class="outline-3">
+<h3 id="dump-count">Dump Count</h3>
+<div class="outline-text-3" id="text-dump-count">
+<p>
+The dump count <code>vrDumpCount</code> specifies how many (optionally decimated) samples to dump from the device. How many samples are read from the buffer depends on the decimation ratio and may be more than the count but the number of samples returned to the host will always been the count.
+</p>
+</div>
+</div>
+<div id="outline-container-org995dbbf" class="outline-3">
+<h3 id="dump-repeat">Dump Repeat</h3>
+<div class="outline-text-3" id="text-dump-repeat">
+<p>
+The number of dumps (of size <code>vrDumpCount</code>) may be repeated as specified by <code>vrDumpRepeat</code>. Normally this register will be set to one. If more than 2\^16 samples are required (i.e. on devices with larger buffers) and/or if a dump needs to be broken down into smaller chunks (e.g. to meet MTU requirements of the host link), this register may be used.
+</p>
+</div>
+</div>
+<div id="outline-container-org1bd5d70" class="outline-3">
+<h3 id="dump-send-and-skip">Dump Send and Skip</h3>
+<div class="outline-text-3" id="text-dump-send-and-skip">
+<p>
+The send <code>vrDumpSend</code> and skip <code>vrDumpSkip</code> registers specify a decimation ratio to apply when dumping data. This is a convenience and bandwidth optimizing feature; it means that only a (useful) data sub-set needs to be dumped to the host. The data that is actually sent to the host depends on the dump mode.
+</p>
+</div>
+</div>
+</div>
+<div id="outline-container-orgf436f80" class="outline-2">
+<h2 id="acquisition">Acquisition</h2>
+<div class="outline-text-2" id="text-acquisition">
+<p>
+The data acquisition command <code>T</code> is the other mechanism by which BitScope captures data. 
+</p>
+
+<p>
+One or more channels are captured in one of several streaming modes with data uploaded directly to the host without buffering in the BitScope. No trigger or timeouts are required and acquisition is continuous. In this mode capture is limited to the speed of the link to the host which may be slower than the maximum rate at which BitScope can perform a trace.
+</p>
+
+<p>
+The registers are programmed to establish the streaming mode, number and of channels, sample rate and analog input scaling and offset.
+</p>
+
+<p>
+After the registers are assigned, the spock <code>&gt;</code> and configuration <code>U</code> commands are issued to set up the data acquisition hardware, configure signal ranges and related settings for the pending acquisition. 
+</p>
+
+<p>
+The <code>T</code> command is then issued to commence the stream which continues until stopped manually.
+</p>
+
+<p>
+The set of registers used to program streaming data acquisition are:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Group</th>
+<th scope="col" class="org-left">Register</th>
+<th scope="col" class="org-right">N</th>
+<th scope="col" class="org-left">A</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTraceMode</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[21]</code></td>
+<td class="org-left">Trace Mode</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrClockTicks</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[2e]</code></td>
+<td class="org-left">Master Sample (clock) period (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Stream</td>
+<td class="org-left"><code>vrStreamIdent</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[36]</code></td>
+<td class="org-left">Stream data token</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+As with waveform capture the <code>vrTraceMode</code> specifies the <a href="#stream-modes">streaming capture mode</a> by which the device will perform the data acquisition. The trace mode defines the available sample rates and capture channels. For example <code>tmStreamTwo</code> mode allows a pair of analog but no logic channels to be selected at 12 bit resolution has a more limited maximum sample rate whereas <code>tmStreamAll</code> allows streaming capture of both analog and up to 8 logic channels at lower analog bit sample resolution but a higher maximum sample rate.
+</p>
+
+<p>
+The sample rate is programmed via the <code>vrClockTicks</code> register. A "tick" is a divisor of the master clock (nominally 40 MHz) to produce the desired sample rate. The sample rate (Fs) used for the trace can therefore be calculated as:
+</p>
+
+<pre class="example">
+Fs = 40 MHz / vrClockTicks
+</pre>
+
+<p>
+With reference to the <a href="#stream-modes">stream mode table</a> the <code>vrClockTicks</code> register must be programmed with a value less than 2^14 and greater than a lower tick limit defined for the selected mode in the table.
+</p>
+
+<p>
+The streamed data is returned unframed (just a continous stream of 8-bit samples) or framed with 8-bit and 12-bit samples packed into frames. The format depends on the streaming mode selected. The value programmed to the <code>vrStreamIdent</code> register is used to identify samples inside the frames.
+</p>
+
+<p>
+In <code>tmStreamAll</code> mode, the <code>vrStreamIdent</code> value is followed by a frame of 1, 2 or 3 bytes comprising CHA, CHB and (all 8) Logic channels (depending on which channels have been enabled).
+</p>
+
+<p>
+In the 12 bit modes (<code>tmStreamOne</code> and <code>tmStreamTwo</code>) data is left justified big-endian. The low (otherwise unused) nybble is set to the high/low nybble of <code>vrStreamIdent</code> (which defaults to <code>A5</code> which toggles "A" and then "5", but is can be user set to any value). In <code>tmStreamTwo</code> this differentiates between CHA and CHB. In <code>tmStreamOne</code> it alternates with each successive sample which offers a simple continuity test and a reliable way to get sync from the stream.
+</p>
+</div>
+</div>
+<div id="outline-container-org6dca038" class="outline-2">
+<h2 id="generation">Generation</h2>
+<div class="outline-text-2" id="text-generation">
+<p>
+Operating concurrently with waveform capture or data acquisition is the built-in waveform, clock and logic generator. The modus operandi for waveform generation is to:
+</p>
+
+<div class="expander">
+<ol class="org-ol">
+<li><code>Y</code> =&gt; Synthesize a canonic wavetable (or W =&gt; Download a canonic wavetable or logic pattern).</li>
+<li><code>X</code> =&gt; Translate the canonic wavetable to the replay buffer ( or W =&gt; download a user waveform).</li>
+<li><code>Z</code> =&gt; Program the clock and replay parameters and start the generator.</li>
+</ol>
+
+</div>
+
+<p>
+The <code>Y</code> and (sometimes) <code>X</code> steps are optional. Only <code>Z</code> is always required. All three commands have at least two arguments, command <code>vpCmd</code> and mode <code>vpMode</code>. The best way to understand the steps involved is to see an example, in this case a 4kHz sinusoid:
+</p>
+
+<pre class="example">
+[7c]@[40]sU                                # KitchenSinkB (Enable generator output)
+
+[5a]@[00]s[5b]@[80]s                       # vpSymmetry (Symmetry, 0..100% Y)
+[46]@[00]s[47]@[00]sY                      # vpCmd, vpMode, SYNTHESIZE!
+
+[4a]@[e8]s[4b]@[03]s                       # vpSize (Operation size, 1000 samples)
+[4c]@[00]s[4d]@[00]s                       # vpIndex (Operation Index, table start)
+[4e]@[00]s[4f]@[00]s                       # vpAddress (Destination Address, buffer start)
+[54]@[ff]s[55]@[ff]s                       # vpLevel (Output Level, full scale)
+[56]@[00]s[57]@[00]s                       # vpOffset (Output Offset, zero)
+[5a]@[93]s[5b]@[18]s[5c]@[04]s[5d]@[00]s   # vpRatio (Phase Ratio)
+[46]@[00]s[47]@[00]sX                      # vpCmd, vpMode, TRANSLATE!
+
+[48]@[04]s[49]@[80]s                       # vpOption (control flags)
+[50]@[28]s[51]@[00]s                       # vpClock (Sample Clock Ticks)
+[52]@[e8]s[53]@[03]s                       # vpModulo (Table Modulo Size)
+[5e]@[0a]s[5f]@[00]s                       # vpMark (Mark Count/Phase)
+[60]@[01]s[61]@[00]s                       # vpSpace (Space Count/Phase)
+[78]@[00]s[79]@[7f]s                       # vrRest (DAC Output Rest Level)
+[46]@[02]s[47]@[00]sZ                      # vpCmd, vpMode, GENERATE!
+</pre>
+</div>
+
+<div id="outline-container-orgf1d7bad" class="outline-3">
+<h3 id="waveform-generator-registers">Generator Registers</h3>
+<div class="outline-text-3" id="text-waveform-generator-registers">
+<p>
+The following sub-set of the VM registers are used for waveform, clock and logic pattern generation:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Group</th>
+<th scope="col" class="org-left">Register</th>
+<th scope="col" class="org-right">N</th>
+<th scope="col" class="org-left">A</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpCmd</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[46]</code></td>
+<td class="org-left">Command Vector</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpMode</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[47]</code></td>
+<td class="org-left">Operation Mode (per command)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpOption</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[48]</code></td>
+<td class="org-left">Command Option (bits fields per command)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpSize</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[4a]</code></td>
+<td class="org-left">Operation (unit/block) size</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpIndex</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[4c]</code></td>
+<td class="org-left">Operation index (eg, P Memory Page)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpAddress</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[4e]</code></td>
+<td class="org-left">General purpose address</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpClock</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[50]</code></td>
+<td class="org-left">Sample (clock) period (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpModulo</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[52]</code></td>
+<td class="org-left">Modulo Size (generic)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpLevel</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[54]</code></td>
+<td class="org-left">Output (analog) attenuation (unsigned)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpOffset</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[56]</code></td>
+<td class="org-left">Output (analog) offset (signed)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpMask</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[58]</code></td>
+<td class="org-left">Translate source modulo mask (unused)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpRatio</code></td>
+<td class="org-right">4</td>
+<td class="org-left"><code>[5a]</code></td>
+<td class="org-left">Translate command ratio (phase step S15.16)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpSymmetry</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[5a]</code></td>
+<td class="org-left">Synthesize Symmetry (U0.8)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpRise</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[82]</code></td>
+<td class="org-left">Rising edge clock (channel 1) phase (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpFall</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[84]</code></td>
+<td class="org-left">Falling edge clock (channel 1) phase (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpControl</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[86]</code></td>
+<td class="org-left">Clock Control Register (channel 1)</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vrKitchenSinkB</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[7c]</code></td>
+<td class="org-left">Kitchen Sink Register B (Waveform Output Enable, Bit 6)</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vpMap</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[99]</code></td>
+<td class="org-left">Clock Output Enable (<code>[00]</code> <code>&gt; disabled, =[12]</code> =&gt; enabled)</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div id="outline-container-org9808721" class="outline-3">
+<h3 id="synthesize-command">Synthesize Command (Y)</h3>
+<div class="outline-text-3" id="text-synthesize-command">
+<p>
+Before generating a waveform the wavetable must be created. There are two ways to do this:
+</p>
+
+<div class="expander">
+<ol class="org-ol">
+<li>Use the synthesize command <code>Y</code> to create a sine, step, tone or exponential waveform, or</li>
+<li>Download a user defined wavetable <code>W</code> and for a completely arbitrary waveform (see next).</li>
+</ol>
+
+</div>
+
+<p>
+The waveforms that can be synthesized using the <code>Y</code> command cover all the primary function generator applications; sinusoid, sawtooth triangle and square waves, steps, impulses and exponential decays and ramps.  Using the <code>Y</code> command is atomic and instantaneous and is recommended for most waveform and function generation purposes:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right"><code>vpCmd</code></th>
+<th scope="col" class="org-right"><code>vpMode</code></th>
+<th scope="col" class="org-left">Function</th>
+<th scope="col" class="org-right">Size</th>
+<th scope="col" class="org-right">Bits</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">0</td>
+<td class="org-right">0</td>
+<td class="org-left">SINE</td>
+<td class="org-right">1024</td>
+<td class="org-right">8</td>
+<td class="org-left">Sinusoidal Waveform</td>
+</tr>
+
+<tr>
+<td class="org-right">0</td>
+<td class="org-right">1</td>
+<td class="org-left">RAMP</td>
+<td class="org-right">1024</td>
+<td class="org-right">8</td>
+<td class="org-left">Triangle/Sawtooth Waveforms</td>
+</tr>
+
+<tr>
+<td class="org-right">0</td>
+<td class="org-right">2</td>
+<td class="org-left">EXPN</td>
+<td class="org-right">1024</td>
+<td class="org-right">8</td>
+<td class="org-left">Exponential Waveform</td>
+</tr>
+
+<tr>
+<td class="org-right">0</td>
+<td class="org-right">3</td>
+<td class="org-left">STEP</td>
+<td class="org-right">1024</td>
+<td class="org-right">8</td>
+<td class="org-left">Square/Impulse Waveforms</td>
+</tr>
+
+<tr>
+<td class="org-right">0</td>
+<td class="org-right">0</td>
+<td class="org-left">SINE</td>
+<td class="org-right">512</td>
+<td class="org-right">16</td>
+<td class="org-left">Sinusoidal Waveform</td>
+</tr>
+
+<tr>
+<td class="org-right">0</td>
+<td class="org-right">1</td>
+<td class="org-left">RAMP</td>
+<td class="org-right">512</td>
+<td class="org-right">16</td>
+<td class="org-left">Triangle/Sawtooth Waveforms</td>
+</tr>
+
+<tr>
+<td class="org-right">0</td>
+<td class="org-right">2</td>
+<td class="org-left">EXPN</td>
+<td class="org-right">512</td>
+<td class="org-right">16</td>
+<td class="org-left">Exponential Waveform</td>
+</tr>
+
+<tr>
+<td class="org-right">0</td>
+<td class="org-right">3</td>
+<td class="org-left">STEP</td>
+<td class="org-right">512</td>
+<td class="org-right">16</td>
+<td class="org-left">Square/Impulse Waveforms</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+
+<div id="outline-container-org4b023ed" class="outline-3">
+<h3 id="write-command">Write Command (W)</h3>
+<div class="outline-text-3" id="text-write-command">
+<p>
+The alternative to the synthesize command <code>Y</code> is the write command <code>W</code>.  With this command a completely arbitrary waveform of up to 1024 samples per period can be generated. The SYNTHESIZE step can be replaced with DOWNLOAD as:
+</p>
+
+<pre class="example">
+[7c]@[40]sU                                  # KitchenSinkB (Enable generator output)
+
+[46]@[00]s[47]@[01]s                         # vpCmd, vpMode (8-bit write, wavetable target)
+[4a]@[01]s[4b]@[00]s                         # vpSize (Write operation size, 1 sample)
+[4e]@[00]s[4f]@[00]s                         # vpAddress (Destination Address, wavetable start)
+
+[01]W[02]W[03]W…                             # write values (01,02,03 to wavetable, 1000 times)
+
+[4a]@[e8]s[4b]@[03]s                         # vpSize (Operation size, 1000 samples)
+[4c]@[00]s[4d]@[00]s                         # vpIndex (Operation Index, table start)
+[4e]@[00]s[4f]@[00]s                         # vpAddress (Destination Address, buffer start)
+[54]@[ff]s[55]@[ff]s                         # vpLevel (Output Level, full scale)
+[56]@[00]s[57]@[00]s                         # vpOffset (Output Offset, zero)
+[5a]@[93]s[5b]@[18]s[5c]@[04]s[5d]@[00]s     # vpRatio (Phase Ratio)
+[46]@[00]s[47]@[00]sX                        # vpCmd, vpMode, TRANSLATE!
+
+[48]@[04]s[49]@[80]s                         # vpOption (control flags)
+[50]@[28]s[51]@[00]s                         # vpClock (Sample Clock Ticks)
+[52]@[e8]s[53]@[03]s                         # vpModulo (Table Modulo Size)
+[5e]@[0a]s[5f]@[00]s                         # vpMark (Mark Count/Phase)
+[60]@[01]s[61]@[00]s                         # vpSpace (Space Count/Phase)
+[78]@[00]s[79]@[7f]s                         # vrRest (DAC Level)
+[46]@[02]s[47]@[00]sZ                        # vpCmd, vpMode, GENERATE!
+</pre>
+</div>
+</div>
+
+<div id="outline-container-orga609cb4" class="outline-3">
+<h3 id="translate-command">Translate Command</h3>
+<div class="outline-text-3" id="text-translate-command">
+</div>
+</div>
+<div id="outline-container-orgbf07a1b" class="outline-3">
+<h3 id="generate-command">Generate Command</h3>
+<div class="outline-text-3" id="text-generate-command">
+</div>
+</div>
+<div id="outline-container-org72d2118" class="outline-3">
+<h3 id="waveforms">Waveforms</h3>
+<div class="outline-text-3" id="text-waveforms">
+<p>
+When the wavetable has been synthesized and translated to the play buffer the generator can started and stopped:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right"><code>vpCmd</code></th>
+<th scope="col" class="org-right"><code>vpMode</code></th>
+<th scope="col" class="org-left">Action</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">1</td>
+<td class="org-right">0</td>
+<td class="org-left">Stop</td>
+<td class="org-left">Stop waveform generator and clock.</td>
+</tr>
+
+<tr>
+<td class="org-right">2</td>
+<td class="org-right">0</td>
+<td class="org-left">Start</td>
+<td class="org-left">Start waveform generator and clock.</td>
+</tr>
+
+<tr>
+<td class="org-right">3</td>
+<td class="org-right">0</td>
+<td class="org-left">Clock</td>
+<td class="org-left">Start clock (without waveform generator).</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+When the waveform generator is running the clock is also running internally. If you wish to generate the clock but not produce any analog waveform, use the Clock sub-command instead of Start sub-command.
+</p>
+</div>
+</div>
+<div id="outline-container-org6e5dcb3" class="outline-3">
+<h3 id="clocks">Clocks</h3>
+<div class="outline-text-3" id="text-clocks">
+<p>
+The clock generator is part of the waveform generator. It may be enabled or not but when the waveform generator is running the clock is used internally to generate the sample clock. When used this way the clock generator is limited to the D/A sample rate, typically 1MHz. When used on its own it can run up to 20MHz (via the Clock sub-command). There are in fact up to three clock channels, all of them running from the same master clock but each of which can be routed to a different output pin and operate at a different phase, e.g. it's easy to produce quadrature phase clocks or generate edge-to-edge logic timing across up to three logic channels.
+</p>
+
+<p>
+The modus operandi for clock generation is to:
+</p>
+
+<div class="expander">
+<ol class="org-ol">
+<li>Enable the clock output pin.</li>
+<li>Set the master clock rate, click rising edge and falling edge phases, and</li>
+<li>Select a clock source, enable and execute.</li>
+</ol>
+
+</div>
+
+<p>
+The best way to understand the steps involved is to see an example, in this case to generate a 4kHz clock:
+</p>
+
+<pre class="example">
+[99]@[12]sU                                  # vpMap (Enable clock 1 on output L5)
+[50]@[10]s[51]@[27]s                         # vpClock (Master clock ticks per period, 20)
+[82]@[00]s[83]@[00]s                         # vpRise (Rising Edge at tick 0)
+[84]@[88]s[85]@[13]s                         # vpFall (Falling Edge at tick 10)
+[86]@[80]s                                   # vpControl (Enable clock source 0)
+[46]@[03]s[47]@[00]sZ                        # vmCmd (Command Vector), GENERATE!
+</pre>
+</div>
+</div>
+</div>
+<div id="outline-container-org6b4613f" class="outline-2">
+<h2 id="commands">Commands</h2>
+<div class="outline-text-2" id="text-commands">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Group</th>
+<th scope="col" class="org-left">Command</th>
+<th scope="col" class="org-left">Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Core</td>
+<td class="org-left"><code>?</code></td>
+<td class="org-left">Print the 8 character string identifying the revision.</td>
+</tr>
+
+<tr>
+<td class="org-left">Entry</td>
+<td class="org-left"><code>[</code></td>
+<td class="org-left">Clear R0. Usually commences byte entry (optional)</td>
+</tr>
+
+<tr>
+<td class="org-left">Entry</td>
+<td class="org-left"><code>0..9</code></td>
+<td class="org-left">Increment R0 by the digit specified and nibble swap.</td>
+</tr>
+
+<tr>
+<td class="org-left">Entry</td>
+<td class="org-left"><code>a..f</code></td>
+<td class="org-left">Increment R0 by the hex digit specified and nibble swap.</td>
+</tr>
+
+<tr>
+<td class="org-left">Entry</td>
+<td class="org-left"><code>]</code></td>
+<td class="org-left">Swap nibbles in R0. Usually concludes byte entry (optional)</td>
+</tr>
+
+<tr>
+<td class="org-left">RegOps</td>
+<td class="org-left"><code>@</code></td>
+<td class="org-left">Set Address Register R1.</td>
+</tr>
+
+<tr>
+<td class="org-left">RegOps</td>
+<td class="org-left"><code>s</code></td>
+<td class="org-left">Store the value in R0 to register (R1).</td>
+</tr>
+
+<tr>
+<td class="org-left">RegOps</td>
+<td class="org-left"><code>z</code></td>
+<td class="org-left">Store the value in R0 to register (R1++).</td>
+</tr>
+
+<tr>
+<td class="org-left">RegOps</td>
+<td class="org-left"><code>n</code></td>
+<td class="org-left">Increment Address Register R1.</td>
+</tr>
+
+<tr>
+<td class="org-left">RegOps</td>
+<td class="org-left"><code>p</code></td>
+<td class="org-left">Print register (R1).</td>
+</tr>
+
+<tr>
+<td class="org-left">Spock</td>
+<td class="org-left"><code>&lt;</code></td>
+<td class="org-left">Capture Spock Address to <code>vrSampleCounter</code></td>
+</tr>
+
+<tr>
+<td class="org-left">Spock</td>
+<td class="org-left"><code>&gt;</code></td>
+<td class="org-left">Program Spock Address from vmSampleAddress</td>
+</tr>
+
+<tr>
+<td class="org-left">Config</td>
+<td class="org-left"><code>U</code></td>
+<td class="org-left">Configure device hardware.</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>T</code></td>
+<td class="org-left">Streaming trace/capture mode.</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>D</code></td>
+<td class="org-left">Triggered frame based trace/capture mode.</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>K</code></td>
+<td class="org-left">Trace cancellation, return sample address and timestamp.</td>
+</tr>
+
+<tr>
+<td class="org-left">Acquire</td>
+<td class="org-left"><code>S</code></td>
+<td class="org-left">Sample dump (CSV format, analogue &amp; digital data).</td>
+</tr>
+
+<tr>
+<td class="org-left">Acquire</td>
+<td class="org-left"><code>A</code></td>
+<td class="org-left">Analog memory dump (binary format, analog or digital).</td>
+</tr>
+
+<tr>
+<td class="org-left">Generate</td>
+<td class="org-left"><code>R</code></td>
+<td class="org-left">Read samples from waveform memory.</td>
+</tr>
+
+<tr>
+<td class="org-left">Generate</td>
+<td class="org-left"><code>W</code></td>
+<td class="org-left">Write samples to waveform memory.</td>
+</tr>
+
+<tr>
+<td class="org-left">Generate</td>
+<td class="org-left"><code>X</code></td>
+<td class="org-left">Translate buffer inc. amplitude, offset and D/A control bits</td>
+</tr>
+
+<tr>
+<td class="org-left">Generate</td>
+<td class="org-left"><code>Y</code></td>
+<td class="org-left">Synthesize waveform (TONE, STEP, RAMP and EXPN) in source buffer</td>
+</tr>
+
+<tr>
+<td class="org-left">Generate</td>
+<td class="org-left"><code>Z</code></td>
+<td class="org-left">Start, Stop or Pause DMA waveform generator output.</td>
+</tr>
+
+<tr>
+<td class="org-left">Core</td>
+<td class="org-left"><code>!</code></td>
+<td class="org-left">Soft VM reset, stop active operations, terminate command sequence.</td>
+</tr>
+
+<tr>
+<td class="org-left">Core</td>
+<td class="org-left"><code>.</code></td>
+<td class="org-left">Terminate a command sequence (with optional context switch).</td>
+</tr>
+
+<tr>
+<td class="org-left">I/O</td>
+<td class="org-left"><code>~</code></td>
+<td class="org-left">Set host link baud rate.</td>
+</tr>
+
+<tr>
+<td class="org-left">I/O</td>
+<td class="org-left">&vert;</td>
+<td class="org-left">Enable POD I/O receive pipe.</td>
+</tr>
+
+<tr>
+<td class="org-left">Flash</td>
+<td class="org-left"><code>r</code></td>
+<td class="org-left">Read from EEPROM.</td>
+</tr>
+
+<tr>
+<td class="org-left">Flash</td>
+<td class="org-left"><code>w</code></td>
+<td class="org-left">Write to EEPROM.</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div id="outline-container-orga7a444d" class="outline-2">
+<h2 id="registers">Registers</h2>
+<div class="outline-text-2" id="text-registers">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Group</th>
+<th scope="col" class="org-left">Register</th>
+<th scope="col" class="org-right">N</th>
+<th scope="col" class="org-left">A</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Core</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[00]</code></td>
+<td class="org-left">Input Register</td>
+</tr>
+
+<tr>
+<td class="org-left">Core</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[01]</code></td>
+<td class="org-left">Address Register</td>
+</tr>
+
+<tr>
+<td class="org-left">Core</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[02]</code></td>
+<td class="org-left">Source (Address) Register</td>
+</tr>
+
+<tr>
+<td class="org-left">Spock</td>
+<td class="org-left"><code>vrTriggerLogic</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[05]</code></td>
+<td class="org-left">Trigger Logic, one bit per channel (0 =&gt; Low, 1 =&gt; High)</td>
+</tr>
+
+<tr>
+<td class="org-left">Spock</td>
+<td class="org-left"><code>vrTriggerMask</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[06]</code></td>
+<td class="org-left">Trigger Mask, one bit per channel (0 =&gt; Don't Care, 1 =&gt; Active)</td>
+</tr>
+
+<tr>
+<td class="org-left">Spock</td>
+<td class="org-left"><code>vrSpockOption</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[07]</code></td>
+<td class="org-left">Spock Option Register (see bit definition table for details)</td>
+</tr>
+
+<tr>
+<td class="org-left">Spock</td>
+<td class="org-left"><code>vrSampleAddress</code></td>
+<td class="org-right">3</td>
+<td class="org-left"><code>[08]</code></td>
+<td class="org-left">Sample address (write) 24 bit</td>
+</tr>
+
+<tr>
+<td class="org-left">Spock</td>
+<td class="org-left"><code>vrSampleCounter</code></td>
+<td class="org-right">3</td>
+<td class="org-left"><code>[0b]</code></td>
+<td class="org-left">Sample address (read) 24 bit</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTriggerIntro</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[32]</code></td>
+<td class="org-left">Edge trigger intro filter counter (samples/2)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTriggerOutro</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[34]</code></td>
+<td class="org-left">Edge trigger outro filter counter (samples/2)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTriggerValue</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[44]</code></td>
+<td class="org-left">Digital (comparator) trigger (signed)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTriggerTime</code></td>
+<td class="org-right">4</td>
+<td class="org-left"><code>[40]</code></td>
+<td class="org-left">Stopwatch trigger time (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrClockTicks</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[2e]</code></td>
+<td class="org-left">Master Sample (clock) period (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrClockScale</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[14]</code></td>
+<td class="org-left">Clock divide by N (low byte)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTraceOption</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[20]</code></td>
+<td class="org-left">Trace Mode Option bits</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTraceMode</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[21]</code></td>
+<td class="org-left">Trace Mode</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTraceIntro</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[26]</code></td>
+<td class="org-left">Pre-trigger capture count (samples)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTraceDelay</code></td>
+<td class="org-right">4</td>
+<td class="org-left"><code>[22]</code></td>
+<td class="org-left">Delay period (uS)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTraceOutro</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[2a]</code></td>
+<td class="org-left">Post-trigger capture count (samples)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrTimeout</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[2c]</code></td>
+<td class="org-left">Auto trace timeout (auto-ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrPrelude</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[3a]</code></td>
+<td class="org-left">Buffer prefill value</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrBufferMode</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[31]</code></td>
+<td class="org-left">Buffer mode</td>
+</tr>
+
+<tr>
+<td class="org-left">Acquire</td>
+<td class="org-left"><code>vrDumpMode</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[1e]</code></td>
+<td class="org-left">Dump mode</td>
+</tr>
+
+<tr>
+<td class="org-left">Acquire</td>
+<td class="org-left"><code>vrDumpChan</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[30]</code></td>
+<td class="org-left">Dump (buffer) Channel (0..127,128..254,255)</td>
+</tr>
+
+<tr>
+<td class="org-left">Acquire</td>
+<td class="org-left"><code>vrDumpSend</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[18]</code></td>
+<td class="org-left">Dump send (samples)</td>
+</tr>
+
+<tr>
+<td class="org-left">Acquire</td>
+<td class="org-left"><code>vrDumpSkip</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[1a]</code></td>
+<td class="org-left">Dump skip (samples)</td>
+</tr>
+
+<tr>
+<td class="org-left">Acquire</td>
+<td class="org-left"><code>vrDumpCount</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[1c]</code></td>
+<td class="org-left">Dump size (samples)</td>
+</tr>
+
+<tr>
+<td class="org-left">Acquire</td>
+<td class="org-left"><code>vrDumpRepeat</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[16]</code></td>
+<td class="org-left">Dump repeat (iterations)</td>
+</tr>
+
+<tr>
+<td class="org-left">Stream</td>
+<td class="org-left"><code>vrStreamIdent</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[36]</code></td>
+<td class="org-left">Stream data token</td>
+</tr>
+
+<tr>
+<td class="org-left">Trace</td>
+<td class="org-left"><code>vrStampIdent</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[3c]</code></td>
+<td class="org-left">Timestamp token</td>
+</tr>
+
+<tr>
+<td class="org-left">Config</td>
+<td class="org-left"><code>vrAnalogEnable</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[37]</code></td>
+<td class="org-left">Analog channel enable (bitmap)</td>
+</tr>
+
+<tr>
+<td class="org-left">Config</td>
+<td class="org-left"><code>vrDigitalEnable</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[38]</code></td>
+<td class="org-left">Digital channel enable (bitmap)</td>
+</tr>
+
+<tr>
+<td class="org-left">Config</td>
+<td class="org-left"><code>vrSnoopEnable</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[39]</code></td>
+<td class="org-left">Frequency (snoop) channel enable (bitmap)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpCmd</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[46]</code></td>
+<td class="org-left">Command Vector</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpMode</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[47]</code></td>
+<td class="org-left">Operation Mode (per command)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpOption</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[48]</code></td>
+<td class="org-left">Command Option (bits fields per command)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpSize</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[4a]</code></td>
+<td class="org-left">Operation (unit/block) size</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpIndex</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[4c]</code></td>
+<td class="org-left">Operation index (eg, P Memory Page)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpAddress</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[4e]</code></td>
+<td class="org-left">General purpose address</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpClock</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[50]</code></td>
+<td class="org-left">Sample (clock) period (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpModulo</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[52]</code></td>
+<td class="org-left">Modulo Size (generic)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpLevel</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[54]</code></td>
+<td class="org-left">Output (analog) attenuation (unsigned)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpOffset</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[56]</code></td>
+<td class="org-left">Output (analog) offset (signed)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpMask</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[58]</code></td>
+<td class="org-left">Translate source modulo mask</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpRatio</code></td>
+<td class="org-right">4</td>
+<td class="org-left"><code>[5a]</code></td>
+<td class="org-left">Translate command ratio (phase step)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpMark</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[5e]</code></td>
+<td class="org-left">Mark count/phase (ticks/step)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpSpace</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[60]</code></td>
+<td class="org-left">Space count/phase (ticks/step)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpRise</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[82]</code></td>
+<td class="org-left">Rising edge clock (channel 1) phase (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpFall</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[84]</code></td>
+<td class="org-left">Falling edge clock (channel 1) phase (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpControl</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[86]</code></td>
+<td class="org-left">Clock Control Register (channel 1)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpRise2</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[88]</code></td>
+<td class="org-left">Rising edge clock (channel 2) phase (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpFall2</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[8a]</code></td>
+<td class="org-left">Falling edge clock (channel 2) phase (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpControl2</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[8c]</code></td>
+<td class="org-left">Clock Control Register (channel 2)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpRise3</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[8e]</code></td>
+<td class="org-left">Rising edge clock (channel 3) phase (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpFall3</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[90]</code></td>
+<td class="org-left">Falling edge clock (channel 3) phase (ticks)</td>
+</tr>
+
+<tr>
+<td class="org-left">Gen</td>
+<td class="org-left"><code>vpControl3</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[92]</code></td>
+<td class="org-left">Clock Control Register (channel 3)</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[10]</code></td>
+<td class="org-left">EE Data Register</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[11]</code></td>
+<td class="org-left">EE Address Register</td>
+</tr>
+
+<tr>
+<td class="org-left">Comms</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[3d]</code></td>
+<td class="org-left">start cell time</td>
+</tr>
+
+<tr>
+<td class="org-left">Comms</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[3e]</code></td>
+<td class="org-left">bit cell time</td>
+</tr>
+
+<tr>
+<td class="org-left">Comms</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[3f]</code></td>
+<td class="org-left">baud rate</td>
+</tr>
+
+<tr>
+<td class="org-left">Comms</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[12]</code></td>
+<td class="org-left">POD Tx Byte</td>
+</tr>
+
+<tr>
+<td class="org-left">Comms</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[13]</code></td>
+<td class="org-left">POD Rx Byte</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vrConverterLo</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[64]</code></td>
+<td class="org-left">VRB ADC Range Bottom (D Trace Mode)</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vrConverterHi</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[66]</code></td>
+<td class="org-left">VRB ADC Range Top (D Trace Mode)</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vrTriggerLevel</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[68]</code></td>
+<td class="org-left">Trigger Level (comparator, unsigned)</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vrLogicControl</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[74]</code></td>
+<td class="org-left">Logic Control</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vrRest</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[78]</code></td>
+<td class="org-left">DAC (rest) level</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vrKitchenSinkA</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[7b]</code></td>
+<td class="org-left">Kitchen Sink Register A</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vrKitchenSinkB</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[7c]</code></td>
+<td class="org-left">Kitchen Sink Register B</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vpMap0</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[94]</code></td>
+<td class="org-left">Peripheral Pin Select Channel 0</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vpMap1</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[95]</code></td>
+<td class="org-left">Peripheral Pin Select Channel 1</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vpMap2</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[96]</code></td>
+<td class="org-left">Peripheral Pin Select Channel 2</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vpMap3</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[97]</code></td>
+<td class="org-left">Peripheral Pin Select Channel 3</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vpMap4</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[98]</code></td>
+<td class="org-left">Peripheral Pin Select Channel 4</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vpMap5</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[99]</code></td>
+<td class="org-left">Peripheral Pin Select Channel 5</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vpMap6</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[9a]</code></td>
+<td class="org-left">Peripheral Pin Select Channel 6</td>
+</tr>
+
+<tr>
+<td class="org-left">Update</td>
+<td class="org-left"><code>vpMap7</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[9b]</code></td>
+<td class="org-left">Peripheral Pin Select Channel 7</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left"><code>vrMasterClockN</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[f7]</code></td>
+<td class="org-left">PLL prescale (DIV N)</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left"><code>vrMasterClockM</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[f8]</code></td>
+<td class="org-left">PLL multiplier (MUL M)</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left"><code>vrLedLevelRED</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[fa]</code></td>
+<td class="org-left">Red LED Intensity (VM10 only)</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left"><code>vrLedLevelGRN</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[fb]</code></td>
+<td class="org-left">Green LED Intensity (VM10 only)</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left"><code>vrLedLevelYEL</code></td>
+<td class="org-right">1</td>
+<td class="org-left"><code>[fc]</code></td>
+<td class="org-left">Yellow LED Intensity (VM10 only)</td>
+</tr>
+
+<tr>
+<td class="org-left">System</td>
+<td class="org-left"><code>vcBaudHost</code></td>
+<td class="org-right">2</td>
+<td class="org-left"><code>[fe]</code></td>
+<td class="org-left">baud rate (host side)</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div id="outline-container-orgda25418" class="outline-2">
+<h2 id="programming">Programming</h2>
+<div class="outline-text-2" id="text-programming">
+<p>
+How to program the registers for specific purposes.
+</p>
+</div>
+<div id="outline-container-org6e3ccfa" class="outline-3">
+<h3 id="trigger-programming">Trigger Programming</h3>
+<div class="outline-text-3" id="text-trigger-programming">
+</div>
+<div id="outline-container-org5c0e52b" class="outline-4">
+<h4 id="vrspockoption">vrSpockOption</h4>
+<div class="outline-text-4" id="text-vrspockoption">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right">Bit Field</th>
+<th scope="col" class="org-left">Definition</th>
+<th scope="col" class="org-left">Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">6</td>
+<td class="org-left">Trigger Invert</td>
+<td class="org-left">0 =&gt; normal, 1 =&gt; invert</td>
+</tr>
+
+<tr>
+<td class="org-right">2</td>
+<td class="org-left">Trigger Source</td>
+<td class="org-left">0 =&gt; CHA, 1 =&gt; CHB</td>
+</tr>
+
+<tr>
+<td class="org-right">1</td>
+<td class="org-left">Trigger Swap</td>
+<td class="org-left">0 =&gt; normal, 1 =&gt; swap upon trigger</td>
+</tr>
+
+<tr>
+<td class="org-right">0</td>
+<td class="org-left">Trigger Type</td>
+<td class="org-left">0 =&gt; sampled analog, 1 =&gt; hardware comparator</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+
+<div id="outline-container-orgbfa2d56" class="outline-3">
+<h3 id="range-programming">Range Programming</h3>
+<div class="outline-text-3" id="text-range-programming">
+<p>
+To simplfy range programming the following command strings produce the tabulated ranges.
+</p>
+</div>
+<div id="outline-container-org25bec57" class="outline-4">
+<h4 id="vrconvertor">vrConvertorLo &amp; vrConvertorHi</h4>
+<div class="outline-text-4" id="text-vrconvertor">
+<p>
+BitScope Mini
+</p>
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">VM10</th>
+<th scope="col" class="org-left"><code>vrConvertorLo</code></th>
+<th scope="col" class="org-left"><code>vrConvertorHi</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">520 mV</td>
+<td class="org-left"><code>[64]@[54]s[65]@[65]s</code></td>
+<td class="org-left"><code>[66]@[96]s[67]@[6c]s</code></td>
+</tr>
+
+<tr>
+<td class="org-left">1.1 V</td>
+<td class="org-left"><code>[64]@[47]s[65]@[61]s</code></td>
+<td class="org-left"><code>[66]@[a2]s[67]@[70]s</code></td>
+</tr>
+
+<tr>
+<td class="org-left">3.5 V</td>
+<td class="org-left"><code>[64]@[86]s[65]@[50]s</code></td>
+<td class="org-left"><code>[66]@[64]s[67]@[81]s</code></td>
+</tr>
+
+<tr>
+<td class="org-left">5.2 V</td>
+<td class="org-left"><code>[64]@[a7]s[65]@[44]s</code></td>
+<td class="org-left"><code>[66]@[42]s[67]@[8d]s</code></td>
+</tr>
+
+<tr>
+<td class="org-left">11 V</td>
+<td class="org-left"><code>[64]@[28]s[65]@[1c]s</code></td>
+<td class="org-left"><code>[66]@[c1]s[67]@[b5]s</code></td>
+</tr>
+</tbody>
+</table>
+
+<p>
+BitScope Micro
+</p>
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">VM05</th>
+<th scope="col" class="org-left"><code>vrConvertorLo</code></th>
+<th scope="col" class="org-left"><code>vrConvertorHi</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">1.1 V</td>
+<td class="org-left"><code>[64]@[d6]s[65]@[65]s</code></td>
+<td class="org-left"><code>[66]@[bc]s[67]@[69]s</code></td>
+</tr>
+
+<tr>
+<td class="org-left">3.5 V</td>
+<td class="org-left"><code>[64]@[62]s[65]@[52]s</code></td>
+<td class="org-left"><code>[66]@[3f]s[67]@[7d]s</code></td>
+</tr>
+
+<tr>
+<td class="org-left">5.2 V</td>
+<td class="org-left"><code>[64]@[68]s[65]@[44]s</code></td>
+<td class="org-left"><code>[66]@[ff]s[67]@[8a]s</code></td>
+</tr>
+
+<tr>
+<td class="org-left">11 V</td>
+<td class="org-left"><code>[64]@[6a]s[65]@[12]s</code></td>
+<td class="org-left"><code>[66]@[8c]s[67]@[ba]s</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+<div id="outline-container-orgf02ec9d" class="outline-3">
+<h3 id="kitchen-sink">Comparator, Filter &amp; Waveform Output</h3>
+<div class="outline-text-3" id="text-kitchen-sink">
+<p>
+The kitchen sink registers provide control flags for these features.
+</p>
+</div>
+<div id="outline-container-org92f28d4" class="outline-4">
+<h4 id="vrkitchensinka">vrKitchenSinkA</h4>
+<div class="outline-text-4" id="text-vrkitchensinka">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right">Bit Field</th>
+<th scope="col" class="org-left">Definition</th>
+<th scope="col" class="org-left">Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">7</td>
+<td class="org-left">Channel A Comparator</td>
+<td class="org-left">0 =&gt; disabled, 1 =&gt; enabled</td>
+</tr>
+
+<tr>
+<td class="org-right">6</td>
+<td class="org-left">Channel B Comparator</td>
+<td class="org-left">0 =&gt; disabled, 1 =&gt; enabled</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div id="outline-container-orgaa26794" class="outline-4">
+<h4 id="vrkitchensinkb">vrKitchenSinkB</h4>
+<div class="outline-text-4" id="text-vrkitchensinkb">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right">Bit Field</th>
+<th scope="col" class="org-left">Definition</th>
+<th scope="col" class="org-left">Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">7</td>
+<td class="org-left">Analogue Filter Enable</td>
+<td class="org-left">0 =&gt; disabled, 1 =&gt; enabled</td>
+</tr>
+
+<tr>
+<td class="org-right">6</td>
+<td class="org-left">Waveform Generator Enable</td>
+<td class="org-left">0 =&gt; disabled, 1 =&gt; enabled</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div id="outline-container-orgfc02217" class="outline-4">
+<h4 id="logic-buffer-direction">Logic Buffer Direction</h4>
+<div class="outline-text-4" id="text-logic-buffer-direction">
+<p>
+The logic inputs can be switched to outputs.
+</p>
+</div>
+<ul class="org-ul">
+<li><a id="vrlogiccontrol"></a>vrLogicControl<br />
+<div class="outline-text-5" id="text-vrlogiccontrol">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right">Bit Field</th>
+<th scope="col" class="org-left">Definition</th>
+<th scope="col" class="org-left">Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">7</td>
+<td class="org-left">Logic Buffer Direction</td>
+<td class="org-left">0 =&gt; inbound, 1 =&gt; outbound</td>
+</tr>
+</tbody>
+</table>
+</div>
+</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-orgf5d42ed" class="outline-3">
+<h3 id="peripheral-pin-select">Map Peripheral Pin Select</h3>
+<div class="outline-text-3" id="text-peripheral-pin-select">
+<p>
+The onboard peripherals can be mapped to logic signals.
+</p>
+</div>
+<div id="outline-container-org475f4ff" class="outline-4">
+<h4 id="vpmap">vpMap0 &#x2026; vpMap7</h4>
+<div class="outline-text-4" id="text-vpmap">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right">Value</th>
+<th scope="col" class="org-left">Token</th>
+<th scope="col" class="org-left">Definition</th>
+<th scope="col" class="org-left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">0</td>
+<td class="org-left">NULL</td>
+<td class="org-left">Logic Input</td>
+<td class="org-left">No peripheral attached to the pin</td>
+</tr>
+
+<tr>
+<td class="org-right">1</td>
+<td class="org-left">C1OUT</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-left">Comparator1 Output (not used)</td>
+</tr>
+
+<tr>
+<td class="org-right">2</td>
+<td class="org-left">C2OUT</td>
+<td class="org-left">&#xa0;</td>
+<td class="org-left">Comparator2 Output (not used)</td>
+</tr>
+
+<tr>
+<td class="org-right">3</td>
+<td class="org-left">U1TX</td>
+<td class="org-left">UART1 Tx</td>
+<td class="org-left">UART 1 transmit</td>
+</tr>
+
+<tr>
+<td class="org-right">4</td>
+<td class="org-left">U1RTS</td>
+<td class="org-left">UART1 RTS</td>
+<td class="org-left">UART 1 Ready To Send</td>
+</tr>
+
+<tr>
+<td class="org-right">5</td>
+<td class="org-left">U2TX</td>
+<td class="org-left">UART2 Tx</td>
+<td class="org-left">UART 2 transmit</td>
+</tr>
+
+<tr>
+<td class="org-right">6</td>
+<td class="org-left">U2RTS</td>
+<td class="org-left">UART2 RTS</td>
+<td class="org-left">UART 2 Ready To Send</td>
+</tr>
+
+<tr>
+<td class="org-right">7</td>
+<td class="org-left">SDO1</td>
+<td class="org-left">SPI1 D/O</td>
+<td class="org-left">SPI 1 Data Output</td>
+</tr>
+
+<tr>
+<td class="org-right">8</td>
+<td class="org-left">SCK1</td>
+<td class="org-left">SPI1 CLK</td>
+<td class="org-left">SPI 1 Clock Output</td>
+</tr>
+
+<tr>
+<td class="org-right">9</td>
+<td class="org-left">SS1</td>
+<td class="org-left">SPI1 SSO</td>
+<td class="org-left">SPI 1 Slave Select Output</td>
+</tr>
+
+<tr>
+<td class="org-right">10</td>
+<td class="org-left">SDO2</td>
+<td class="org-left">SPI2 D/O</td>
+<td class="org-left">SPI 2 Data Output</td>
+</tr>
+
+<tr>
+<td class="org-right">11</td>
+<td class="org-left">SCK2</td>
+<td class="org-left">SPI2 CLK</td>
+<td class="org-left">SPI 2 Clock Output</td>
+</tr>
+
+<tr>
+<td class="org-right">12</td>
+<td class="org-left">SS2</td>
+<td class="org-left">SPI2 SSO</td>
+<td class="org-left">SPI 2 Slave Select Output</td>
+</tr>
+
+<tr>
+<td class="org-right">13</td>
+<td class="org-left">CSDO</td>
+<td class="org-left">DCI SDO</td>
+<td class="org-left">I2S/AC97 Serial Data Output</td>
+</tr>
+
+<tr>
+<td class="org-right">14</td>
+<td class="org-left">CSCK</td>
+<td class="org-left">DCI SCO</td>
+<td class="org-left">I2S/AC97 Serial Clock Output</td>
+</tr>
+
+<tr>
+<td class="org-right">15</td>
+<td class="org-left">COFS</td>
+<td class="org-left">DCI FSO</td>
+<td class="org-left">I2S/AC97 Frame Sync Output</td>
+</tr>
+
+<tr>
+<td class="org-right">16</td>
+<td class="org-left">C1TX</td>
+<td class="org-left">CAN1 Tx</td>
+<td class="org-left">CAN1 Transmit</td>
+</tr>
+
+<tr>
+<td class="org-right">18</td>
+<td class="org-left">OC1</td>
+<td class="org-left">Clock 1</td>
+<td class="org-left">Clock Channel 1 Output</td>
+</tr>
+
+<tr>
+<td class="org-right">19</td>
+<td class="org-left">OC2</td>
+<td class="org-left">Clock 2</td>
+<td class="org-left">Clock Channel 2 Output</td>
+</tr>
+
+<tr>
+<td class="org-right">20</td>
+<td class="org-left">OC3</td>
+<td class="org-left">Clock 3</td>
+<td class="org-left">Clock Channel 3 Output</td>
+</tr>
+
+<tr>
+<td class="org-right">21</td>
+<td class="org-left">OC4</td>
+<td class="org-left">Clock 4</td>
+<td class="org-left">Clock Channel 4 Output (A/D Clock)</td>
+</tr>
+
+<tr>
+<td class="org-right">128</td>
+<td class="org-left">ASCL1</td>
+<td class="org-left">I2C Clk</td>
+<td class="org-left">I2C Clock Input/Output (D6 Only)</td>
+</tr>
+
+<tr>
+<td class="org-right">129</td>
+<td class="org-left">ASDA1</td>
+<td class="org-left">I2C Data</td>
+<td class="org-left">I2C Data Input/Output (D5 Only)</td>
+</tr>
+
+<tr>
+<td class="org-right">130</td>
+<td class="org-left">ANALG</td>
+<td class="org-left">Analog Input</td>
+<td class="org-left">Analog Input Selected (D0..D3 Only)</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+</div>
+
+<div id="outline-container-org7d8d790" class="outline-2">
+<h2 id="machine-modes">Machine Modes</h2>
+<div class="outline-text-2" id="text-machine-modes">
+<p>
+Modes select the machine operation.
+</p>
+
+<p>
+The <code>Trace</code>, <code>Stream</code> and <code>Generator</code> modes are explicitly selected.
+</p>
+
+<p>
+The <code>Buffer</code> and <code>Clock</code> modes are implicitly selected.
+</p>
+</div>
+<div id="outline-container-org2c1e047" class="outline-3">
+<h3 id="trace-modes">Trace Modes</h3>
+<div class="outline-text-3" id="text-trace-modes">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Trace Mode</th>
+<th scope="col" class="org-right">M</th>
+<th scope="col" class="org-left">Type</th>
+<th scope="col" class="org-left">Mode</th>
+<th scope="col" class="org-left">Trig</th>
+<th scope="col" class="org-left">Clock</th>
+<th scope="col" class="org-left">Buffer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>tmAnalog</code></td>
+<td class="org-right">0</td>
+<td class="org-left">analog</td>
+<td class="org-left">single</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckMixed</code></td>
+<td class="org-left"><code>bmSingle</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmAnalogFast</code></td>
+<td class="org-right">4</td>
+<td class="org-left">analog</td>
+<td class="org-left">single</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckMixedFast</code></td>
+<td class="org-left"><code>bmSingle</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmAnalogShot</code></td>
+<td class="org-right">11</td>
+<td class="org-left">analog</td>
+<td class="org-left">single</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckMixedShot</code></td>
+<td class="org-left"><code>bmSingle</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmMixed</code></td>
+<td class="org-right">1</td>
+<td class="org-left">mixed</td>
+<td class="org-left">single</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckMixed</code></td>
+<td class="org-left"><code>bmDual</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmMixedFast</code></td>
+<td class="org-right">5</td>
+<td class="org-left">mixed</td>
+<td class="org-left">single</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckMixedFast</code></td>
+<td class="org-left"><code>bmDual</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmMixedShot</code></td>
+<td class="org-right">12</td>
+<td class="org-left">mixed</td>
+<td class="org-left">single</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckMixedShot</code></td>
+<td class="org-left"><code>bmDual</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmLogic</code></td>
+<td class="org-right">14</td>
+<td class="org-left">logic</td>
+<td class="org-left">single</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckLogic</code></td>
+<td class="org-left"><code>bmSingle</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmLogicFast</code></td>
+<td class="org-right">15</td>
+<td class="org-left">logic</td>
+<td class="org-left">single</td>
+<td class="org-left">bit</td>
+<td class="org-left"><code>ckLogicFast</code></td>
+<td class="org-left"><code>bmSingle</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmLogicShot</code></td>
+<td class="org-right">13</td>
+<td class="org-left">logic</td>
+<td class="org-left">single</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckLogicShot</code></td>
+<td class="org-left"><code>bmSingle</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmAnalogChop</code></td>
+<td class="org-right">2</td>
+<td class="org-left">analog</td>
+<td class="org-left">chop</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckChop</code></td>
+<td class="org-left"><code>bmChop</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmAnalogFastChop</code></td>
+<td class="org-right">6</td>
+<td class="org-left">analog</td>
+<td class="org-left">chop</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckChopFast</code></td>
+<td class="org-left"><code>bmChop</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmAnalogShotChop</code></td>
+<td class="org-right">16</td>
+<td class="org-left">analog</td>
+<td class="org-left">chop</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckChopShot</code></td>
+<td class="org-left"><code>bmChop</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmMixedChop</code></td>
+<td class="org-right">3</td>
+<td class="org-left">mixed</td>
+<td class="org-left">chop</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckChop</code></td>
+<td class="org-left"><code>bmChopDual</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmMixedFastChop</code></td>
+<td class="org-right">7</td>
+<td class="org-left">mixed</td>
+<td class="org-left">chop</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckChopFast</code></td>
+<td class="org-left"><code>bmChopDual</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmMixedShotChop</code></td>
+<td class="org-right">17</td>
+<td class="org-left">mixed</td>
+<td class="org-left">chop</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckChopShot</code></td>
+<td class="org-left"><code>bmChopDual</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmMacro</code></td>
+<td class="org-right">18</td>
+<td class="org-left">analog</td>
+<td class="org-left">single</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckMacro</code></td>
+<td class="org-left"><code>bmMacro</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmMacroChop</code></td>
+<td class="org-right">19</td>
+<td class="org-left">analog</td>
+<td class="org-left">chop</td>
+<td class="org-left">mask</td>
+<td class="org-left"><code>ckMacro</code></td>
+<td class="org-left"><code>bmMacroChop</code></td>
+</tr>
+</tbody>
+</table>
+
+<div class="note">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right">Field</th>
+<th scope="col" class="org-left">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">M</td>
+<td class="org-left">stream mode selector value</td>
+</tr>
+
+<tr>
+<td class="org-right">Type</td>
+<td class="org-left">type of channels that may be captured in the selected mode</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left"><code>analog</code> analog channels</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left"><code>mixed</code> analog and logic channels</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left"><code>logic</code> digital/logic channels</td>
+</tr>
+
+<tr>
+<td class="org-right">Mode</td>
+<td class="org-left">the capture mode used</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left"><code>single</code> one analog or 8 logic channels simultaneously</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left"><code>chop</code> two analog channels and/or 8 logic channels</td>
+</tr>
+
+<tr>
+<td class="org-right">Trig</td>
+<td class="org-left">type of the trigger supported</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left"><code>mask</code> multi-channel mask trigger</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left"><code>bit</code> single channel bit trigger</td>
+</tr>
+
+<tr>
+<td class="org-right">Clock</td>
+<td class="org-left">the (automatically) selected <a href="#clock-modes">clock mode</a></td>
+</tr>
+
+<tr>
+<td class="org-right">Buffer</td>
+<td class="org-left">the (automatically) selected <a href="#buffer-modes">buffer mode</a></td>
+</tr>
+</tbody>
+</table>
+
+</div>
+
+<p>
+See <a href="#trace-setup">Trace Setup</a> for information about how to use trace modes.
+</p>
+</div>
+</div>
+
+<div id="outline-container-orgaba4297" class="outline-3">
+<h3 id="stream-modes">Stream Modes</h3>
+<div class="outline-text-3" id="text-stream-modes">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Trace</th>
+<th scope="col" class="org-right">M</th>
+<th scope="col" class="org-left">C</th>
+<th scope="col" class="org-right">F</th>
+<th scope="col" class="org-right">B</th>
+<th scope="col" class="org-right">T</th>
+<th scope="col" class="org-right">Fs</th>
+<th scope="col" class="org-right">Link</th>
+<th scope="col" class="org-left">Comment</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>tmSteamAny</code></td>
+<td class="org-right">0</td>
+<td class="org-left">-</td>
+<td class="org-right">1</td>
+<td class="org-right">8</td>
+<td class="org-right">24</td>
+<td class="org-right">1666667</td>
+<td class="org-right">1666667</td>
+<td class="org-left">Link speed test mode</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmStreamRaw</code></td>
+<td class="org-right">2</td>
+<td class="org-left">ANY</td>
+<td class="org-right">1</td>
+<td class="org-right">8</td>
+<td class="org-right">67</td>
+<td class="org-right">597015</td>
+<td class="org-right">597015</td>
+<td class="org-left">Single 8 bit channel, fastest</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmStreamAll</code></td>
+<td class="org-right">1</td>
+<td class="org-left">ALL</td>
+<td class="org-right">5</td>
+<td class="org-right">8</td>
+<td class="org-right">114</td>
+<td class="org-right">350877</td>
+<td class="org-right">1754385</td>
+<td class="org-left">Mixed signal, 1, 2 or 3 channels</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmStreamOne</code></td>
+<td class="org-right">4</td>
+<td class="org-left">A/B</td>
+<td class="org-right">2</td>
+<td class="org-right">12</td>
+<td class="org-right">125</td>
+<td class="org-right">320000</td>
+<td class="org-right">640000</td>
+<td class="org-left">Single 12 bit channel (on-board)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>tmStreamTwo</code></td>
+<td class="org-right">3</td>
+<td class="org-left">A+B</td>
+<td class="org-right">4</td>
+<td class="org-right">12</td>
+<td class="org-right">241</td>
+<td class="org-right">165975</td>
+<td class="org-right">663900</td>
+<td class="org-left">Dual 12 bit channel (on-board)</td>
+</tr>
+</tbody>
+</table>
+
+<div class="note">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right">Field</th>
+<th scope="col" class="org-left">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">M</td>
+<td class="org-left">stream mode selector value</td>
+</tr>
+
+<tr>
+<td class="org-right">C</td>
+<td class="org-left">which channels may be streamed in the selected mode</td>
+</tr>
+
+<tr>
+<td class="org-right">F</td>
+<td class="org-left">bytes per sample frame</td>
+</tr>
+
+<tr>
+<td class="org-right">B</td>
+<td class="org-left">bits per sample (sample resolution)</td>
+</tr>
+
+<tr>
+<td class="org-right">T</td>
+<td class="org-left">minimum supported clock tick value</td>
+</tr>
+
+<tr>
+<td class="org-right">Fs</td>
+<td class="org-left">maximum sample rate that can be achieved</td>
+</tr>
+
+<tr>
+<td class="org-right">Link</td>
+<td class="org-left">link speed (bits per second)</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+The maximum clock tick value is <code>16384</code> producing a minimum sample rate of <code>2441 Hz</code> except <code>tmStreamAll</code> which allows <code>65536</code> to reach <code>610 Hz</code>. The maximum sample rate depends on the link speed which may vary depending on BitScope model, operating system, drivers and software.
+</p>
+
+</div>
+
+<p>
+See <a href="#acquisition">data acquisition</a> for information about how to use stream modes.
+</p>
+</div>
+</div>
+<div id="outline-container-org2523581" class="outline-3">
+<h3 id="generator-modes">Generator Modes</h3>
+<div class="outline-text-3" id="text-generator-modes">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Cmd</th>
+<th scope="col" class="org-right">V</th>
+<th scope="col" class="org-left">Mode</th>
+<th scope="col" class="org-right">M</th>
+<th scope="col" class="org-left">Operation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>zvStop</code></td>
+<td class="org-right">1</td>
+<td class="org-left">zmStop</td>
+<td class="org-right">0</td>
+<td class="org-left">Stop Generator (reset phase, mute output)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>zvStop</code></td>
+<td class="org-right">1</td>
+<td class="org-left">zmPause</td>
+<td class="org-right">1</td>
+<td class="org-left">Pause Generator (hold output)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>zvPlay</code></td>
+<td class="org-right">2</td>
+<td class="org-left">zmStart</td>
+<td class="org-right">0</td>
+<td class="org-left">Start Generator</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>zvPlay</code></td>
+<td class="org-right">2</td>
+<td class="org-left">zmContinue</td>
+<td class="org-right">1</td>
+<td class="org-left">Continue Generator</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>zvPlay</code></td>
+<td class="org-right">2</td>
+<td class="org-left">zmOneShot</td>
+<td class="org-right">2</td>
+<td class="org-left">Play Generator (one shot)</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>zvClock</code></td>
+<td class="org-right">3</td>
+<td class="org-left">zmClock</td>
+<td class="org-right">0</td>
+<td class="org-left">Generate clock signal</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div id="outline-container-org3670505" class="outline-3">
+<h3 id="buffer-modes">Buffer Modes</h3>
+<div class="outline-text-3" id="text-buffer-modes">
+<p>
+The buffer mode defines the layout and addressing of the buffer memory used for data capture. The buffer mode is selected automatically (via the chosen <a href="#trace-modes">trace mode</a>) when performing a trace but it must be explicitly selected (via the <code>vrBufferMode</code> register) when performing a dump. It's possible (but not recommended) to dump data in a different buffer mode than which it was traced (advanced use only). For each buffer mode the address range, layout and trace modes that select it are shown in this table:
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Mode</th>
+<th scope="col" class="org-right">M</th>
+<th scope="col" class="org-left">Size</th>
+<th scope="col" class="org-left">Units</th>
+<th scope="col" class="org-left">Layout</th>
+<th scope="col" class="org-right">N</th>
+<th scope="col" class="org-left">Trace Modes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>bmSingle</code></td>
+<td class="org-right">0</td>
+<td class="org-left">12k</td>
+<td class="org-left">Full</td>
+<td class="org-left">12k</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>tmAnalog</code>, <code>tmAnalogFast</code>, <code>tmLogic</code>, <code>tmLogicFast</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>bmChop</code></td>
+<td class="org-right">1</td>
+<td class="org-left">12k</td>
+<td class="org-left">Semi</td>
+<td class="org-left">6k+6k</td>
+<td class="org-right">2</td>
+<td class="org-left"><code>tmAnalogChop</code>, <code>tmAnalogFastChop</code>,</td>
+</tr>
+
+<tr>
+<td class="org-left"><code>bmDual</code></td>
+<td class="org-right">2</td>
+<td class="org-left">6k</td>
+<td class="org-left">Full</td>
+<td class="org-left">6k+6K</td>
+<td class="org-right">2</td>
+<td class="org-left"><code>tmMixed</code>, <code>tmMixedFast</code>, <code>tmMixedShot</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>bmChopDual</code></td>
+<td class="org-right">3</td>
+<td class="org-left">6k</td>
+<td class="org-left">Both</td>
+<td class="org-left">3k+3K+6k</td>
+<td class="org-right">3</td>
+<td class="org-left"><code>tmMixedChop</code>, <code>tmMixedFastChop</code>, <code>tmMixedShopChop</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>bmMacro</code></td>
+<td class="org-right">4</td>
+<td class="org-left">6k</td>
+<td class="org-left">Full</td>
+<td class="org-left">6k</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>tmMacro</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>bmMacroChop</code></td>
+<td class="org-right">5</td>
+<td class="org-left">6k</td>
+<td class="org-left">Semi</td>
+<td class="org-left">3k+3k</td>
+<td class="org-right">2</td>
+<td class="org-left"><code>tmMacroChop</code></td>
+</tr>
+</tbody>
+</table>
+
+<div class="note">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right">Field</th>
+<th scope="col" class="org-left">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">M</td>
+<td class="org-left">buffer mode selector value</td>
+</tr>
+
+<tr>
+<td class="org-right">Size</td>
+<td class="org-left">buffer size in samples</td>
+</tr>
+
+<tr>
+<td class="org-right">Units</td>
+<td class="org-left">buffer addressing units</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left"><code>full</code> samples</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left"><code>semi</code> half samples</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left"><code>both</code> semi analog and full logic samples</td>
+</tr>
+
+<tr>
+<td class="org-right">Layout</td>
+<td class="org-left">buffer memory layout</td>
+</tr>
+
+<tr>
+<td class="org-right">N</td>
+<td class="org-left">number of capture slots</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left">one analog capture slot means one analog channel</td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left">one logic capture slot means 8 channels</td>
+</tr>
+</tbody>
+</table>
+
+</div>
+</div>
+</div>
+
+<div id="outline-container-org24d74f3" class="outline-3">
+<h3 id="clock-modes">Clock Modes</h3>
+<div class="outline-text-3" id="text-clock-modes">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Mode</th>
+<th scope="col" class="org-right">M</th>
+<th scope="col" class="org-right">Low</th>
+<th scope="col" class="org-right">High</th>
+<th scope="col" class="org-right">High (MHz)</th>
+<th scope="col" class="org-right">Low (Hz)</th>
+<th scope="col" class="org-right">PreScale</th>
+<th scope="col" class="org-left">Trace Modes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>ckMixed</code></td>
+<td class="org-right">0</td>
+<td class="org-right">15</td>
+<td class="org-right">40</td>
+<td class="org-right">2.67</td>
+<td class="org-right">15</td>
+<td class="org-right">65536</td>
+<td class="org-left"><code>tmAnalog</code>, <code>tmMixed</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>ckMixedFast</code></td>
+<td class="org-right">1</td>
+<td class="org-right">8</td>
+<td class="org-right">14</td>
+<td class="org-right">5.00</td>
+<td class="org-right">2857143</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>tmAnalogFast</code>, <code>tmMixedFast</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>ckMixedShot</code></td>
+<td class="org-right">2</td>
+<td class="org-right">2</td>
+<td class="org-right">5</td>
+<td class="org-right">20.00</td>
+<td class="org-right">8000000</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>tmMixedShot</code>, <code>tmAnalogShot</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>ckLogic</code></td>
+<td class="org-right">3</td>
+<td class="org-right">5</td>
+<td class="org-right">16384</td>
+<td class="org-right">8.00</td>
+<td class="org-right">2441</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>tmLogic</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>ckLogicFast</code></td>
+<td class="org-right">4</td>
+<td class="org-right">4</td>
+<td class="org-right">4</td>
+<td class="org-right">10.00</td>
+<td class="org-right">10000000</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>tmLogicFast</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>ckLogicShot</code></td>
+<td class="org-right">5</td>
+<td class="org-right">1</td>
+<td class="org-right">3</td>
+<td class="org-right">40.00</td>
+<td class="org-right">13333333</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>tmLogicShot</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>ckChop</code></td>
+<td class="org-right">6</td>
+<td class="org-right">15</td>
+<td class="org-right">40</td>
+<td class="org-right">2.67</td>
+<td class="org-right">15</td>
+<td class="org-right">65536</td>
+<td class="org-left"><code>tmAnalogChop</code>, <code>tmMixedChop</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>ckChopFast</code></td>
+<td class="org-right">7</td>
+<td class="org-right">8</td>
+<td class="org-right">40</td>
+<td class="org-right">5.00</td>
+<td class="org-right">1000000</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>tmAnalogFastChop</code>, <code>tmMixedFastChop</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>ckChopShot</code></td>
+<td class="org-right">8</td>
+<td class="org-right">4</td>
+<td class="org-right">5</td>
+<td class="org-right">10.00</td>
+<td class="org-right">8000000</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>tmAnalogShotChop</code>, <code>tmMixedShotChop</code></td>
+</tr>
+
+<tr>
+<td class="org-left"><code>ckMacro</code></td>
+<td class="org-right">9</td>
+<td class="org-right">10</td>
+<td class="org-right">16384</td>
+<td class="org-right">4.00</td>
+<td class="org-right">2441</td>
+<td class="org-right">1</td>
+<td class="org-left"><code>tmMacro</code>, <code>tmMacroChop</code></td>
+</tr>
+</tbody>
+</table>
+
+<div class="note">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right">Field</th>
+<th scope="col" class="org-left">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">M</td>
+<td class="org-left">clock mode selector</td>
+</tr>
+
+<tr>
+<td class="org-right">Low</td>
+<td class="org-left"><code>vrClockTicks</code> minimum tick value</td>
+</tr>
+
+<tr>
+<td class="org-right">High</td>
+<td class="org-left"><code>vrClockTicks</code> recommended maximum tick value</td>
+</tr>
+
+<tr>
+<td class="org-right">High (MHz)</td>
+<td class="org-left">maximum sample rate</td>
+</tr>
+
+<tr>
+<td class="org-right">Low (Hz)</td>
+<td class="org-left">minimum sample rate (using recommended maximum tick)</td>
+</tr>
+
+<tr>
+<td class="org-right">PreScale</td>
+<td class="org-left"><code>vrClockScale</code> maximum prescale value allowed</td>
+</tr>
+</tbody>
+</table>
+
+</div>
+</div>
+</div>
+</div>
+
+<div id="outline-container-org2a800f2" class="outline-2">
+<h2 id="references">Impressum</h2>
+<div class="outline-text-2" id="text-references">
+<div class="impressum">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-right"><a href="https://docs.bitscope.com/LYK5QKSL/"><code>LYK5QKSL</code></a></th>
+<th scope="col" class="org-left"><a href="https://docs.bitscope.com/LYK5QKSL/">BitScope Virtual Machine</a></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-right">Link</td>
+<td class="org-left"><a href="https://docs.bitscope.com/virtual-machine">docs.bitscope.com/virtual-machine</a></td>
+</tr>
+
+<tr>
+<td class="org-right">Author</td>
+<td class="org-left">BitScope Products &lt;products@bitscope.com&gt;</td>
+</tr>
+
+<tr>
+<td class="org-right">Copyright</td>
+<td class="org-left">© 1999~2020 MetaChip Pty. Ltd. T/A BitScope Designs. <b>All Rights Reserved</b>.</td>
+</tr>
+
+<tr>
+<td class="org-right">License</td>
+<td class="org-left"><a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">Attribution-NonCommercial-NoDerivatives 4.0 International (CC BY-NC-ND 4.0)</a></td>
+</tr>
+
+<tr>
+<td class="org-right">Feedback</td>
+<td class="org-left">We welcome your feedback. If you find any errors, omissions or just information that is confusing or incorrect, please email us at <a href="mailto:feedback@bitscope.com?subject=Document%20Feedback%20(LYK5QKSL)">feedback@bitscope.com</a> with details.</td>
+</tr>
+
+<tr>
+<td class="org-right">Date</td>
+<td class="org-left"><span class="timestamp-wrapper"><span class="timestamp">[2020-07-21 Tue 13:01]</span></span></td>
+</tr>
+
+<tr>
+<td class="org-right">Rev</td>
+<td class="org-left"><code>1.2</code> <code>yn30qbqf3i9qeq81</code></td>
+</tr>
+
+<tr>
+<td class="org-right">&#xa0;</td>
+<td class="org-left">&#xa0;</td>
+</tr>
+
+<tr>
+<td class="org-right">About this Document</td>
+<td class="org-left">This is a <b>Grasp</b>, a single page website. Grasps are responsive, permalinked, documents. They may be read online, emailed, downloaded for offline reading or printed.</td>
+</tr>
+</tbody>
+</table>
+
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>

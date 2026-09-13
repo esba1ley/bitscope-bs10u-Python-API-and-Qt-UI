@@ -96,6 +96,18 @@ layers, confirmed identical. Forty-one capture-path registers are full-width
 read/write at exactly the declared addresses and widths. What remains
 unverified is semantic: whether each register *means* the same thing.
 
+**Where does the register map come from?** It was inherited from
+``jonathanhogg/scopething`` as data, with attribution, and was marked
+provisional because it had never been checked against anything the vendor said.
+BitScope's own Virtual Machine documentation is now archived in
+``reference/bitscope-vm-docs/``, and a comparison against it finds **zero
+address mismatches and zero width mismatches** across the 70 registers the two
+have in common. Two of ours carry ``scopething``'s names for the vendor's
+registers; two more (the EEPROM address and data registers) are not in the
+vendor's table and stay marked unconfirmed. The check runs as part of the test
+suite, so the archive and the driver cannot drift apart. The archive is
+**CC BY-NC-ND 4.0**, not MIT --- see ``THIRD_PARTY_NOTICES.md``.
+
 Still open
 ----------
 

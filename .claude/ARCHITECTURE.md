@@ -732,3 +732,34 @@ where a fresh `Scope` reports `generator_running == False` and a GUI shows its
 own defaults. Anything that displays generator state must write that state on
 open rather than assume it. See `JOURNAL.md` C-17.
 
+## The register map is no longer inherited-unverified
+
+The vendor's Virtual Machine documentation was archived on 2026-09-13
+(`reference/bitscope-vm-docs/`) and checked mechanically against
+`bitscope/registers.py`:
+
+| | |
+|---|---|
+| Registers in the vendor table | 73 |
+| Registers in ours | 72 |
+| Matched by name | 68, plus 2 by alias = **70** |
+| Address mismatches | **0** |
+| Width mismatches | **0** |
+
+The two aliases are `PrimaryClockM` / `PrimaryClockN`, which are the vendor's
+`vrMasterClockM` / `vrMasterClockN` at the same addresses (0xf8, 0xf7) with the
+same widths and the same descriptions --- a naming difference inherited from
+`scopething`, nothing more. Three vendor registers are absent from ours
+deliberately (`vrLedLevelRED/GRN/YEL`, VM10 only). Two of ours are absent from
+the vendor's register table (`EepromAddress`, `EepromData`) and stay marked
+unconfirmed; the EEPROM *opcodes* `r` and `w` are documented, the registers they
+use are not.
+
+`tests/test_registers_match_vendor_docs.py` performs this comparison on every
+run, parsing the archive's text rendition with the standard library only.
+
+This retires the standing caveat that the register table was "inherited from a
+BS05 and never checked against a vendor statement" --- for **addresses and
+widths**. Semantics per model are a separate question the page cannot answer,
+because it is family-wide (D-0004).
+

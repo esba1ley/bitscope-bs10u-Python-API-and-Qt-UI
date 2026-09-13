@@ -490,8 +490,15 @@ def test_a_narrower_window_resolves_more_finely(device, loopback, loopback_chann
         assert max(measured) == pytest.approx(3.3, abs=0.2)
 
 
-def test_the_converter_clamp_is_where_it_was_measured(device, loopback_channel):
-    """Below the clamp, ConverterLo stops moving the window bottom."""
+def test_the_converter_clamp_is_where_it_was_measured(device, loopback, loopback_channel):
+    """Below the clamp, ConverterLo stops moving the window bottom.
+
+    Takes the ``loopback`` fixture so it has a signal of its own. It used to
+    pass ``awg_running=True`` without starting anything, and worked only
+    because ``stop_waveform`` did not stop the generator (C-17): whichever test
+    ran last had left one running. With that fixed, this measured noise --- 16
+    and 32 counts --- and a 2 % tolerance on noise fails.
+    """
     from bitscope.capture import ConfigurationError, capture
 
     spans = []

@@ -108,13 +108,32 @@ intent**, not as an ABI to match — see DECISIONS.md D-0004. Its enums are
 never read per-model capability out of them. The vendor's own `report.c` probes
 for capability at runtime — do the same.
 
-The de facto protocol reference is `jonathanhogg/scopething` (pure-Python asyncio,
-BSD-2-Clause): its `vm.py` carries the ~70-entry VM register map and `VM registers.xlsx`
-documents the encodings. It was written against a BS05; the BS10 shares the BSNG
-virtual machine but **this has not been verified against real BS10U hardware** —
-treat every register semantic as provisional until confirmed on the bench.
-`rveen/bitscope` (Go, ISC-style permissive) is an independent read of the same registers and is
-useful for cross-checking a suspect encoding.
+**The primary protocol reference is the vendor's own, archived in
+`reference/bitscope-vm-docs/`** — BitScope's "The BitScope Virtual Machine"
+page, taken 2026-09-13 before it could follow the rest of their site offline.
+It carries the full command table, the full register table with addresses and
+widths, and the mode enumerations. Read `the-bitscope-virtual-machine.txt`; it
+is a mechanical rendition of the archived HTML, regenerable by the script beside
+it, so nothing in it was transcribed by hand.
+
+**It is CC BY-NC-ND 4.0, not MIT.** That directory carries different terms from
+the rest of the repository — see `THIRD_PARTY_NOTICES.md` before copying
+anything out of it, and prefer citing it to quoting it. Nothing in `bitscope/`
+is derived from its text.
+
+The register map itself came from `jonathanhogg/scopething` (pure-Python asyncio,
+BSD-2-Clause) as **data**, with attribution (D-0002), and the archive has since
+confirmed it: all 70 registers the two have in common agree on address and
+width, with no exceptions. Two of ours are spelled differently
+(`PrimaryClockM`/`N` are the vendor's `vrMasterClockM`/`N`) and two remain
+unconfirmed (`EepromAddress`, `EepromData` — the `r`/`w` opcodes are documented,
+the registers are not). `tests/test_registers_match_vendor_docs.py` re-checks
+all of this on every run.
+
+What the archive does **not** settle is semantics per model: like `bitlib.h`, it
+is family-wide, so per-model capability is still probed at runtime (D-0004).
+`rveen/bitscope` (Go, ISC-style permissive) remains an independent read, useful
+for cross-checking a suspect *encoding* where the vendor page is terse.
 
 ## Settled ground rules
 

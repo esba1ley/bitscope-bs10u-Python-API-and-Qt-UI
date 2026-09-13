@@ -20,12 +20,41 @@ in its module docstring. Every other module is MIT throughout.
 
 | Upstream | What is derived | What is not |
 |---|---|---|
-| `jonathanhogg/scopething` | The VM register table (addresses, widths, fixed-point types) and the documented meaning of trace/buffer/dump mode enumerations, used as **data**. | Transport, opcode encoder, capture sequencing and calibration are written for this project. Its asyncio control flow is deliberately not carried over (D-0008). |
+| `jonathanhogg/scopething` | The VM register table (addresses, widths, fixed-point types) and the documented meaning of trace/buffer/dump mode enumerations, used as **data**. Since 2026-09-13 the addresses and widths are independently confirmed against the vendor's own documentation (`reference/bitscope-vm-docs/`), which agrees on all 70 registers the two have in common. The notice stands: the table was inherited, and confirmation afterwards does not change where it came from. | Transport, opcode encoder, capture sequencing and calibration are written for this project. Its asyncio control flow is deliberately not carried over (D-0008). |
 | `rveen/bitscope` | Consulted to cross-check individual register encodings. | No code carried over at time of writing; the notice is retained because the project is used as a reference. |
 
 The vendor header `reference/bitlib.h` is used as a **specification of intent**
 only (D-0004). No BitScope Designs code is incorporated. Its licence travels with
 it in `reference/BITSCOPE-LIBRARY-LICENCE-V1.1.txt`.
+
+## Archived vendor documentation — CC BY-NC-ND 4.0
+
+`reference/bitscope-vm-docs/` holds a verbatim archive of BitScope's own
+Virtual Machine documentation, taken because the vendor's web presence went
+dark after 2025-09.
+
+> Copyright © 1999~2020 MetaChip Pty. Ltd. T/A BitScope Designs.
+> Licensed **CC BY-NC-ND 4.0** —
+> <https://creativecommons.org/licenses/by-nc-nd/4.0/>
+
+**That directory is not under this project's MIT licence, and the difference
+matters in two ways a reader should not have to discover for themselves:**
+
+- **NonCommercial.** A commercial user of this repository may not redistribute
+  that directory, though the driver itself remains MIT to them.
+- **NoDerivatives.** The licence permits redistributing the *unmodified* work,
+  which is what the archive is: the original bytes, byte-for-byte. The
+  plain-text rendition beside it is a mechanical format conversion produced by
+  a committed script, regenerable and diffable, not a rewrite.
+
+This is **different terms from the rest of `reference/`.** The BitScope Library
+Software Licence V1.1 covering `bitlib.h` is an Ms-PL reword that does permit
+derivative works; it does not cover the documentation. The two are not
+interchangeable.
+
+Nothing in `bitscope/` is derived from that archive. It is consulted, and
+`tests/test_registers_match_vendor_docs.py` checks our register table against
+it, but no text is copied into the package.
 
 ---
 
