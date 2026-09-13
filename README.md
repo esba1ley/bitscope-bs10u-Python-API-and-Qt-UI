@@ -18,7 +18,8 @@ published ASCII virtual-machine protocol over that serial port.
 
 ## Status
 
-**Phase 5 of 5.** Triggered analog capture works on both channels and returns
+**Phases 0-5 done or partial; GUI work under way.** Triggered analog capture
+works on both channels and returns
 volts and seconds. Two axes are self-consistent but **not yet traceable**: the
 voltage scale rests on an assumed generator amplitude, and the time base on an
 inherited clock rate. Each closes with one measurement — see `.claude/PLAN.md`.

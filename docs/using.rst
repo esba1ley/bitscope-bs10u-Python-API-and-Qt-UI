@@ -35,6 +35,19 @@ along with enough metadata to know what you are looking at.
 The time axis is zeroed at the trigger, so pre-trigger samples are negative --
 the convention a bench oscilloscope uses.
 
+How fast can it capture?
+------------------------
+
+About **14 captures per second** on one channel, and **6.6** on two --- the dump
+sequence repeats per channel.
+
+Capture time is almost entirely per-exchange latency, not data volume: 100
+samples costs 67 ms and 4000 costs 77 ms. **Ask for generous records**; there is
+no speed argument for small ones.
+
+The floor is the FTDI bridge's 16 ms latency timer, at roughly six exchanges per
+capture. It is not adjustable through ``pyserial``.
+
 Choosing a window
 -----------------
 

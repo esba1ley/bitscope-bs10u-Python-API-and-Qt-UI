@@ -14,8 +14,11 @@ that serial port.
 
 .. warning::
 
-   **Phase 1 of 5.** The protocol layer works and is verified against real
-   hardware. Analog capture is not built yet. See :doc:`status`.
+   **Triggered analog capture works on both channels** and returns volts and
+   seconds. Two axes are self-consistent but **not yet traceable**: the voltage
+   scale rests on an assumed generator amplitude, and the time base on an
+   inherited clock rate. ``v1.0.0`` is not tagged until both are measured
+   against a reference. See :doc:`status`.
 
 .. toctree::
    :maxdepth: 2

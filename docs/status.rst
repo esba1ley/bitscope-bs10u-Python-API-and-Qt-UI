@@ -2,10 +2,11 @@ Project status
 ==============
 
 Phases are ordered by risk retirement rather than by architectural layer. Full
-detail, including per-phase exit criteria, is in ``.claude/PLAN.md``.
+detail, including per-phase exit criteria and what was deliberately left unmet,
+is in ``.claude/PLAN.md``.
 
 .. list-table::
-   :widths: 8 42 50
+   :widths: 6 34 60
    :header-rows: 1
 
    * - Phase
@@ -13,48 +14,105 @@ detail, including per-phase exit criteria, is in ``.claude/PLAN.md``.
      - State
    * - 0
      - Bench contact
-     - **Complete.** Revision ``BS001003``; echo and reply framing confirmed.
+     - **Complete.** Revision ``BS001003``; echo discipline and ``\r`` reply
+       framing confirmed on hardware.
    * - 1
      - Transport and virtual machine
-     - **Complete.** 344 protocol tests, 8 hardware tests.
+     - **Complete.** Opcode encoder, register map, echo-verified transport.
    * - 2
      - Identification and per-model constants
-     - Next.
+     - **Complete.** Model table with provenance on every constant. EEPROM
+       deliberately not probed (D-0012).
    * - 3
      - Triggered analog capture
-     - ---
+     - **Complete** on both channels. The sample-rate criterion was
+       unachievable as written --- see below.
    * - 4
      - Calibration to volts
-     - ---
+     - **Partial.** The converter model is settled; the absolute scale is not.
    * - 5
      - Instrument API, v1.0
-     - ---
+     - **Partial.** :class:`~bitscope.scope.Scope` is done and the 3.11/3.12/3.13
+       matrix is green. ``v1.0.0`` is **not tagged** (D-0013).
+   * - 6
+     - Beyond v1.0
+     - Unscheduled: logic capture, protocol decode, GPI/GPO, ``STREAM`` mode.
+   * - 7
+     - Real-time GUI
+     - **In progress.** PySide6 + pyqtgraph; oscilloscope plus FFT/PSD,
+       waterfall and persistence displays (D-0014).
 
-Scope of v1.0 is **analog capture only**. Logic capture, the waveform generator
-as a user-facing feature, clock generation and GPI/GPO are v1.1 and later.
+Current test coverage: **493 protocol tests** across Python 3.11, 3.12 and
+3.13, and **45 hardware-in-the-loop tests** against a real BS10U.
 
-Open questions
---------------
+Why v1.0 is not tagged
+----------------------
+
+Two axes are **self-consistent but not traceable**, and the driver says so
+rather than letting a caller assume otherwise:
+
+- ``Trace.volts_are_absolute`` is ``False`` --- the converter scale rests on a
+  generator amplitude assumed to be exactly 3.3 V.
+- ``Trace.seconds_are_absolute`` is ``False`` --- the primary clock rate is
+  inherited from a BS05, not measured on this unit.
+
+Ratios, shapes and comparative measurements are trustworthy. Absolute
+magnitudes are not. Each closes with a single measurement against a reference,
+and ``spike/calibrate_absolute.py`` reduces each to one command. Tagging a 1.0
+whose volts and seconds are both uncalibrated would overstate the release.
+
+Settled
+-------
+
+Questions that were open and are now answered:
+
+**How the analog range is implemented.** There are no discrete ranges.
+``ConverterLo`` and ``ConverterHi`` each select one end of a continuous window
+through the *same* affine map --- slopes agreeing within 1.1 %, offsets within
+0.3 %, cross-coupling below 0.2 %. bitlib's four "ranges" are host-side presets.
+See :doc:`calibration`.
+
+**Does a USB power cycle restore register defaults?** Yes. ``!`` does not ---
+it resynchronises the command interpreter only --- but a power cycle restores
+every register. Demonstrated with eight sentinel values across the address
+space, none of which survived.
+
+**Do the BS10's registers match the BS05's?** At the transport and addressing
+layers, confirmed identical. Forty-one capture-path registers are full-width
+read/write at exactly the declared addresses and widths. What remains
+unverified is semantic: whether each register *means* the same thing.
+
+Still open
+----------
 
 .. todo::
 
-   **How the analog range is actually implemented.** ``bitlib`` exposes four
-   discrete ranges on ``POD``; upstream ``scopething`` exposes none and instead
-   programs ``ConverterLo`` / ``ConverterHi`` as a continuous ADC window.
-   Probably two views of one PGA-plus-offset-DAC mechanism. Decidable by
-   sweeping the converter registers. Phase 4.
+   **The absolute voltage scale.** ``converter_scale_v`` and
+   ``converter_offset_v`` are referred to an assumed 3.3 V generator amplitude
+   and are marked ``PROVISIONAL``. Upstream's BS05 figures differ by about 1 %,
+   which is *inside* that uncertainty --- so the data is consistent with the two
+   sharing an analog scale and cannot establish a difference either way.
 
 .. todo::
 
-   **Register semantics on the BS10.** Confirmed identical at the transport and
-   addressing layers; unverified register by register. Phases 2--3.
+   **The primary clock rate.** Inherited from a BS05 at 40 MHz. It cannot be
+   checked against the built-in generator, which runs from the same clock, so a
+   loopback measurement is self-referential. Needs an external frequency
+   reference.
 
 .. todo::
 
-   **Does a USB power cycle restore register defaults?** ``!`` does not, so the
-   only known route to a documented idle state is to write it.
+   **What the device EEPROM holds.** Deliberately not probed (D-0012): the
+   ``w`` opcode writes non-volatile memory irreversibly and no specification for
+   it survives. Not on the critical path, since calibration is by
+   self-measurement regardless.
 
 .. todo::
 
    **GPI / GPO and the 3.3 V rail.** No obvious representation in ``bitlib.h``;
    may hang off ``LogicControl`` or the ``Map0..Map7`` pin-select registers.
+
+.. todo::
+
+   **``STREAM`` mode throughput in Python.** Unmeasured. Does not affect
+   triggered capture, so it cannot block v1.0.
