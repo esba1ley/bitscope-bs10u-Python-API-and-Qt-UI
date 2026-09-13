@@ -383,8 +383,8 @@ widens the first milestone.
 | | | |
 |---|---|---|
 | **M0** | Measure throughput before designing the interaction model | ✅ complete |
-| **M1** | `bitscope/analysis.py` --- pure numpy, no Qt, fully tested | next |
-| **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | |
+| **M1** | `bitscope/analysis.py` --- pure numpy, no Qt, fully tested | ✅ complete |
+| **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | next |
 | **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | |
 | **M4** | Spectrum and waterfall | |
 | **M5** | Persistence display | |

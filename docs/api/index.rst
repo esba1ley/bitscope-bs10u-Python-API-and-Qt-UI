@@ -10,6 +10,10 @@ package.
    :nosignatures:
 
    scope.Scope
+   analysis.spectrum
+   analysis.psd
+   analysis.PersistenceAccumulator
+   analysis.WaterfallBuffer
    scope.Trace
    scope.TraceSet
 
@@ -35,6 +39,7 @@ package.
    :maxdepth: 2
 
    scope
+   analysis
    vm
    capture
    generator

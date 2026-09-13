@@ -1,0 +1,446 @@
+"""Signal analysis for captured traces.
+
+Pure :mod:`numpy`, deliberately free of Qt and of ``scipy``. This module sits
+in the core package rather than inside the GUI, for three reasons: it is the
+part worth testing hard, it is useful from a REPL without a display, and
+keeping it separate stops analysis logic accreting inside widgets.
+
+Avoiding scipy is a dependency decision, not an oversight. ``scipy.signal.welch``
+would do the job, but importing it here would make scipy a runtime dependency of
+the **headless driver** for the sake of one function. Welch averaging is short
+enough to own.
+
+Two accumulators are provided for displays that build up over many captures:
+
+:class:`PersistenceAccumulator`
+    A density histogram of many triggered captures, which is how the stochastic
+    behaviour of a signal --- jitter, noise, rare excursions --- becomes
+    visible.
+:class:`WaterfallBuffer`
+    A rolling stack of spectra, for watching a spectrum evolve.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+#: Windows this module knows how to build, by name.
+WINDOWS = ("hann", "hamming", "blackman", "rectangular")
+
+#: Floor applied before taking a logarithm, so silence yields a large negative
+#: number rather than ``-inf`` and poisoning every downstream calculation.
+_FLOOR = 1e-20
+
+
+def window_of(name: str, length: int) -> np.ndarray:
+    """Return a window of the given name and length.
+
+    Parameters
+    ----------
+    name : str
+        One of :data:`WINDOWS`.
+    length : int
+        Number of points.
+
+    Returns
+    -------
+    numpy.ndarray
+
+    Raises
+    ------
+    ValueError
+        If the name is not recognised.
+    """
+    if name == "rectangular":
+        return np.ones(length)
+    try:
+        return {"hann": np.hanning, "hamming": np.hamming, "blackman": np.blackman}[name](
+            length
+        )
+    except KeyError:
+        raise ValueError(f"unknown window {name!r}; expected one of {WINDOWS}") from None
+
+
+def spectrum(
+    samples, sample_rate: float, window: str = "hann", reference: float | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Single-sided amplitude spectrum, in dB.
+
+    The window's coherent gain is divided out, so a sinusoid of amplitude *A*
+    reads as *A* regardless of which window is used.
+
+    Parameters
+    ----------
+    samples : array_like
+        Time-domain samples. The mean is removed first, so a DC offset does not
+        dominate the display.
+    sample_rate : float
+        Samples per second.
+    window : str
+        Window name; see :data:`WINDOWS`.
+    reference : float, optional
+        Amplitude corresponding to 0 dB. Defaults to the largest component
+        present, giving a display relative to the strongest signal.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        ``(frequencies_hz, magnitudes_db)``.
+    """
+    values = np.asarray(samples, dtype=float)
+    if values.size < 2:
+        raise ValueError("need at least two samples")
+    centred = values - values.mean()
+    weights = window_of(window, len(centred))
+    # Dividing by the coherent gain (sum/2 for a one-sided spectrum) keeps
+    # amplitudes comparable across windows.
+    magnitude = np.abs(np.fft.rfft(centred * weights)) / (weights.sum() / 2)
+    frequencies = np.fft.rfftfreq(len(centred), 1.0 / sample_rate)
+    scale = magnitude.max() if reference is None else reference
+    return frequencies, 20 * np.log10(np.maximum(magnitude, _FLOOR) / max(scale, _FLOOR))
+
+
+def psd(
+    samples,
+    sample_rate: float,
+    segment: int = 1024,
+    overlap: float = 0.5,
+    window: str = "hann",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Power spectral density by Welch's method, in dB relative to the peak.
+
+    Splits the record into overlapping windowed segments and averages their
+    periodograms. Trades frequency resolution for variance, which is what makes
+    a noise floor readable where a single FFT is too ragged to judge.
+
+    Parameters
+    ----------
+    samples : array_like
+        Time-domain samples.
+    sample_rate : float
+        Samples per second.
+    segment : int
+        Samples per segment. Clamped to the record length.
+    overlap : float
+        Fraction of a segment shared with the next, 0 to just under 1.
+    window : str
+        Window name; see :data:`WINDOWS`.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        ``(frequencies_hz, power_db)``.
+    """
+    values = np.asarray(samples, dtype=float)
+    if values.size < 2:
+        raise ValueError("need at least two samples")
+    if not 0.0 <= overlap < 1.0:
+        raise ValueError(f"overlap must be in [0, 1), got {overlap}")
+
+    size = min(int(segment), values.size)
+    step = max(1, int(size * (1.0 - overlap)))
+    weights = window_of(window, size)
+    # Welch's normalisation: the window's power, not its amplitude.
+    norm = sample_rate * np.sum(weights**2)
+
+    starts = range(0, values.size - size + 1, step)
+    accumulated = np.zeros(size // 2 + 1)
+    count = 0
+    for start in starts:
+        block = values[start : start + size]
+        block = block - block.mean()
+        power = np.abs(np.fft.rfft(block * weights)) ** 2 / norm
+        # One-sided: everything but DC and Nyquist carries its mirror image too.
+        power[1:-1] *= 2
+        accumulated += power
+        count += 1
+
+    averaged = accumulated / max(count, 1)
+    frequencies = np.fft.rfftfreq(size, 1.0 / sample_rate)
+    peak = averaged.max()
+    return frequencies, 10 * np.log10(np.maximum(averaged, _FLOOR) / max(peak, _FLOOR))
+
+
+def estimate_frequency(samples, sample_rate: float, window: str = "hann") -> float:
+    """Estimate the dominant frequency, interpolating between FFT bins.
+
+    A bare ``argmax`` resolves only to the bin spacing. Fitting a parabola
+    through the peak and its neighbours recovers a fraction of a bin, which
+    matters for a frequency readout on a short record.
+
+    Parameters
+    ----------
+    samples : array_like
+        Time-domain samples.
+    sample_rate : float
+        Samples per second.
+    window : str
+        Window name; see :data:`WINDOWS`.
+
+    Returns
+    -------
+    float
+        Frequency in hertz, or ``0.0`` if the record has no usable peak.
+    """
+    values = np.asarray(samples, dtype=float)
+    if values.size < 4:
+        return 0.0
+    centred = values - values.mean()
+    weights = window_of(window, len(centred))
+    magnitude = np.abs(np.fft.rfft(centred * weights))
+    if magnitude.size < 3 or not magnitude[1:].any():
+        return 0.0
+
+    peak = int(np.argmax(magnitude[1:]) + 1)
+    offset = 0.0
+    if 1 <= peak < magnitude.size - 1:
+        left, middle, right = magnitude[peak - 1 : peak + 2]
+        denominator = left - 2 * middle + right
+        if denominator != 0:
+            offset = 0.5 * (left - right) / denominator
+            offset = float(np.clip(offset, -0.5, 0.5))
+    return float((peak + offset) * sample_rate / len(centred))
+
+
+def fit_sinusoid(samples, sample_rate: float, frequency: float):
+    """Least-squares fit of a sinusoid of known frequency.
+
+    A sinusoid of any phase is ``a.sin(wt) + b.cos(wt) + c``, which is linear in
+    its coefficients --- so amplitude, phase and offset come from one solve with
+    no iteration and no initial guess.
+
+    Parameters
+    ----------
+    samples : array_like
+        Time-domain samples.
+    sample_rate : float
+        Samples per second.
+    frequency : float
+        Known frequency in hertz.
+
+    Returns
+    -------
+    tuple
+        ``(fitted, amplitude, phase_rad, offset)``, where ``fitted`` is the
+        model evaluated at each sample.
+    """
+    values = np.asarray(samples, dtype=float)
+    if values.size < 3:
+        raise ValueError("need at least three samples")
+    times = np.arange(values.size) / sample_rate
+    omega = 2 * np.pi * frequency
+    design = np.column_stack(
+        [np.sin(omega * times), np.cos(omega * times), np.ones_like(times)]
+    )
+    (a, b, c), *_ = np.linalg.lstsq(design, values, rcond=None)
+    return (
+        design @ np.array([a, b, c]),
+        float(np.hypot(a, b)),
+        float(np.arctan2(b, a)),
+        float(c),
+    )
+
+
+def harmonics(
+    samples, sample_rate: float, fundamental: float, count: int = 7, tolerance_hz: float = 30.0
+) -> dict[int, float]:
+    """Harmonic levels relative to the fundamental, in dB.
+
+    A harmonic signature identifies a waveform's shape independently of phase,
+    gain and offset --- a sawtooth has every harmonic falling as 1/n, a square
+    has odd harmonics at 1/n, a triangle odd harmonics at 1/n squared.
+
+    Parameters
+    ----------
+    samples : array_like
+        Time-domain samples.
+    sample_rate : float
+        Samples per second.
+    fundamental : float
+        Fundamental frequency in hertz.
+    count : int
+        Highest harmonic order to report.
+    tolerance_hz : float
+        Half-width of the band searched around each harmonic.
+
+    Returns
+    -------
+    dict of int to float
+        Order to level in dB, for orders 2 to ``count``.
+    """
+    if fundamental <= 0:
+        raise ValueError(f"fundamental must be positive, got {fundamental}")
+    values = np.asarray(samples, dtype=float)
+    centred = values - values.mean()
+    weights = window_of("hann", len(centred))
+    magnitude = np.abs(np.fft.rfft(centred * weights))
+    frequencies = np.fft.rfftfreq(len(centred), 1.0 / sample_rate)
+
+    def level(target: float) -> float:
+        band = np.abs(frequencies - target) < tolerance_hz
+        return float(magnitude[band].max()) if band.any() else _FLOOR
+
+    base = max(level(fundamental), _FLOOR)
+    return {
+        order: 20 * np.log10(max(level(order * fundamental), _FLOOR) / base)
+        for order in range(2, count + 1)
+    }
+
+
+class PersistenceAccumulator:
+    """A density histogram of many traces, for a persistence display.
+
+    Overlaying captures as separate lines gets slow and tells you little about
+    how *often* the signal takes a path. Accumulating a 2D histogram instead
+    makes frequency of occurrence the brightness, so jitter and rare excursions
+    read directly.
+
+    Consecutive samples are joined rather than plotted as points: a fast edge
+    crossing many voltage bins between two samples would otherwise appear as a
+    gap. Each pair fills the bins it spans, which is what makes a rising edge
+    look like an edge.
+
+    Parameters
+    ----------
+    time_bins, volt_bins : int
+        Grid resolution.
+    time_range, volt_range : tuple of float
+        Axis extents, as ``(low, high)``.
+    """
+
+    def __init__(
+        self,
+        time_bins: int = 500,
+        volt_bins: int = 400,
+        time_range: tuple[float, float] = (0.0, 1.0),
+        volt_range: tuple[float, float] = (0.0, 1.0),
+    ):
+        if time_bins < 1 or volt_bins < 1:
+            raise ValueError("need at least one bin on each axis")
+        if time_range[1] <= time_range[0] or volt_range[1] <= volt_range[0]:
+            raise ValueError("ranges must be increasing")
+        self.time_bins = int(time_bins)
+        self.volt_bins = int(volt_bins)
+        self.time_range = (float(time_range[0]), float(time_range[1]))
+        self.volt_range = (float(volt_range[0]), float(volt_range[1]))
+        self._grid = np.zeros((self.time_bins, self.volt_bins), dtype=float)
+        self.traces = 0
+
+    def clear(self) -> None:
+        """Discard everything accumulated so far."""
+        self._grid[:] = 0.0
+        self.traces = 0
+
+    def decay(self, factor: float) -> None:
+        """Fade what is already there, so old traces lose weight over time.
+
+        Parameters
+        ----------
+        factor : float
+            Multiplier in [0, 1]. 1 never forgets; 0 is equivalent to
+            :meth:`clear`.
+        """
+        if not 0.0 <= factor <= 1.0:
+            raise ValueError(f"factor must be in [0, 1], got {factor}")
+        self._grid *= factor
+
+    def add(self, seconds, volts) -> None:
+        """Accumulate one trace.
+
+        Parameters
+        ----------
+        seconds, volts : array_like
+            Sample times and values. Samples outside the configured ranges are
+            clipped to the edge rather than dropped, so a clipped signal stays
+            visible as a pile-up at the boundary instead of vanishing.
+        """
+        times = np.asarray(seconds, dtype=float)
+        values = np.asarray(volts, dtype=float)
+        if times.size != values.size:
+            raise ValueError(f"got {times.size} times and {values.size} values")
+        if times.size < 2:
+            return
+
+        t0, t1 = self.time_range
+        v0, v1 = self.volt_range
+        columns = np.clip(
+            ((times - t0) / (t1 - t0) * self.time_bins).astype(int), 0, self.time_bins - 1
+        )
+        rows = np.clip(
+            ((values - v0) / (v1 - v0) * self.volt_bins).astype(int), 0, self.volt_bins - 1
+        )
+
+        # Fill between consecutive samples. Marking the span's ends in a
+        # difference array and taking a cumulative sum fills every column in one
+        # pass, rather than looping over spans of varying length.
+        low = np.minimum(rows[:-1], rows[1:])
+        high = np.maximum(rows[:-1], rows[1:])
+        edges = np.zeros((self.time_bins, self.volt_bins + 1), dtype=float)
+        np.add.at(edges, (columns[:-1], low), 1.0)
+        np.add.at(edges, (columns[:-1], high + 1), -1.0)
+        self._grid += np.cumsum(edges, axis=1)[:, : self.volt_bins]
+        self.traces += 1
+
+    @property
+    def image(self) -> np.ndarray:
+        """The accumulated grid, indexed ``[time, volts]``."""
+        return self._grid
+
+    def normalised(self) -> np.ndarray:
+        """Return the grid scaled to [0, 1], or zeros if nothing has been added."""
+        peak = self._grid.max()
+        return self._grid / peak if peak > 0 else self._grid.copy()
+
+
+class WaterfallBuffer:
+    """A rolling stack of spectra, newest last.
+
+    Parameters
+    ----------
+    depth : int
+        Number of spectra retained.
+    bins : int
+        Length of each spectrum.
+    """
+
+    def __init__(self, depth: int = 200, bins: int = 512):
+        if depth < 1 or bins < 1:
+            raise ValueError("need at least one row and one bin")
+        self.depth = int(depth)
+        self.bins = int(bins)
+        self._grid = np.full((self.depth, self.bins), -np.inf, dtype=float)
+        self._next = 0
+        self.rows = 0
+
+    def clear(self) -> None:
+        """Discard every stored spectrum."""
+        self._grid[:] = -np.inf
+        self._next = 0
+        self.rows = 0
+
+    def add(self, row) -> None:
+        """Append one spectrum, discarding the oldest if full.
+
+        Parameters
+        ----------
+        row : array_like
+            A spectrum of exactly ``bins`` values. Resample before calling
+            if the FFT length changed --- silently stretching it would misalign
+            the frequency axis against the rows already stored.
+        """
+        values = np.asarray(row, dtype=float)
+        if values.size != self.bins:
+            raise ValueError(
+                f"expected {self.bins} bins, got {values.size}; resample or "
+                "rebuild the buffer when the FFT length changes"
+            )
+        # A ring buffer, so adding a row stays O(bins) rather than shifting the
+        # whole grid every capture.
+        self._grid[self._next] = values
+        self._next = (self._next + 1) % self.depth
+        self.rows = min(self.rows + 1, self.depth)
+
+    @property
+    def image(self) -> np.ndarray:
+        """The stack in time order, oldest first, indexed ``[row, bin]``."""
+        return np.roll(self._grid, -self._next, axis=0)

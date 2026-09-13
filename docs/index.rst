@@ -31,6 +31,7 @@ that serial port.
    capture
    generator
    calibration
+   analysis
    architecture
    status
 

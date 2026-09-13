@@ -51,6 +51,7 @@ nitpick_ignore = [
     ("py:class", "iterable"),
     ("py:class", "mapping"),
     ("py:class", "sequence"),
+    ("py:class", "array_like"),
 ]
 
 # -- NumPy-style docstrings --------------------------------------------------
