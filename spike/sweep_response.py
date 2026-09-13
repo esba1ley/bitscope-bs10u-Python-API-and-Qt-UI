@@ -29,9 +29,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from bitscope import SerialLink, Transport, VirtualMachine, Waveform
-from bitscope.capture import capture
+from bitscope.capture import ConfigurationError, capture
 from bitscope.errors import BitScopeError
 from bitscope.generator import WaveformError, start_waveform, stop_waveform
+
+
+#: Conventional limits of human hearing. The upper bound is nominal --- adult
+#: hearing typically rolls off well below it.
+AUDIBLE_LOW, AUDIBLE_HIGH = 20.0, 20e3
 
 
 def fit_amplitude(samples, sample_rate, frequency):
@@ -67,15 +72,19 @@ def measure(vm, frequency, channel, cycles=10, samples_per_cycle=60):
         spc = max(spc, 10.0)
         n = int(min(cycles * spc, 6000))
         period_s = n / (f * spc)
-        result = capture(
-            vm,
-            channels=(channel,),
-            period_s=period_s,
-            nsamples=n,
-            trigger_level=0.5,
-            timeout_s=0.05,
-            awg_running=True,
-        )[channel]
+        grab = {
+            "channels": (channel,),
+            "period_s": period_s,
+            "nsamples": n,
+            "trigger_level": 0.5,
+            "awg_running": True,
+        }
+        try:
+            result = capture(vm, timeout_s=0.05, **grab)[channel]
+        except ConfigurationError:
+            # A long capture window overruns the auto-trigger counter. The
+            # signal is present, so waiting indefinitely is safe here.
+            result = capture(vm, timeout_s=None, **grab)[channel]
         if result.plan.mode.trace_mode.name != "Macro":
             raise BitScopeError(
                 f"wanted Macro, planner chose {result.plan.mode.trace_mode.name} at {f:.0f} Hz"
@@ -103,7 +112,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("port", nargs="?", default="/dev/cu.usbserial-BSVXIUHK")
     ap.add_argument("-c", "--channel", default="B", choices=("A", "B"))
-    ap.add_argument("--low", type=float, default=10.0)
+    ap.add_argument("--low", type=float, default=20.0)
     ap.add_argument("--high", type=float, default=100e3)
     ap.add_argument("-n", "--points", type=int, default=36)
     ap.add_argument("-o", "--output", default="docs/_static/phase3_loopback_response.png")
@@ -156,10 +165,35 @@ def main(argv=None):
         "whole loop: DAC, output stage, wiring, input path, ADC",
         fontsize=11,
     )
+    audible = (freq >= AUDIBLE_LOW) & (freq <= AUDIBLE_HIGH)
+    ripple = (db[audible].max() - db[audible].min()) if audible.any() else float("nan")
+
     ax = axes[0]
-    ax.semilogx(freq, db, "o-", color="#1f77b4", ms=4, lw=1.2)
+    for panel in axes:
+        panel.axvspan(AUDIBLE_LOW, AUDIBLE_HIGH, color="#ff7f0e", alpha=0.10, zorder=0)
+        panel.axvline(AUDIBLE_LOW, color="#ff7f0e", lw=0.8, alpha=0.6, zorder=0)
+        panel.axvline(AUDIBLE_HIGH, color="#ff7f0e", lw=0.8, alpha=0.6, zorder=0)
+    ax.semilogx(freq, db, "o-", color="#1f77b4", ms=4, lw=1.2, zorder=3)
     ax.axhline(0, color="k", lw=0.6)
     ax.axhline(-3, color="#d62728", ls="--", lw=0.9, label="-3 dB")
+    ax.axvspan(
+        np.nan,
+        np.nan,
+        color="#ff7f0e",
+        alpha=0.25,
+        label=f"human audible range, 20 Hz - 20 kHz  ({ripple:.2f} dB peak-to-peak)",
+    )
+    ax.text(
+        0.42,
+        0.92,
+        f"human audible range\nflat to {ripple:.2f} dB peak-to-peak",
+        transform=ax.transAxes,
+        ha="center",
+        va="top",
+        fontsize=9,
+        color="#c05a00",
+        linespacing=1.4,
+    )
     ax.set_ylabel("relative magnitude (dB)")
     ax.grid(which="both", alpha=0.3)
     ax.legend(loc="lower left", fontsize=8)

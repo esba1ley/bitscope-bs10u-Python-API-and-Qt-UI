@@ -325,9 +325,17 @@ distortion the less likely explanation.
 Swept 24 Hz to 100 kHz with the generator into channel B, pinned to Macro mode
 throughout (`docs/_static/phase3_loopback_response.png`):
 
-- **Flat to +/-0.02 dB from 24 Hz to about 7 kHz.**
-- Gentle rolloff above ~20 kHz: -0.27 dB at 30 kHz, -1.12 dB at 55 kHz,
-  -1.80 dB at 74 kHz, **-3.17 dB at 100 kHz**.
+- **Flat to 0.10-0.12 dB peak-to-peak across the whole human audible range,
+  20 Hz to 20 kHz** --- the band is shaded on the chart. Audio-grade flatness.
+- Gentle rolloff above it: about -0.2 dB at 27 kHz, -0.7 dB at 46 kHz,
+  -1.9 dB at 77 kHz, and **-3 dB at 100 kHz**.
+- The 100 kHz point carries roughly +/-0.25 dB of run-to-run scatter: at
+  10 samples per cycle the amplitude fit is poorly conditioned. Repeat runs gave
+  -2.7, -3.0 and -3.2 dB. Treat "-3 dB near 100 kHz" as the claim, not a
+  precise corner frequency.
+- Below ~20 Hz a capture window long enough for a cycle overruns the
+  auto-trigger counter, so those points need `timeout_s=None` rather than a
+  bounded auto-trigger.
 
 **This is not the instrument's input bandwidth.** It is the whole loop --- DAC,
 output stage, wiring, input path, ADC --- and the generator ceiling of ~100 kHz
