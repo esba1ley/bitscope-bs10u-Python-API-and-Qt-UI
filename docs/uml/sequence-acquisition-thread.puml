@@ -1,0 +1,93 @@
+@startuml sequence-acquisition-thread
+title BitScope GUI — the threading contract (UML 2.0)
+
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #2F4858
+  LifeLineBorderColor #33658A
+  ParticipantBackgroundColor #F7F9FB
+  ParticipantBorderColor #33658A
+}
+skinparam NoteBackgroundColor #FFF8E1
+skinparam NoteBorderColor #C8B900
+
+box "GUI thread" #FDFDFD
+  participant "MainWindow\n+ panels" as UI
+  participant AcquisitionController as Ctl
+  participant ScopeView as View
+end box
+
+box "Worker QThread" #F4F7FA
+  participant AcquisitionWorker as Worker
+  participant "Scope" as Scope
+end box
+
+== Opening ==
+
+UI -> Ctl : start()
+Ctl -> Worker : thread.started
+activate Worker
+Worker -> Scope ** : construct **here**
+note right of Worker
+  Rule 1. A pyserial handle is created by
+  the thread that will use it, never handed
+  across one.
+end note
+Worker -> Scope : stop_generator()
+note right of Scope
+  Registers survive a host disconnect, so the
+  state the panel claims is **written**, not
+  assumed (C-8, C-17).
+end note
+Worker --> UI : opened(InstrumentInfo)
+deactivate Worker
+UI -> UI : bound controls by widest_window_v
+
+== Free running ==
+
+UI -> Ctl : run()
+Ctl -> Worker : runRequested (queued)
+activate Worker
+loop until stop
+  Worker -> Scope : capture()  //blocking//
+  Worker --> View : traceReady(TraceSet) (queued)
+  Worker -> Worker : rearm timer, 0 ms
+end
+deactivate Worker
+
+note over Worker
+  Rule 3. Re-arming through the event loop,
+  not a while-loop: configure() and stop()
+  are delivered **between** captures instead
+  of waiting out a run that never ends.
+end note
+
+UI -> Ctl : configure(AcquisitionSettings)
+Ctl -> Worker : configureRequested (queued)
+
+View -> View : repaint at 30 Hz,\ndropping traces in between
+
+note over View
+  Display rate is independent of acquisition
+  rate. Dropped **frames** are counted apart
+  from captures, so they are never read as
+  dropped data.
+end note
+
+== Closing ==
+
+UI -> Ctl : shutdown()
+Ctl -> Worker : shutdownRequested (queued)
+activate Worker
+Worker -> Scope : stop_generator(), close()
+Worker --> Ctl : finished
+deactivate Worker
+note right of Ctl
+  finished -> thread.quit() is a **direct**
+  connection: the QThread object lives on the
+  GUI thread, which shutdown() is blocking
+  inside wait(). Queued would deadlock (C-14).
+end note
+
+@enduml

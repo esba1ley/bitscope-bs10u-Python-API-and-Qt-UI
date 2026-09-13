@@ -97,6 +97,30 @@ and ``SQUARE``.
    ...
    stop_waveform(vm)
 
+.. warning::
+
+   **Always stop the generator, and never assume it is stopped.** Register
+   state is volatile RAM that survives a host disconnect --- only a USB power
+   cycle clears it --- so a generator left running keeps driving its pin into
+   the next session, and into whatever is connected next. A freshly opened
+   :class:`~bitscope.scope.Scope` reports ``generator_running`` as ``False``
+   because it has not been told otherwise, not because it has checked.
+
+   If your program displays or depends on the generator's state, **write that
+   state on startup** rather than inferring it. This is the same rule that
+   applies to registers generally: ``!`` resynchronises framing and clears
+   nothing.
+
+.. note::
+
+   :func:`~bitscope.generator.stop_waveform` halts the **clock generator** as
+   well as clearing the output enable. Clearing the enable alone leaves the
+   buffer still being clocked out to the pin and the output continues at full
+   amplitude --- measured unchanged at 3.298 V peak-to-peak. This was a real
+   defect in this driver until 2026-09-13, and it went unnoticed because the
+   test that was supposed to catch it asserted a bookkeeping flag rather than
+   measuring the pin.
+
 The device emits whole cycles from a fixed-size buffer clocked by an integer
 divider, so only certain frequencies are exactly representable.
 :func:`~bitscope.generator.plan_waveform` searches for an exact solution and

@@ -12,12 +12,19 @@ skinparam NoteBorderColor #C8B900
 
 node "Host (macOS arm64)" {
 
-  component "Consumer\n(REPL / SciPy / future Qt GUI)" as Consumer
+  component "Consumer\n(REPL / SciPy / notebook)" as Consumer
+
+  package "bitscope.gui\n<<optional extra>>" as GuiPkg {
+    component "app + panels + views\n<<GUI thread>>" as GuiApp
+    component "acquisition\n<<worker thread>>" as Worker
+  }
 
   package "bitscope" {
-    component "scope\n<<planned, Phase 5>>" as Scope
-    component "calibrate\n<<planned, Phase 4>>" as Calibrate
-    component "capture\n<<planned, Phase 3>>" as Capture
+    component "analysis\n<<pure numpy>>" as Analysis
+    component "scope" as Scope
+    component "calibrate" as Calibrate
+    component "capture" as Capture
+    component "generator" as Generator
     component "vm" as VM
     component "registers" as Registers
     component "transport" as Transport
@@ -37,9 +44,16 @@ node "BitScope BS10U" {
 }
 
 Consumer ..> Scope : traces in volts & seconds
+Consumer ..> Analysis : spectra, estimates
+GuiApp ..> Worker : settings (signals)
+Worker ..> GuiApp : traces (queued signals)
+GuiApp ..> Analysis : readouts
+Worker ..> Scope : owns it, on its own thread
 Scope ..> Calibrate
 Scope ..> Capture
+Scope ..> Generator
 Calibrate ..> Capture
+Generator ..> VM
 Capture ..> VM : register reads/writes
 VM ..> Registers : <<use>>
 VM ..> Transport : echo-verified commands
@@ -58,6 +72,20 @@ end note
 note bottom of DevNode
   No driver to install, port or sign.
   Use /dev/cu.*, never /dev/tty.*
+end note
+
+note right of GuiPkg
+  Optional, behind a [gui] extra.
+  Importing bitscope does not import Qt;
+  a test enforces that.
+  The Scope is built **inside** the worker
+  thread and never handed across one.
+end note
+
+note left of Analysis
+  Free of Qt, so it is equally usable
+  from a REPL and is the part worth
+  testing hardest.
 end note
 
 @enduml

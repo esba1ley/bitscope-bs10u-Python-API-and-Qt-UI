@@ -91,16 +91,13 @@ the core should be wrapped in a worker thread rather than having asyncio
 retrofitted through the stack. That is exactly what
 :class:`~bitscope.gui.acquisition.AcquisitionWorker` does.
 
-.. code-block:: text
+.. figure:: uml/sequence-acquisition-thread.svg
+   :alt: Sequence diagram of the acquisition worker thread
+   :width: 100%
 
-   GUI thread                        Worker QThread
-   ----------                        --------------
-   widgets, pyqtgraph                AcquisitionWorker
-          |                            owns the Scope
-          |   signals/slots            owns the serial port
-          +---- configure() ---------->|
-          |                            | capture()  (blocking)
-          |<--- traceReady(TraceSet) --+
+   Opening, free-running and closing. Everything that touches the instrument
+   happens on the worker thread; everything that touches a widget happens on
+   the GUI thread; the boundary is crossed only by signals.
 
 Three rules, each with a test behind it:
 
