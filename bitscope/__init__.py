@@ -8,6 +8,23 @@ See ``RESEARCH_RESULTS.md`` for why this approach, and ``.claude/ARCHITECTURE.md
 for the layering.
 """
 
+from bitscope.capture import (
+    CAPTURE_MODES,
+    BufferMode,
+    Capture,
+    CaptureMode,
+    CapturePlan,
+    ConfigurationError,
+    DumpMode,
+    KitchenSinkA,
+    KitchenSinkB,
+    SpockOption,
+    TraceMode,
+    TraceStatus,
+    capture,
+    decode_samples,
+    plan_capture,
+)
 from bitscope.errors import (
     BitScopeError,
     EchoMismatchError,
@@ -15,6 +32,15 @@ from bitscope.errors import (
     ResetFailedError,
     UnknownRegisterError,
     UnsafeCommandError,
+)
+from bitscope.generator import (
+    Waveform,
+    WaveformError,
+    WaveformPlan,
+    intended_samples,
+    plan_waveform,
+    start_waveform,
+    stop_waveform,
 )
 from bitscope.models import MODELS, Constant, DeviceModel, Provenance, identify
 from bitscope.registers import REGISTERS, Register, register
@@ -24,13 +50,22 @@ from bitscope.vm import VirtualMachine, encode_read, encode_writes
 __version__ = "0.1.0"
 
 __all__ = [
+    "CAPTURE_MODES",
     "MODELS",
     "REGISTERS",
     "BitScopeError",
+    "BufferMode",
+    "Capture",
+    "CaptureMode",
+    "CapturePlan",
+    "ConfigurationError",
     "Constant",
     "DeviceModel",
+    "DumpMode",
     "EchoMismatchError",
     "FakeLink",
+    "KitchenSinkA",
+    "KitchenSinkB",
     "Link",
     "Provenance",
     "RecordingLink",
@@ -38,12 +73,25 @@ __all__ = [
     "ReplyTimeoutError",
     "ResetFailedError",
     "SerialLink",
+    "SpockOption",
+    "TraceMode",
+    "TraceStatus",
     "Transport",
     "UnknownRegisterError",
     "UnsafeCommandError",
     "VirtualMachine",
+    "Waveform",
+    "WaveformError",
+    "WaveformPlan",
+    "capture",
+    "decode_samples",
     "encode_read",
     "encode_writes",
     "identify",
+    "intended_samples",
+    "plan_capture",
+    "plan_waveform",
     "register",
+    "start_waveform",
+    "stop_waveform",
 ]

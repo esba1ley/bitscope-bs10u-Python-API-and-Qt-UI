@@ -211,6 +211,25 @@ transcripts in `tests/fixtures/`.
   `Map0..Map7` (peripheral pin select): misrouting a peripheral output onto an
   externally driven pin causes contention and can damage a pin permanently.
 
+### Analog path, measured (Phase 3)
+
+With the waveform generator looped back to channel A:
+
+- A 0–3.3 V swing spans **14960 of 65535 counts** (22.8 % of the converter
+  range) at the power-on `ConverterLo`/`ConverterHi` window, implying a
+  full-scale input near 14.5 V. A Phase 4 starting point, not a range
+  measurement.
+- The capture residual against an ideal sine is **0.46 % of span**, of which
+  roughly 25 counts RMS is random and the remainder deterministic: repeat
+  captures correlate at r = +0.87 and the residual spectrum peaks at **2x the
+  fundamental**. That is second-harmonic distortion in the analog chain.
+  Wavetable quantisation is ruled out — 8-bit quantisation would be broadband at
+  about 17 counts RMS. Whether the distortion arises in the generator output
+  stage, the channel A input, or loading between them cannot be separated
+  without an external reference.
+- **The sample rate remains unverified.** The generator runs from the same
+  primary clock as the sampler, so loopback cannot measure absolute time.
+
 ### Register map
 
 ~70 registers, grouped:

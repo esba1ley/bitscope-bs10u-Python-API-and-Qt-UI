@@ -1,0 +1,541 @@
+"""Triggered analog capture.
+
+Phase 3 deliberately stops at **raw sample counts**. No conversion to volts
+happens here, so that a capture bug and a calibration bug cannot be mistaken for
+one another. Voltage conversion is Phase 4.
+
+The mode enumerations and the capture-mode table are **derived data**, inherited
+from ``jonathanhogg/scopething`` (Copyright (c) 2016, Jonathan Hogg;
+BSD 2-Clause). See ``THIRD_PARTY_NOTICES.md``. Every entry was established
+against a BS05 and is provisional for the BS10U until exercised on the bench.
+
+A note on time
+--------------
+The device settings this module computes --- ``ClockTicks`` and ``ClockScale``
+--- are exact: they are integers written to registers. The *sample rate in
+hertz* derived from them is only as good as ``primary_clock_rate_hz``, which is
+still inherited-unverified for this model. :class:`Capture` therefore reports
+both, and says which is which. Verifying the rate needs a frequency reference
+independent of the device's own oscillator; the built-in waveform generator runs
+from that same clock and cannot settle it.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from enum import IntEnum
+from typing import TYPE_CHECKING
+
+from bitscope.errors import BitScopeError
+
+if TYPE_CHECKING:
+    from bitscope.models import DeviceModel
+    from bitscope.vm import VirtualMachine
+
+
+class ConfigurationError(BitScopeError):
+    """No capture configuration satisfies the requested parameters."""
+
+
+class TraceMode(IntEnum):
+    """Capture engine trace modes."""
+
+    Analog = 0
+    Mixed = 1
+    AnalogChop = 2
+    MixedChop = 3
+    AnalogFast = 4
+    MixedFast = 5
+    AnalogFastChop = 6
+    MixedFastChop = 7
+    AnalogShot = 11
+    MixedShot = 12
+    LogicShot = 13
+    Logic = 14
+    LogicFast = 15
+    AnalogShotChop = 16
+    MixedShotChop = 17
+    Macro = 18
+    MacroChop = 19
+
+
+class BufferMode(IntEnum):
+    """How the capture buffer is partitioned between channels."""
+
+    Single = 0
+    Chop = 1
+    Dual = 2
+    ChopDual = 3
+    Macro = 4
+    MacroChop = 5
+
+
+class DumpMode(IntEnum):
+    """How samples are formatted when dumped."""
+
+    Raw = 0
+    Burst = 1
+    Summed = 2
+    MinMax = 3
+    AndOr = 4
+    Native = 5
+    Filter = 6
+    Span = 7
+
+
+class SpockOption(IntEnum):
+    """Bits of the capture engine's option register."""
+
+    TriggerInvert = 0x40
+    TriggerSourceA = 0x00
+    TriggerSourceB = 0x04
+    TriggerSwap = 0x02
+    TriggerTypeSampledAnalog = 0x00
+    TriggerTypeHardwareComparator = 0x01
+
+
+class KitchenSinkA(IntEnum):
+    """Comparator enables."""
+
+    ChannelAComparatorEnable = 0x80
+    ChannelBComparatorEnable = 0x40
+
+
+class KitchenSinkB(IntEnum):
+    """Analog filter and waveform generator enables."""
+
+    AnalogFilterEnable = 0x80
+    WaveformGeneratorEnable = 0x40
+
+
+class TraceStatus(IntEnum):
+    """Why a trace stopped."""
+
+    Done = 0x00
+    """Triggered normally."""
+
+    Auto = 0x01
+    """Timed out and captured anyway."""
+
+    Wait = 0x02
+    """Still waiting for the trigger."""
+
+    Stop = 0x03
+    """Cancelled."""
+
+
+@dataclass(frozen=True)
+class CaptureMode:
+    """One usable combination of trace mode, clock range and buffer layout.
+
+    Parameters
+    ----------
+    trace_mode : TraceMode
+        Mode written to ``TraceMode``.
+    clock_low, clock_high : int
+        Inclusive bounds on ``ClockTicks`` for which this mode is valid.
+    clock_divide : int
+        Largest usable ``ClockScale``; 1 means the divider is unavailable.
+    analog_channels : int
+        Number of analog channels this mode captures.
+    sample_width : int
+        Bytes per sample in the dump.
+    logic_channels : bool
+        Whether logic channels are captured.
+    buffer_mode : BufferMode
+        Value written to ``BufferMode``.
+    """
+
+    trace_mode: TraceMode
+    clock_low: int
+    clock_high: int
+    clock_divide: int
+    analog_channels: int
+    sample_width: int
+    logic_channels: bool
+    buffer_mode: BufferMode
+
+
+#: Capture modes in preference order. Analog-only entries are listed; logic and
+#: mixed modes are deferred to v1.1 per D-0009 and are omitted rather than
+#: carried untested.
+CAPTURE_MODES: tuple[CaptureMode, ...] = (
+    CaptureMode(TraceMode.Macro, 40, 16384, 1, 1, 2, False, BufferMode.Macro),
+    CaptureMode(TraceMode.MacroChop, 40, 16384, 1, 2, 2, False, BufferMode.MacroChop),
+    CaptureMode(TraceMode.Analog, 15, 40, 16383, 1, 1, False, BufferMode.Single),
+    CaptureMode(TraceMode.AnalogChop, 13, 40, 16383, 2, 1, False, BufferMode.Chop),
+    CaptureMode(TraceMode.AnalogFast, 8, 14, 1, 1, 1, False, BufferMode.Single),
+    CaptureMode(TraceMode.AnalogFastChop, 8, 40, 1, 2, 1, False, BufferMode.Chop),
+    CaptureMode(TraceMode.AnalogShot, 2, 5, 1, 1, 1, False, BufferMode.Single),
+    CaptureMode(TraceMode.AnalogShotChop, 4, 5, 1, 2, 1, False, BufferMode.Chop),
+)
+
+
+@dataclass(frozen=True)
+class CapturePlan:
+    """A resolved capture configuration, before anything is written.
+
+    Separating planning from execution means the arithmetic --- which is where
+    the subtle errors live --- is testable without an instrument.
+
+    Parameters
+    ----------
+    mode : CaptureMode
+        Chosen capture mode.
+    clock_ticks : int
+        Value for ``ClockTicks``. Exact.
+    clock_scale : int
+        Value for ``ClockScale``. Exact.
+    nsamples : int
+        Total samples the device will capture.
+    trace_intro, trace_outro : int
+        Pre- and post-trigger sample counts.
+    trigger_intro, trigger_outro : int
+        Edge filter counts, in samples.
+    """
+
+    mode: CaptureMode
+    clock_ticks: int
+    clock_scale: int
+    nsamples: int
+    trace_intro: int
+    trace_outro: int
+    trigger_intro: int
+    trigger_outro: int
+
+    def sample_period_s(self, primary_clock_rate_hz: float) -> float:
+        """Seconds per sample, given a primary clock rate.
+
+        The result inherits the uncertainty of ``primary_clock_rate_hz``.
+        """
+        return self.clock_ticks * self.clock_scale / primary_clock_rate_hz
+
+
+@dataclass
+class Capture:
+    """The result of one capture.
+
+    Parameters
+    ----------
+    samples : list of int
+        Raw device counts, in acquisition order. **Not volts** --- see the
+        module docstring.
+    cause : TraceStatus
+        Why the trace stopped.
+    plan : CapturePlan
+        The configuration used.
+    sample_width : int
+        Bytes per raw sample, 1 or 2.
+    trigger_index : int or None
+        Index of the trigger point, or ``None`` if the trace did not trigger.
+    clock_ticks, clock_scale : int
+        Exact device timebase settings, repeated here for convenience.
+    sample_rate_sa_per_s : float or None
+        Derived sample rate. ``None`` when the primary clock rate is not
+        established for this model.
+    sample_rate_is_verified : bool
+        False while ``primary_clock_rate_hz`` remains inherited-unverified.
+    """
+
+    samples: list[int]
+    cause: TraceStatus
+    plan: CapturePlan
+    sample_width: int
+    trigger_index: int | None = None
+    clock_ticks: int = 0
+    clock_scale: int = 0
+    sample_rate_sa_per_s: float | None = None
+    sample_rate_is_verified: bool = False
+    notes: list[str] = field(default_factory=list)
+
+    def __len__(self) -> int:
+        """Return the number of samples captured."""
+        return len(self.samples)
+
+    @property
+    def full_scale(self) -> int:
+        """Largest representable raw sample value for this capture's width."""
+        return (1 << (8 * self.sample_width)) - 1
+
+
+def plan_capture(
+    model: DeviceModel,
+    period_s: float,
+    nsamples: int,
+    analog_channels: int = 1,
+    trigger_position: float = 0.25,
+    hair_trigger: bool = False,
+    edge_triggered: bool = True,
+) -> CapturePlan:
+    """Choose a capture mode and timebase for a requested window.
+
+    Parameters
+    ----------
+    model : DeviceModel
+        Device constants. Uses ``primary_clock_rate_hz`` and
+        ``capture_buffer_bytes``.
+    period_s : float
+        Requested capture window in seconds.
+    nsamples : int
+        Requested sample count. The returned plan may hold fewer, bounded by
+        the capture buffer.
+    analog_channels : int
+        Number of analog channels, 1 or 2.
+    trigger_position : float
+        Fraction of the window captured before the trigger, 0 to 1.
+    hair_trigger : bool
+        Use the shorter edge filter.
+    edge_triggered : bool
+        False for level triggering, which needs no pre-trigger filter.
+
+    Returns
+    -------
+    CapturePlan
+        A configuration that fits the buffer.
+
+    Raises
+    ------
+    ConfigurationError
+        If no mode can satisfy the request.
+    """
+    clock_rate = model.get("primary_clock_rate_hz")
+    if not clock_rate:
+        raise ConfigurationError(
+            f"no primary clock rate known for {model.revision}; cannot plan a timebase"
+        )
+    clock_period = 1.0 / clock_rate
+    buffer_bytes = model.get("capture_buffer_bytes")
+    if not buffer_bytes:
+        raise ConfigurationError(f"no capture buffer size known for {model.revision}")
+
+    for mode in CAPTURE_MODES:
+        if mode.analog_channels != analog_channels:
+            continue
+        ticks = round(period_s / clock_period / nsamples)
+        clock_scale = 1
+
+        if ticks > mode.clock_high and mode.clock_divide > 1:
+            clock_scale = min(
+                mode.clock_divide,
+                math.ceil(period_s / clock_period / nsamples / mode.clock_high),
+            )
+            ticks = round(period_s / clock_period / nsamples / clock_scale)
+            if ticks <= mode.clock_low:
+                continue
+        elif ticks < mode.clock_low:
+            continue
+        ticks = min(ticks, mode.clock_high)
+
+        actual = round(period_s / clock_period / ticks / clock_scale)
+        if analog_channels == 2:
+            actual -= actual % 2
+        buffer_width = buffer_bytes // mode.sample_width
+        if actual > buffer_width or actual <= 0:
+            continue
+
+        trigger_outro = 4 if hair_trigger else 8
+        trigger_intro = trigger_outro if edge_triggered else 0
+        trigger_samples = min(max(0, int(actual * trigger_position)), actual)
+        return CapturePlan(
+            mode=mode,
+            clock_ticks=ticks,
+            clock_scale=clock_scale,
+            nsamples=actual,
+            trace_intro=max(0, trigger_samples - trigger_intro),
+            trace_outro=max(0, actual - trigger_samples - trigger_outro),
+            trigger_intro=trigger_intro,
+            trigger_outro=trigger_outro,
+        )
+
+    raise ConfigurationError(
+        f"no capture mode fits {nsamples} samples over {period_s} s "
+        f"on {analog_channels} analog channel(s)"
+    )
+
+
+def decode_samples(data: bytes, sample_width: int) -> list[int]:
+    """Decode a raw dump into sample counts.
+
+    Parameters
+    ----------
+    data : bytes
+        Bytes as returned by the device.
+    sample_width : int
+        1 or 2 bytes per sample.
+
+    Returns
+    -------
+    list of int
+        Raw counts. Width-2 samples are **big-endian and signed** on the wire;
+        they are shifted into an unsigned range so both widths present the same
+        way, with zero at the bottom of scale.
+    """
+    if sample_width == 1:
+        return list(data)
+    if sample_width == 2:
+        if len(data) % 2:
+            raise ValueError(f"odd byte count {len(data)} for 16-bit samples")
+        out = []
+        for index in range(0, len(data), 2):
+            value = int.from_bytes(data[index : index + 2], "big", signed=True)
+            out.append(value + 32768)
+        return out
+    raise ValueError(f"bad sample width: {sample_width}")
+
+
+def capture(
+    vm: VirtualMachine,
+    period_s: float = 1e-3,
+    nsamples: int = 1000,
+    trigger_level: float = 0.5,
+    trigger_falling: bool = False,
+    trigger_position: float = 0.25,
+    timeout_s: float | None = None,
+    converter_lo: float | None = None,
+    converter_hi: float | None = None,
+    awg_running: bool = False,
+) -> Capture:
+    """Run one triggered capture on channel A and return raw counts.
+
+    Parameters
+    ----------
+    vm : VirtualMachine
+        A connected virtual machine.
+    period_s : float
+        Requested capture window in seconds.
+    nsamples : int
+        Requested sample count.
+    trigger_level : float
+        Comparator threshold as a fraction of full scale, 0 to 1.
+    trigger_falling : bool
+        Trigger on a falling edge instead of a rising one.
+    trigger_position : float
+        Fraction of the window captured before the trigger.
+    timeout_s : float, optional
+        Give up waiting for the trigger and capture anyway. ``None`` waits
+        indefinitely.
+    converter_lo, converter_hi : float, optional
+        ADC window bounds. Default to the device's power-on values.
+    awg_running : bool
+        Keep the waveform generator enabled during the capture. Required when
+        capturing the generator's own output in loopback.
+
+    Returns
+    -------
+    Capture
+        Raw counts plus the configuration that produced them.
+    """
+    model = vm.model()
+    plan = plan_capture(
+        model,
+        period_s=period_s,
+        nsamples=nsamples,
+        analog_channels=1,
+        trigger_position=trigger_position,
+    )
+
+    if converter_lo is None:
+        converter_lo = model.get("converter_lo_power_on", 0.0757598876953125)
+    if converter_hi is None:
+        converter_hi = model.get("converter_hi_power_on", 0.924224853515625)
+
+    spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceA
+    if trigger_falling:
+        spock |= SpockOption.TriggerInvert
+
+    kitchen_b = KitchenSinkB.AnalogFilterEnable
+    if awg_running:
+        kitchen_b |= KitchenSinkB.WaveformGeneratorEnable
+
+    timeout_ticks = 0
+    if timeout_s is not None:
+        # The auto-trigger counter runs at the primary clock divided by 256, and
+        # must cover the post-trigger capture as well as the requested wait --
+        # otherwise it expires while the buffer is still filling.
+        clock_rate = model.get("primary_clock_rate_hz")
+        timeout_clock_period = 256 / clock_rate
+        tail_samples = plan.trigger_intro + plan.trigger_outro + plan.trace_outro + 2
+        tail_s = tail_samples * plan.clock_ticks * plan.clock_scale / clock_rate
+        timeout_ticks = math.ceil((tail_s + timeout_s) / timeout_clock_period)
+        if timeout_ticks > 0xFFFF:
+            longest = 0xFFFF * timeout_clock_period - tail_s
+            raise ConfigurationError(
+                f"timeout {timeout_s} s exceeds the counter range; the longest "
+                f"supported for this capture is {longest:.4g} s. Use a shorter "
+                f"timeout, or trigger_position=0 to shorten the post-trigger tail"
+            )
+
+    with vm.transaction():
+        vm.set_registers(
+            TraceMode=plan.mode.trace_mode,
+            BufferMode=plan.mode.buffer_mode,
+            SampleAddress=0,
+            ClockTicks=plan.clock_ticks,
+            ClockScale=plan.clock_scale,
+            TriggerLevel=trigger_level,
+            TriggerLogic=0x80,
+            TriggerMask=0x7F,
+            TraceIntro=plan.trace_intro,
+            TraceOutro=plan.trace_outro,
+            TraceDelay=0,
+            Timeout=timeout_ticks,
+            TriggerIntro=plan.trigger_intro // 2,
+            TriggerOutro=plan.trigger_outro // 2,
+            Prelude=0,
+            SpockOption=spock,
+            ConverterLo=converter_lo,
+            ConverterHi=converter_hi,
+            KitchenSinkA=KitchenSinkA.ChannelAComparatorEnable,
+            KitchenSinkB=kitchen_b,
+            AnalogEnable=0x01,
+            DigitalEnable=0x00,
+        )
+    vm.program_spock_registers()
+    vm.configure_device_hardware()
+    vm.triggered_trace()
+
+    while True:
+        code, _timestamp = vm.trace_status()
+        if code != TraceStatus.Wait:
+            break
+    cause = TraceStatus(code)
+    address = vm.read_reply_int()
+
+    buffer_width = model.get("capture_buffer_bytes") // plan.mode.sample_width
+    with vm.transaction():
+        vm.set_registers(
+            SampleAddress=(address - plan.nsamples) % buffer_width,
+            DumpMode=DumpMode.Native if plan.mode.sample_width == 2 else DumpMode.Raw,
+            DumpChan=0,
+            DumpCount=plan.nsamples,
+            DumpRepeat=1,
+            DumpSend=1,
+            DumpSkip=0,
+        )
+    vm.program_spock_registers()
+    vm.analog_dump_binary()
+    data = vm.read_bytes(plan.nsamples * plan.mode.sample_width)
+    samples = decode_samples(data, plan.mode.sample_width)
+
+    clock_rate = model.get("primary_clock_rate_hz")
+    verified = model.constants["primary_clock_rate_hz"].trusted
+    notes = []
+    if not verified:
+        notes.append(
+            "sample rate derived from an inherited-unverified primary clock rate; "
+            "clock_ticks and clock_scale are exact"
+        )
+
+    return Capture(
+        samples=samples,
+        cause=cause,
+        plan=plan,
+        sample_width=plan.mode.sample_width,
+        trigger_index=plan.trace_intro if cause is TraceStatus.Done else None,
+        clock_ticks=plan.clock_ticks,
+        clock_scale=plan.clock_scale,
+        sample_rate_sa_per_s=1.0 / plan.sample_period_s(clock_rate) if clock_rate else None,
+        sample_rate_is_verified=verified,
+        notes=notes,
+    )

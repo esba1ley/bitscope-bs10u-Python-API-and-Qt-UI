@@ -21,11 +21,16 @@ package.
    registers.register
    models.DeviceModel
    models.identify
+   capture.capture
+   capture.plan_capture
+   generator.start_waveform
 
 .. toctree::
    :maxdepth: 2
 
    vm
+   capture
+   generator
    transport
    models
    registers

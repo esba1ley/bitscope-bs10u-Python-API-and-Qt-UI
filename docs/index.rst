@@ -24,6 +24,7 @@ that serial port.
    overview
    hardware
    protocol
+   capture
    architecture
    status
 

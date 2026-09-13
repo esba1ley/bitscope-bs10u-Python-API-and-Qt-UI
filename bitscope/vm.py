@@ -166,6 +166,80 @@ class VirtualMachine:
         """Close the underlying transport."""
         self._transport.close()
 
+    # -- opcodes -----------------------------------------------------------
+
+    def capture_spock_registers(self) -> None:
+        """Copy the live capture-engine registers into the shadow bank (``<``)."""
+        self._transport.issue(b"<")
+
+    def program_spock_registers(self) -> None:
+        """Commit the shadow bank to the capture engine (``>``).
+
+        Register stores stage values; this is what makes them take effect.
+        """
+        self._transport.issue(b">")
+
+    def configure_device_hardware(self) -> None:
+        """Apply hardware configuration such as comparator and AWG enables (``U``)."""
+        self._transport.issue(b"U")
+
+    def triggered_trace(self) -> None:
+        """Arm a triggered capture (``D``).
+
+        Replies follow asynchronously as the trace progresses; poll with
+        :meth:`trace_status`.
+        """
+        self._transport.issue(b"D")
+
+    def streaming_trace(self) -> None:
+        """Begin a streaming capture (``T``)."""
+        self._transport.issue(b"T")
+
+    def cancel_trace(self) -> None:
+        """Terminate an in-flight capture (``K``)."""
+        self._transport.issue(b"K")
+
+    def analog_dump_binary(self) -> None:
+        """Begin a binary sample dump (``A``).
+
+        The samples that follow are raw binary and are not reply-framed; read
+        them with :meth:`bitscope.transport.Transport.read_bytes`.
+        """
+        self._transport.issue(b"A")
+
+    def synthesize_wavetable(self) -> None:
+        """Generate a wavetable from the staged waveform parameters (``Y``)."""
+        self._transport.issue(b"Y")
+
+    def translate_wavetable(self) -> None:
+        """Scale and offset the wavetable into the output buffer (``X``)."""
+        self._transport.issue(b"X")
+
+    def control_clock_generator(self) -> None:
+        """Apply the staged clock-generator settings (``Z``)."""
+        self._transport.issue(b"Z")
+
+    def trace_status(self) -> tuple[int, int]:
+        """Read one trace progress reply.
+
+        Returns
+        -------
+        tuple
+            ``(status_code, timestamp)`` --- the code is a
+            :class:`~bitscope.capture.TraceStatus` value and the timestamp is in
+            device clock ticks.
+        """
+        code, timestamp = self._transport.read_replies(2)
+        return int(code, 16), int(timestamp, 16)
+
+    def read_reply_int(self) -> int:
+        """Read a single hexadecimal reply field as an integer."""
+        return int(self._transport.read_replies(1)[0], 16)
+
+    def read_bytes(self, count: int, timeout: float | None = None) -> bytes:
+        """Read raw binary bytes, bypassing reply framing."""
+        return self._transport.read_bytes(count, timeout)
+
     # -- registers ---------------------------------------------------------
 
     def get_register(self, name: str) -> float | int:

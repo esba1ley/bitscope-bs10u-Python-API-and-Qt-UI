@@ -403,6 +403,35 @@ class Transport:
             )
         return payload
 
+    def read_bytes(self, count: int, timeout: float | None = None) -> bytes:
+        r"""Read exactly ``count`` raw bytes, bypassing reply framing.
+
+        Sample dumps are binary and are **not** ``\r``-delimited, so they must
+        not go through :meth:`read_replies`. Any bytes already buffered are
+        consumed first.
+
+        Parameters
+        ----------
+        count : int
+            Number of bytes to read.
+        timeout : float, optional
+            Deadline in seconds; defaults to the reply timeout.
+
+        Returns
+        -------
+        bytes
+            Exactly ``count`` bytes.
+
+        Raises
+        ------
+        ReplyTimeoutError
+            If fewer than ``count`` bytes arrive before the deadline.
+        """
+        data = self._read_exact(count, self._reply_timeout if timeout is None else timeout)
+        if len(data) != count:
+            raise ReplyTimeoutError(f"wanted {count} raw byte(s), got {len(data)}")
+        return data
+
     def reset(self) -> None:
         r"""Resynchronise the command interpreter and discard buffered input.
 

@@ -111,3 +111,98 @@ def test_allowlisted_registers_are_full_width_read_write(device):
         device.set_registers(**{name: probe})
         assert device.get_register(name) == probe, name
         device.set_registers(**{name: original})
+
+
+# -- Phase 3: triggered analog capture ------------------------------------
+#
+# These require the AWG output pin jumpered to CHA with grounds tied. Without
+# the loopback the captures are flat and the signal tests fail; that is the
+# intended signal, not a spurious pass.
+
+
+@pytest.fixture
+def loopback(device):
+    """Run the generator at 1 kHz for the duration of a test."""
+    from bitscope.generator import Waveform, start_waveform, stop_waveform
+
+    plan = start_waveform(device, 1000.0, Waveform.SINE, low_v=0.0, high_v=3.3)
+    try:
+        yield plan
+    finally:
+        stop_waveform(device)
+
+
+def _grab(device, **kwargs):
+    from bitscope.capture import capture
+
+    params = {
+        "period_s": 4e-3,
+        "nsamples": 1000,
+        "trigger_level": 0.5,
+        "trigger_position": 0.25,
+        "timeout_s": 0.1,
+        "awg_running": True,
+    }
+    params.update(kwargs)
+    return capture(device, **params)
+
+
+def test_capture_returns_the_requested_sample_count(device, loopback):
+    result = _grab(device)
+    assert len(result) == result.plan.nsamples == 1000
+
+
+def test_capture_triggers_rather_than_timing_out(device, loopback):
+    from bitscope.capture import TraceStatus
+
+    result = _grab(device)
+    assert result.cause is TraceStatus.Done, "trace timed out; is the loopback wired?"
+    assert result.trigger_index is not None
+
+
+def test_the_trigger_lands_where_it_was_asked_to(device, loopback):
+    result = _grab(device, trigger_position=0.25)
+    assert result.trigger_index == pytest.approx(0.25 * len(result), abs=16)
+
+
+def test_a_signal_is_actually_present(device, loopback):
+    result = _grab(device)
+    span = max(result.samples) - min(result.samples)
+    assert span > result.full_scale * 0.05, "flat capture; is the AWG jumpered to CHA?"
+
+
+def test_samples_are_within_the_representable_range(device, loopback):
+    result = _grab(device)
+    assert min(result.samples) >= 0
+    assert max(result.samples) <= result.full_scale
+
+
+def test_the_captured_frequency_matches_what_was_programmed(device, loopback):
+    """Self-consistency only: generator and sampler share the primary clock."""
+    import numpy as np
+
+    result = _grab(device)
+    samples = np.asarray(result.samples, dtype=float)
+    centred = samples - samples.mean()
+    spectrum = np.abs(np.fft.rfft(centred * np.hanning(len(centred))))
+    peak = int(np.argmax(spectrum[1:]) + 1)
+    measured = peak * result.sample_rate_sa_per_s / len(samples)
+    assert measured == pytest.approx(loopback.actual_frequency_hz, rel=0.02)
+
+
+def test_the_sample_rate_is_reported_as_unverified(device, loopback):
+    """It is derived from an inherited clock rate and must say so."""
+    result = _grab(device)
+    assert result.sample_rate_is_verified is False
+    assert any("inherited" in note for note in result.notes)
+
+
+def test_repeat_captures_agree(device, loopback):
+    """The residual is dominated by deterministic distortion, not noise."""
+    import numpy as np
+
+    first = np.asarray(_grab(device).samples, dtype=float)
+    second = np.asarray(_grab(device).samples, dtype=float)
+    assert len(first) == len(second)
+    correlation = np.corrcoef(first, second)[0, 1]
+    assert correlation > 0.9

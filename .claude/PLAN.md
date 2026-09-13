@@ -148,7 +148,7 @@ so verification needs a known-frequency signal (Phase 3).
 
 ---
 
-## Phase 3 — Triggered analog capture
+## Phase 3 — Triggered analog capture  ✅ COMPLETE (2026-09-12)
 
 **Entry:** Phase 2 constants established.
 
@@ -166,6 +166,38 @@ This is where BS05/BS10 register divergence will surface if it exists.
 - Sample rate verified against a known-frequency input — the internal waveform
   generator is sufficient and needs no external gear.
 - Hardware-in-the-loop tests marked `@pytest.mark.hardware`.
+
+### Outcome
+
+`bitscope/capture.py` and `bitscope/generator.py`. Planning is separated from
+execution so the timebase arithmetic is testable with no instrument; 405
+protocol tests and 19 hardware tests pass.
+
+Verified on the bench with the generator looped back to channel A: 1000 samples
+returned in order, triggered rather than timed out, trigger at the requested
+position, residual 0.46 % of span. Figure in `docs/_static/phase3_loopback.png`.
+
+**The residual was characterised rather than waved at.** It correlates at
+r = +0.87 across repeat captures and peaks at exactly twice the fundamental, so
+it is second-harmonic distortion in the analog chain — not capture noise, and
+not the wavetable quantisation that was the obvious suspect, which would have
+contributed ~17 counts RMS broadband against the 69 counts at 2f measured. The
+random floor is ~25 counts RMS.
+
+**Exit criterion 2 was unachievable as written, and is not met.** It said the
+sample rate could be verified against the internal waveform generator, "which
+needs no external gear". That is wrong in principle: the generator derives its
+output frequency from the same primary clock as the sampler, so the measurement
+is self-referential — the observed samples-per-cycle equals the programmed ratio
+however wrong the absolute clock rate is. The 0.001 % agreement obtained is a
+consistency check only. `primary_clock_rate_hz` stays inherited-unverified and
+`Capture.sample_rate_is_verified` reports `False`. Settling it needs a frequency
+reference external to the device — an Arduino or Pi crystal will do.
+
+**A calibration datum for Phase 4.** A 0–3.3 V input spans 14960 of 65535
+counts, about 22.8 % of the converter range, implying a full-scale input near
+14.5 V at the power-on converter window. Consistent with the BS05 reporting
+ranges up to 9.20 V, but not yet a measurement of this unit's ranges.
 
 ---
 
