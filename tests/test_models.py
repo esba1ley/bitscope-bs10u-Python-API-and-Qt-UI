@@ -95,3 +95,26 @@ def test_summary_flags_the_untrustworthy():
 
 def test_get_returns_a_default_for_absent_keys():
     assert identify("BS001003").get("no_such_constant", "fallback") == "fallback"
+
+
+def test_provisional_values_are_not_trusted():
+    """A number resting on an unverified assumption must not be handed out."""
+    model = identify("BS001003")
+    assert model.constants["counts_per_volt"].provenance is Provenance.PROVISIONAL
+    assert not model.constants["counts_per_volt"].trusted
+    with pytest.raises(ValueError, match="provisional"):
+        model.require("counts_per_volt")
+
+
+def test_the_measured_zero_is_trusted():
+    """Driven ground, stable to 0.005% of full scale, confirmed two ways."""
+    model = identify("BS001003")
+    assert model.constants["zero_volt_counts"].provenance is Provenance.MEASURED
+    assert model.require("zero_volt_counts") == 22490
+
+
+def test_provisional_is_distinct_from_derived():
+    """DERIVED is computed from measurements; PROVISIONAL rests on an assumption."""
+    assert Provenance.PROVISIONAL is not Provenance.DERIVED
+    assert Constant(1, Provenance.DERIVED).trusted
+    assert not Constant(1, Provenance.PROVISIONAL).trusted

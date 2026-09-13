@@ -39,6 +39,14 @@ class Provenance(Enum):
     INHERITED = "inherited-unverified"
     """Taken from upstream's BS05 block and **not** confirmed on this model."""
 
+    PROVISIONAL = "provisional"
+    """Computed from a measurement that rests on an unverified assumption.
+
+    Distinct from :attr:`DERIVED`, which is computed from measured values only.
+    A provisional value is a real number with a real caveat, and is deliberately
+    **not** trusted: the assumption it rests on is named in the note.
+    """
+
     UNKNOWN = "unknown"
     """Not yet established. The value is ``None``."""
 
@@ -179,6 +187,29 @@ def _bs001003() -> DeviceModel:
                 "upstream's BS05 figure. The PLL prescale and multiplier are measured, "
                 "but the oscillator input frequency is not, so this cannot yet be "
                 "derived. Verify against a known-frequency signal in Phase 3",
+            ),
+            "zero_volt_counts": Constant(
+                22490,
+                measured,
+                "channel A tied to the adjacent ground pin reads 22496.7 +/- 3.3 counts "
+                "with the generator off and 22496.5 +/- 2.9 with it running; channel B's "
+                "sine minimum independently lands at 22464. Two routes to 0 V agreeing "
+                "within 20 counts of 65535. At the power-on converter window",
+            ),
+            "counts_per_volt": Constant(
+                4538.2,
+                Provenance.PROVISIONAL,
+                "from a 14976-count span for a generator swing *assumed* to be exactly "
+                "0-3.3 V. The generator's actual output amplitude is not calibrated, so "
+                "the zero above is solid but this scale is not. Needs a known DC source",
+            ),
+            "converter_window_v": Constant(
+                (-4.95, 9.49),
+                Provenance.PROVISIONAL,
+                "follows from zero_volt_counts and counts_per_volt, so it inherits the "
+                "assumed generator amplitude. Suggestive: a BS05 reports a 9.20 V top "
+                "range, which this would match exactly if the generator actually swings "
+                "3.20 V rather than 3.30 V. Do not rely on either figure yet",
             ),
             "converter_lo_power_on": Constant(
                 0.07575988769531250, measured, f"ConverterLo, {power_on}"

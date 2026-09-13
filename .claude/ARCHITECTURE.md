@@ -247,18 +247,58 @@ half the samples, and halves the per-channel rate. `DumpChan` indexes the
 index 0 --- confirmed by B alone returning its own flat trace rather than A's
 signal.
 
-**A Phase 4 lead that did not survive.** The unconnected B input read ~22495
-counts, essentially where A's sine bottoms out at 0 V, suggesting 0 V ~ 22500
-counts and a converter window near -5.0 V to +9.5 V. **Retracted.** Moving the
-jumper to B left A unconnected -- **not** tied to ground -- and A then read
-~30042, near the sine's *midpoint* rather than its minimum. A floating input
-drifts to whatever leakage and stray capacitance dictate, so neither reading is
-a voltage measurement and the extrapolation has no support. The gain figure of ~4538 counts/V rested on the same assumption and
-goes with it.
+**Zero is measured.** Channel A tied to its adjacent ground pin:
 
-Establishing the converter window needs a **deliberately driven** reference:
-tie an input to the adjacent ground pin for 0 V, and to the +3.3 V rail for a
-second point. Phase 4.
+| Condition | Reading |
+|---|---|
+| A grounded, generator off | 22496.7 +/- 3.3 counts |
+| A grounded, generator running | 22496.5 +/- 2.9 counts |
+| B's sine minimum, an independent route to 0 V | 22464 counts |
+
+Two routes to 0 V agreeing within 20 counts of 65535, stable to 0.005 % of full
+scale, and undisturbed by the generator running. **0 V = 22490 counts** at the
+power-on converter window.
+
+*History worth keeping.* This was first inferred from an idle channel, then
+retracted on the belief that the channel had been floating, then confirmed once
+the rig was described accurately --- the channel had in fact been grounded, and
+it was the *other* measurement that used a floating input. The retraction was
+correct reasoning from a wrong description of the apparatus. A measurement is
+only as good as the account of the rig that produced it.
+
+**Scale is linear but provisional.** Requesting five different generator windows
+through the supported API and measuring each against the zero:
+
+| requested (V) | measured (V) | error |
+|---|---|---|
+| 0.000 .. 3.300 | +0.001 .. +3.294 | +1, -6 mV |
+| 0.000 .. 1.650 | -0.002 .. +1.648 | -2, -2 mV |
+| 0.825 .. 2.475 | +0.823 .. +2.473 | -2, -2 mV |
+| 1.650 .. 3.300 | +1.651 .. +3.305 | +1, +5 mV |
+| 0.000 .. 0.825 | -0.002 .. +0.823 | -2, -2 mV |
+
+Errors are flat at a few millivolts rather than growing with voltage, so the
+transfer function is **linear** with the measured zero and a slope of
+4538 counts/V, giving a window of -4.95 V to +9.49 V. This does **not** fix the
+absolute scale: every figure is referred to a generator amplitude assumed to be
+exactly 3.3 V. Recorded as `Provenance.PROVISIONAL`, which
+`DeviceModel.require()` refuses to return. Suggestively, a BS05 reports a 9.20 V
+top range, which this matches exactly if the generator really swings 3.20 V.
+Closing it needs a known DC source.
+
+**The generator is unipolar: 0 to +3.3 V.** It cannot produce a waveform
+symmetric about 0 V. Across every level and offset combination tried, nothing
+went below -0.002 V; the board is USB-powered with a single +3.3 V rail and no
+negative supply. Note the asymmetry with the input, which *can* see negative
+voltages --- so testing negative-input response needs an external source. An
+external series capacitor will AC-couple the generator to +/-1.65 V about ground
+at the cost of low-frequency droop.
+
+Driving `Level` and `Offset` directly with combinations the API does not
+generate produced results that are not explained --- a half-amplitude request
+returning full swing. The supported `start_waveform(low_v, high_v)` path is
+well-behaved, as the table above shows, and is what the driver uses. The
+out-of-range behaviour is deliberately not modelled.
 
 ### Both analog channels, measured
 
