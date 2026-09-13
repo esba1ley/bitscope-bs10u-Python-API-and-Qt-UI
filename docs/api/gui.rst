@@ -22,6 +22,32 @@ bitscope.gui.views.scope
    :members:
    :show-inheritance:
 
+bitscope.gui.panels
+-------------------
+
+.. automodule:: bitscope.gui.panels
+   :members:
+
+.. automodule:: bitscope.gui.panels.timebase
+   :members:
+   :show-inheritance:
+
+.. automodule:: bitscope.gui.panels.channels
+   :members:
+   :show-inheritance:
+
+.. automodule:: bitscope.gui.panels.trigger
+   :members:
+   :show-inheritance:
+
+.. automodule:: bitscope.gui.panels.generator
+   :members:
+   :show-inheritance:
+
+.. automodule:: bitscope.gui.panels.meters
+   :members:
+   :show-inheritance:
+
 bitscope.gui.app
 ----------------
 

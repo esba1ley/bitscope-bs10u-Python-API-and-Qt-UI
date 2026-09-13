@@ -40,6 +40,8 @@ and is deliberately not importable from the driver.
    gui.acquisition.AcquisitionController
    gui.acquisition.AcquisitionSettings
    gui.views.scope.ScopeView
+   gui.acquisition.InstrumentInfo
+   gui.acquisition.GeneratorSettings
 
 .. toctree::
    :maxdepth: 2

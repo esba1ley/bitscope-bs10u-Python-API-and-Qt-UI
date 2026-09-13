@@ -687,3 +687,30 @@ including a mid-run switch from one channel to two. The dropped count is zero
 because acquisition (~11/s) is well below the 30 Hz refresh --- the throttle
 matters for the faster displays still to come, not yet for this one.
 
+### Control panels
+
+Every panel in `bitscope/gui/panels/` follows one shape: a `changed` signal,
+and an `apply_to(settings)` that returns a copy of `AcquisitionSettings` with
+that panel's fields filled in. `apply_to` is a pure function of widget state
+--- no side effects, nothing read back from the instrument --- which is what
+makes a panel testable by moving one widget and comparing a dataclass.
+
+The window folds every panel over the current settings and sends the result in
+one `configure`. Panels never touch the controller, the scope, or each other,
+so the two genuine couplings live in the window where they can be seen:
+
+- the trigger level is bounded by the input window, since a level outside it
+  can never be crossed;
+- the trigger source is restricted to channels being captured, since the driver
+  rejects anything else.
+
+Both would otherwise be rejected mid-run, stopping acquisition over a setting.
+
+**Limits from the instrument are rounded inwards** to the precision each
+control displays. A spin box showing two decimals rounds its range to the
+nearest hundredth, which turned the real top of range, 9.9555 V, into a
+selectable 9.96 V the device cannot reach --- see `JOURNAL.md` C-15.
+
+**Measured end to end**, 2026-09-13: 67 captures with no errors while changing
+waveform, timebase, window, trigger position and channel count mid-run.
+

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 
 from bitscope.errors import BitScopeError
+from bitscope.generator import Waveform
 from bitscope.scope import NoDeviceError, Scope
 
 if TYPE_CHECKING:
@@ -110,6 +111,62 @@ class AcquisitionSettings:
         }
 
 
+@dataclass(frozen=True)
+class InstrumentInfo:
+    """What the GUI needs to know about the attached device to bound its controls.
+
+    Emitted once, when the instrument opens. The GUI thread cannot ask the
+    :class:`~bitscope.scope.Scope` itself --- it is owned by the worker --- so
+    everything the controls need to size themselves has to come across in one
+    message.
+
+    Parameters
+    ----------
+    revision : str
+        Revision string the device reports.
+    port : str
+        Device node it was opened on.
+    widest_window_v : tuple of float
+        The largest input window the device can select, as ``(low, high)``.
+    volts_are_absolute, seconds_are_absolute : bool
+        Whether each axis is traceable to a reference.
+    """
+
+    revision: str
+    port: str
+    widest_window_v: tuple[float, float]
+    volts_are_absolute: bool = False
+    seconds_are_absolute: bool = False
+
+
+@dataclass(frozen=True)
+class GeneratorSettings:
+    """What the built-in waveform generator should be doing.
+
+    Parameters
+    ----------
+    enabled : bool
+        Whether to drive the output pin at all.
+    frequency_hz : float
+        Requested frequency. The device produces a nearby one; the worker
+        reports which through ``generatorChanged``.
+    waveform : Waveform
+        Built-in shape.
+    low_v, high_v : float
+        Output range. The generator is unipolar and cannot swing below ground.
+    """
+
+    enabled: bool = False
+    frequency_hz: float = 1000.0
+    waveform: Waveform = Waveform.SINE
+    low_v: float = 0.0
+    high_v: float = 3.3
+
+    def replace(self, **changes: object) -> GeneratorSettings:
+        """Return a copy with some fields changed."""
+        return dataclass_replace(self, **changes)
+
+
 @dataclass
 class AcquisitionStatistics:
     """Counters the worker keeps so the UI can show what is actually happening.
@@ -153,7 +210,9 @@ class AcquisitionWorker(QObject):
     Attributes
     ----------
     opened : Signal
-        ``(str, str)`` --- revision and port --- once the instrument is open.
+        ``(InstrumentInfo)`` once the instrument is open. Carries everything
+        the controls need to bound themselves, because the GUI thread cannot
+        interrogate the instrument itself.
     traceReady : Signal
         ``(object)`` --- a :class:`~bitscope.scope.TraceSet` per capture.
     failed : Signal
@@ -163,16 +222,17 @@ class AcquisitionWorker(QObject):
     runningChanged : Signal
         ``(bool)`` --- whether a free run is in progress.
     generatorChanged : Signal
-        ``(float)`` --- the frequency the generator settled on, or ``0.0`` when
-        it was stopped.
+        ``(GeneratorSettings)`` --- what the generator is actually doing, with
+        ``frequency_hz`` set to the frequency the device settled on rather than
+        the one that was asked for.
     """
 
-    opened = Signal(str, str)
+    opened = Signal(object)
     traceReady = Signal(object)
     failed = Signal(str)
     finished = Signal()
     runningChanged = Signal(bool)
-    generatorChanged = Signal(float)
+    generatorChanged = Signal(object)
 
     def __init__(
         self,
@@ -192,6 +252,7 @@ class AcquisitionWorker(QObject):
         self._rearm: QTimer | None = None
         self._teardown: QTimer | None = None
         self.statistics = AcquisitionStatistics()
+        self._generator = GeneratorSettings()
 
     # -- properties --------------------------------------------------------
 
@@ -249,7 +310,17 @@ class AcquisitionWorker(QObject):
             # the stack. Both are crashes, and neither looks like one.
             self._teardown.start()
             return
-        self.opened.emit(self._scope.revision, self._scope.port)
+        self.opened.emit(
+            InstrumentInfo(
+                revision=self._scope.revision,
+                port=self._scope.port,
+                widest_window_v=self._scope.widest_window_v,
+                volts_are_absolute=self._scope.calibration.is_absolute,
+                seconds_are_absolute=self._scope.model.constants[
+                    "primary_clock_rate_hz"
+                ].trusted,
+            )
+        )
 
     @Slot()
     def shutdown(self) -> None:
@@ -306,32 +377,45 @@ class AcquisitionWorker(QObject):
         """Stop free-running. The capture in flight finishes first."""
         self._set_running(False)
 
-    @Slot(float)
-    def set_generator(self, frequency_hz: float) -> None:
-        """Start the built-in generator, or stop it when given zero.
+    @Slot(object)
+    def set_generator(self, settings: GeneratorSettings) -> None:
+        """Drive the built-in waveform generator.
 
-        The generator shares the instrument with capture, so it has to be
-        driven from this thread like everything else. M2 exposes no UI for it
-        --- that is M3 --- but the capability belongs here, because without it
-        nothing on the GUI side can reach the AWG at all.
+        The generator shares the instrument with capture, so like everything
+        else it has to be driven from this thread.
 
         Parameters
         ----------
-        frequency_hz : float
-            Requested frequency, or ``0`` to stop.
+        settings : GeneratorSettings
+            What the generator should do. ``enabled=False`` stops it.
         """
         if self._scope is None:
             self.failed.emit("no instrument is open")
             return
         try:
-            if frequency_hz > 0:
-                plan = self._scope.generate(frequency_hz)
-                self.generatorChanged.emit(plan.actual_frequency_hz)
-            else:
+            if not settings.enabled:
                 self._scope.stop_generator()
-                self.generatorChanged.emit(0.0)
+                self._generator = settings
+                self.generatorChanged.emit(settings)
+                return
+            plan = self._scope.generate(
+                settings.frequency_hz,
+                waveform=settings.waveform,
+                low_v=settings.low_v,
+                high_v=settings.high_v,
+            )
         except (BitScopeError, OSError) as exc:
             self.failed.emit(f"generator failed: {exc}")
+            return
+        # Report what the device settled on, not what was asked for: the
+        # wavetable length quantises the frequency, sometimes visibly.
+        self._generator = settings.replace(frequency_hz=plan.actual_frequency_hz)
+        self.generatorChanged.emit(self._generator)
+
+    @property
+    def generator(self) -> GeneratorSettings:
+        """What the generator was last asked to do, as the device resolved it."""
+        return self._generator
 
     # -- internals ---------------------------------------------------------
 
@@ -408,7 +492,7 @@ class AcquisitionController(QObject):
     _runRequested = Signal()
     _stopRequested = Signal()
     _shutdownRequested = Signal()
-    _generatorRequested = Signal(float)
+    _generatorRequested = Signal(object)
 
     def __init__(self, worker: AcquisitionWorker, parent: QObject | None = None):
         super().__init__(parent)
@@ -457,9 +541,9 @@ class AcquisitionController(QObject):
         """Ask the worker to stop free-running."""
         self._stopRequested.emit()
 
-    def set_generator(self, frequency_hz: float) -> None:
-        """Start the generator at a frequency, or stop it with ``0``."""
-        self._generatorRequested.emit(float(frequency_hz))
+    def set_generator(self, settings: GeneratorSettings) -> None:
+        """Tell the worker what the generator should be doing."""
+        self._generatorRequested.emit(settings)
 
     def shutdown(self, timeout_ms: int = 5000) -> bool:
         """Close the instrument and stop the thread, waiting for it to finish.

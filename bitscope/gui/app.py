@@ -1,8 +1,10 @@
 """The application window.
 
-M2 is deliberately minimal: open the instrument, run / stop / single, one
-channel, one plot. Its job is to prove the threading contract before any UI
-complexity is layered on top. Timebase, trigger and window controls are M3.
+Holds the plot, the control panels and the status bar, and does exactly one
+interesting thing: it is the only place that knows about more than one panel.
+Panels are independent of each other by construction --- each turns its widget
+state into a settings object and nothing else --- so anything that couples two
+of them lives here, visibly, rather than being spread between them.
 """
 
 from __future__ import annotations
@@ -13,7 +15,6 @@ import sys
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -27,6 +28,15 @@ from bitscope.gui.acquisition import (
     AcquisitionController,
     AcquisitionSettings,
     AcquisitionWorker,
+    GeneratorSettings,
+    InstrumentInfo,
+)
+from bitscope.gui.panels import (
+    ChannelPanel,
+    GeneratorPanel,
+    MeterPanel,
+    TimebasePanel,
+    TriggerPanel,
 )
 from bitscope.gui.views import ScopeView
 
@@ -51,25 +61,39 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("BitScope")
         self.controller = AcquisitionController(worker)
+
         self.view = ScopeView()
+        self.timebase = TimebasePanel()
+        self.channels = ChannelPanel()
+        self.trigger = TriggerPanel()
+        self.generator = GeneratorPanel()
+        self.meters = MeterPanel()
+        self.panels = (self.timebase, self.channels, self.trigger)
 
         self.run_button = QPushButton("Run")
         self.run_button.setCheckable(True)
-        self.run_button.setEnabled(False)
         self.single_button = QPushButton("Single")
-        self.single_button.setEnabled(False)
-        self.both_channels = QCheckBox("Channel B")
-        self.both_channels.setEnabled(False)
 
-        controls = QHBoxLayout()
-        controls.addWidget(self.run_button)
-        controls.addWidget(self.single_button)
-        controls.addWidget(self.both_channels)
-        controls.addStretch(1)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.run_button)
+        buttons.addWidget(self.single_button)
 
-        body = QVBoxLayout()
-        body.addLayout(controls)
-        body.addWidget(self.view, 1)
+        side = QVBoxLayout()
+        side.addLayout(buttons)
+        for panel in (self.timebase, self.channels, self.trigger, self.generator):
+            side.addWidget(panel)
+        side.addStretch(1)
+        side_widget = QWidget()
+        side_widget.setLayout(side)
+        side_widget.setFixedWidth(300)
+
+        plot_column = QVBoxLayout()
+        plot_column.addWidget(self.view, 1)
+        plot_column.addWidget(self.meters)
+
+        body = QHBoxLayout()
+        body.addWidget(side_widget)
+        body.addLayout(plot_column, 1)
         central = QWidget()
         central.setLayout(body)
         self.setCentralWidget(central)
@@ -89,6 +113,7 @@ class MainWindow(QMainWindow):
         self.setStatusBar(status)
 
         self._connect()
+        self.set_controls_enabled(False)
         if autostart:
             self.controller.start()
 
@@ -98,20 +123,64 @@ class MainWindow(QMainWindow):
         worker = self.controller.worker
         worker.opened.connect(self._on_opened)
         worker.traceReady.connect(self.view.show_traces)
+        worker.traceReady.connect(self.meters.show_traces)
         worker.traceReady.connect(self._on_trace)
         worker.failed.connect(self._on_failed)
         worker.runningChanged.connect(self._on_running_changed)
+        worker.generatorChanged.connect(self.generator.show_actual)
+
+        for panel in self.panels:
+            panel.changed.connect(self.push_settings)
+        self.generator.changed.connect(self.controller.set_generator)
 
         self.run_button.toggled.connect(self._on_run_toggled)
         self.single_button.clicked.connect(self.controller.single)
-        self.both_channels.toggled.connect(self._on_channels_changed)
+
+    def set_controls_enabled(self, enabled: bool) -> None:
+        """Enable or disable everything that needs an open instrument."""
+        for widget in (
+            self.run_button,
+            self.single_button,
+            self.generator,
+            *self.panels,
+        ):
+            widget.setEnabled(enabled)
+
+    def current_settings(self) -> AcquisitionSettings:
+        """Fold every panel over the worker's current settings.
+
+        Returns
+        -------
+        ~bitscope.gui.acquisition.AcquisitionSettings
+            What the controls collectively describe.
+        """
+        settings = self.controller.worker.settings
+        for panel in self.panels:
+            settings = panel.apply_to(settings)
+        return settings
+
+    def push_settings(self) -> None:
+        """Send the controls' combined state to the worker.
+
+        The panels are deliberately ignorant of one another, so the two places
+        they interact are resolved here: the trigger level is bounded by the
+        input window, and the trigger source is restricted to channels that are
+        actually being captured. Both are invalid combinations the driver would
+        otherwise reject mid-run, stopping acquisition over a setting.
+        """
+        self.trigger.set_window(*self.channels.window_v)
+        self.trigger.restrict_sources(self.channels.channels)
+        self.controller.configure(self.current_settings())
 
     # -- slots, all on the GUI thread --------------------------------------
 
-    def _on_opened(self, revision: str, port: str) -> None:
-        self.device_label.setText(f"{revision} on {port}")
-        for button in (self.run_button, self.single_button, self.both_channels):
-            button.setEnabled(True)
+    def _on_opened(self, info: InstrumentInfo) -> None:
+        self.device_label.setText(f"{info.revision} on {info.port}")
+        self.channels.set_limits(info)
+        self.set_controls_enabled(True)
+        if info.volts_are_absolute and info.seconds_are_absolute:
+            self.calibration_label.setText("")
+        self.push_settings()
 
     def _on_trace(self, _traces: object) -> None:
         stats = self.controller.worker.statistics
@@ -142,15 +211,12 @@ class MainWindow(QMainWindow):
         else:
             self.controller.stop()
 
-    def _on_channels_changed(self, both: bool) -> None:
-        channels = ("A", "B") if both else ("A",)
-        self.controller.configure(self.controller.worker.settings.replace(channels=channels))
-        self.view.clear()
-
     # -- shutdown ----------------------------------------------------------
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt's name
-        """Close the instrument and stop its thread before the window goes."""
+        """Stop the generator, close the instrument and stop its thread."""
+        if self.generator.enabled.isChecked():
+            self.controller.set_generator(GeneratorSettings(enabled=False))
         self.controller.shutdown()
         super().closeEvent(event)
 
@@ -194,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = AcquisitionSettings(duration_s=args.duration, samples=args.samples)
     window = MainWindow(AcquisitionWorker(port=args.port, settings=settings))
-    window.resize(1000, 600)
+    window.resize(1200, 700)
     window.show()
     return application.exec()
 

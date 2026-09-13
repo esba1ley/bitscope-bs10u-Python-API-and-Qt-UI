@@ -20,6 +20,7 @@ from bitscope.gui.acquisition import (
     AcquisitionController,
     AcquisitionSettings,
     AcquisitionWorker,
+    GeneratorSettings,
 )
 
 pytestmark = [pytest.mark.hardware, pytest.mark.gui]
@@ -37,15 +38,17 @@ def live(qtbot, port, loopback_channel):
     # The generator has to be driven from the worker thread too -- it shares
     # the instrument -- so there is no way to set it up from out here.
     with qtbot.waitSignal(controller.worker.generatorChanged, timeout=10000):
-        controller.set_generator(1000.0)
-    yield controller, blocker.args
-    controller.set_generator(0.0)
+        controller.set_generator(GeneratorSettings(enabled=True, frequency_hz=1000.0))
+    yield controller, blocker.args[0]
+    controller.set_generator(GeneratorSettings(enabled=False))
     controller.shutdown()
 
 
 def test_the_instrument_opens_on_the_worker_thread(live):
-    controller, (revision, _port) = live
-    assert revision.startswith("BS")
+    controller, info = live
+    assert info.revision.startswith("BS")
+    low, high = info.widest_window_v
+    assert low < 0 < high, "the widest window should straddle ground"
     scope = controller.worker.scope
     assert scope is not None
     # The serial handle belongs to the worker thread, not this one.

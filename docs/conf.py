@@ -58,6 +58,7 @@ nitpick_ignore = [
     ("py:class", "PySide6.QtCore.QObject"),
     ("py:class", "PySide6.QtCore.QThread"),
     ("py:class", "PySide6.QtWidgets.QWidget"),
+    ("py:class", "PySide6.QtWidgets.QGroupBox"),
     ("py:class", "PySide6.QtWidgets.QMainWindow"),
     ("py:class", "QObject"),
     ("py:class", "QThread"),

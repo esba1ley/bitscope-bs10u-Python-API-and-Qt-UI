@@ -12,22 +12,65 @@ headless driver keeps working on a machine with no GUI stack at all.
    bitscope-scope                      # discovers the instrument
    bitscope-scope /dev/cu.usbserial-BSVXIUHK --samples 2000
 
-.. figure:: _static/gui_m2_scope.png
-   :alt: The oscilloscope window showing a 1 kHz sine on channel A
+.. figure:: _static/gui_m3_scope.png
+   :alt: The oscilloscope window showing a 2 kHz triangle wave on channel A
    :width: 100%
 
-   The generator looped back to channel A, free-running with channel B
-   enabled. Both axes and the status bar say plainly that the scales are not
-   traceable; see :ref:`gui-honesty`.
+   The generator looped back to channel A, producing a 2 kHz triangle, with
+   channel B enabled and grounded. Both axes and the status bar say plainly
+   that the scales are not traceable; see :ref:`gui-honesty`.
 
 What is built
 -------------
 
-The GUI is being delivered in milestones, listed in ``.claude/PLAN.md``. At
-present the acquisition worker and the time-domain view are done: run, stop,
-single, and a channel-B toggle. Timebase, trigger and window controls, the
-generator panel and the meter readouts are the next milestone; the spectrum,
-waterfall and persistence displays follow.
+The GUI is being delivered in milestones, listed in ``.claude/PLAN.md``. A
+usable oscilloscope is there now: both channels, timebase and sample count,
+input window, trigger source, level, edge and position, the built-in generator,
+and per-channel measurements. The spectrum, waterfall and persistence displays
+follow.
+
+Controls
+--------
+
+Each control panel does one thing and knows nothing about the others: it turns
+its widget state into a settings object, and that is all. The window folds them
+together and sends the result to the worker in a single message.
+
+That leaves two places where controls genuinely interact, and both are resolved
+in the window rather than between the panels:
+
+- The **trigger level** is bounded by the input window. A level outside the
+  window can never be crossed, so the trigger would never fire --- which looks
+  like a broken instrument rather than a setting.
+- The **trigger source** is restricted to channels actually being captured. The
+  driver rejects triggering on a channel it was not asked to capture, and a
+  rejection mid-run stops acquisition over a setting.
+
+Two more invalid states are refused where they arise: the last enabled channel
+cannot be switched off, and an inverted voltage window is pushed apart rather
+than sent to the driver.
+
+.. note::
+
+   Limits that come from the instrument are rounded **inwards** to the
+   precision the control displays. A spin box showing two decimals rounds its
+   range to the nearest hundredth, so a true limit of 9.9555 V would become a
+   selectable 9.96 V --- which the device cannot reach. The first run of the
+   finished window failed exactly that way, on a value the interface itself had
+   offered.
+
+Measurements
+------------
+
+Peak-to-peak, mean, RMS and frequency, per channel, updated at 5 Hz rather than
+the plot's 30 Hz --- frequency estimation costs an FFT per channel, and a
+four-digit readout changing thirty times a second is unreadable anyway.
+
+A channel whose peak-to-peak is under 1 % of the selected window reads ``--``
+for frequency rather than a number. Estimating a frequency from noise always
+*succeeds* --- the FFT has a largest bin either way --- and a grounded channel
+confidently reporting 1,950.6 Hz is worse than no reading, because it looks
+like a measurement.
 
 .. _gui-threading:
 

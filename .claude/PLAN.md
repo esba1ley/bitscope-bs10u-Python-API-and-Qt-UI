@@ -385,10 +385,41 @@ widens the first milestone.
 | **M0** | Measure throughput before designing the interaction model | ✅ complete |
 | **M1** | `bitscope/analysis.py` --- pure numpy, no Qt, fully tested | ✅ complete |
 | **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | ✅ complete |
-| **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | next |
-| **M4** | Spectrum and waterfall | |
+| **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | ✅ complete |
+| **M4** | Spectrum and waterfall | next |
 | **M5** | Persistence display --- line overlay at low opacity, not a heatmap (D-0015) | |
 | **M6** | `[gui]` extra, `bitscope-scope` entry point, docs | |
+
+### M3 outcome
+
+A usable oscilloscope. Both channels, timebase and sample count, input window,
+trigger source/level/edge/position, the built-in generator, and per-channel
+measurements. Driven against the instrument end to end: 67 captures with no
+errors while changing waveform, timebase, window, trigger position and channel
+count mid-run.
+
+**The panels are independent by construction.** Each turns widget state into a
+settings object and knows nothing about the others, which is what makes them
+testable by moving one widget and comparing a dataclass. The two places where
+controls genuinely interact are resolved in the window, visibly, rather than
+spread between panels: the trigger level is bounded by the input window, and
+the trigger source is restricted to channels actually being captured. Both are
+combinations the driver rejects, and a rejection mid-run stops acquisition over
+a setting.
+
+**A UI limit that rounds outwards is a bug, not a cosmetic issue.** The first
+run of the finished window failed on its own first capture:
+`9.96 V needs ConverterHi 0.950, above the usable maximum 0.95`. The device's
+top of range is 9.9555 V; a spin box showing two decimals rounds its range to
+the *nearest* hundredth, offering 9.96 V --- which cannot be selected. Limits
+taken from the instrument are now rounded inwards. Worth noting what it was
+not: the first guess was a round-trip defect in `ConverterCalibration`, and
+checking rather than assuming showed that round-trip to be exact.
+
+**A readout that cannot fail is not a measurement.** A grounded channel B
+reported 1,950.6 Hz, because estimating a frequency from noise always succeeds
+--- the FFT has a largest bin either way. A channel whose peak-to-peak is under
+1 % of the window now reads `--`.
 
 ### M2 outcome
 

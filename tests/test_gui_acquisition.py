@@ -38,8 +38,31 @@ class FakeTraceSet:
         return type("FakeTrace", (), {"triggered": self._triggered})()
 
 
+class FakeCalibration:
+    """Just the attribute InstrumentInfo reads."""
+
+    is_absolute = False
+
+
+class FakeConstant:
+    """Just the attribute InstrumentInfo reads."""
+
+    trusted = False
+
+
+class FakeModel:
+    """Just the mapping InstrumentInfo reads."""
+
+    def __init__(self):
+        self.constants = {"primary_clock_rate_hz": FakeConstant()}
+
+
 class FakeScope:
     """Records the thread it was built and used on, and how it was called."""
+
+    widest_window_v = (-5.22, 8.03)
+    calibration = FakeCalibration()
+    model = FakeModel()
 
     def __init__(self, failures=0, channels=("A",), triggered=True):
         self.built_on = threading.get_ident()
@@ -80,9 +103,11 @@ def controllers(qtbot):
         worker = AcquisitionWorker(scope_factory=factory)
         controller = AcquisitionController(worker)
         made.append(controller)
+        controller.opened_info = None
         if wait_for_open:
-            with qtbot.waitSignal(worker.opened, timeout=5000):
+            with qtbot.waitSignal(worker.opened, timeout=5000) as blocker:
                 controller.start()
+            controller.opened_info = blocker.args[0]
         return controller
 
     yield build
@@ -100,9 +125,20 @@ def harness(controllers):
             built.append(FakeScope(**kwargs))
             return built[-1]
 
-        return controllers(factory), built[-1]
+        controller = controllers(factory)
+        return controller, built[-1]
 
     return start
+
+
+def test_opening_reports_what_the_controls_need(harness, qtbot):
+    """The GUI thread cannot interrogate the instrument, so this is its only look."""
+    controller, _scope = harness()
+    info = controller.opened_info
+    assert info.revision == "BS001003"
+    assert info.widest_window_v == (-5.22, 8.03)
+    assert info.volts_are_absolute is False
+    assert info.seconds_are_absolute is False
 
 
 def test_the_scope_is_built_on_the_worker_thread_not_the_caller_s(harness):

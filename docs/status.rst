@@ -39,10 +39,10 @@ is in ``.claude/PLAN.md``.
      - Unscheduled: logic capture, protocol decode, GPI/GPO, ``STREAM`` mode.
    * - 7
      - Real-time GUI
-     - **In progress.** PySide6 + pyqtgraph (D-0014). The acquisition worker
-       and the time-domain view are done and run against the instrument;
-       controls, and the FFT/PSD, waterfall and persistence displays, follow.
-       See :doc:`gui`.
+     - **In progress.** PySide6 + pyqtgraph (D-0014). A usable oscilloscope
+       runs against the instrument: both channels, timebase, window, trigger,
+       generator and measurements. The FFT/PSD, waterfall and persistence
+       displays follow. See :doc:`gui`.
 
 The suite runs in tiers: protocol tests needing no instrument, and
 hardware-in-the-loop tests against a real BS10U, with the protocol tier green

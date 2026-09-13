@@ -22,17 +22,29 @@ from bitscope.scope import Trace, TraceSet
 pytestmark = pytest.mark.gui
 
 
-def make_traces(channels=("A",), n=200, volts_absolute=False, seconds_absolute=False):
-    """Build a TraceSet of clean sinusoids, one per channel."""
-    seconds = np.linspace(-1e-4, 3e-4, n)
+def make_traces(
+    channels=("A",),
+    n=200,
+    volts_absolute=False,
+    seconds_absolute=False,
+    span_s=4e-4,
+    frequency_hz=1000.0,
+):
+    """Build a TraceSet of clean sinusoids, one per channel.
+
+    ``span_s`` defaults to well under one cycle, which is fine for drawing but
+    far too short to estimate a frequency from --- the FFT bin spacing is
+    ``1 / span_s``. Callers measuring frequency must ask for several cycles.
+    """
+    seconds = np.linspace(-span_s / 4, 3 * span_s / 4, n)
     traces = {}
     for index, name in enumerate(channels):
         traces[name] = Trace(
             channel=name,
-            volts=1.65 + 1.65 * np.sin(2 * np.pi * 1000 * seconds + index),
+            volts=1.65 + 1.65 * np.sin(2 * np.pi * frequency_hz * seconds + index),
             seconds=seconds,
             counts=np.zeros(n, dtype=np.int64),
-            sample_rate_hz=n / 4e-4,
+            sample_rate_hz=n / span_s,
             trigger_index=n // 4,
             cause=TraceStatus.Done,
             window_v=(-1.0, 4.5),
@@ -136,18 +148,78 @@ class TestAxisHonesty:
         assert "uncalibrated" not in self._label(view, "bottom")
 
 
+@pytest.fixture
+def window(qtbot):
+    """Return a MainWindow that has not opened anything."""
+    from bitscope.gui.acquisition import AcquisitionWorker
+
+    made = MainWindow(AcquisitionWorker(scope_factory=object), autostart=False)
+    qtbot.addWidget(made)
+    yield made
+    made.controller.shutdown()
+
+
 class TestMainWindow:
     """The window wires the parts together without touching an instrument."""
 
-    def test_the_window_builds_without_touching_hardware(self, qtbot):
-        from bitscope.gui.acquisition import AcquisitionWorker
-
-        window = MainWindow(AcquisitionWorker(scope_factory=object), autostart=False)
-        qtbot.addWidget(window)
+    def test_the_window_builds_without_touching_hardware(self, window):
         assert not window.run_button.isEnabled(), "controls must wait for an instrument"
         assert not window.single_button.isEnabled()
         assert window.calibration_label.text() == UNCALIBRATED_BADGE
-        window.controller.shutdown()
+
+    def test_every_panel_waits_for_an_instrument(self, window):
+        for panel in (*window.panels, window.generator):
+            assert not panel.isEnabled(), f"{type(panel).__name__} was live too early"
+
+    def test_opening_bounds_the_controls_and_enables_them(self, window):
+        from bitscope.gui.acquisition import InstrumentInfo
+
+        info = InstrumentInfo("BS001003", "/dev/fake", widest_window_v=(-5.22, 8.03))
+        window._on_opened(info)
+        assert window.run_button.isEnabled()
+        assert window.channels.window_v == pytest.approx(info.widest_window_v)
+        assert window.device_label.text() == "BS001003 on /dev/fake"
+
+    def test_the_settings_are_folded_from_every_panel(self, window):
+        window.timebase.samples.setValue(2048)
+        window.channels.channel_b.setChecked(True)
+        window.trigger.position.setValue(60)
+        settings = window.current_settings()
+        assert settings.samples == 2048
+        assert settings.channels == ("A", "B")
+        assert settings.trigger_position == pytest.approx(0.60)
+
+    def test_the_trigger_level_follows_the_input_window(self, window):
+        """The two panels that must interact; the window is where they do."""
+        window.channels.low_v.setValue(-1.0)
+        window.channels.high_v.setValue(2.0)
+        window.push_settings()
+        assert window.trigger.level_v.maximum() == pytest.approx(2.0)
+        assert window.trigger.level_v.minimum() == pytest.approx(-1.0)
+
+    def test_the_trigger_source_cannot_name_an_uncaptured_channel(self, window):
+        """The driver rejects it, and a rejection mid-run stops acquisition."""
+        window.channels.channel_b.setChecked(True)
+        window.push_settings()
+        window.trigger.source.setCurrentText("B")
+        window.channels.channel_b.setChecked(False)
+        window.push_settings()
+        assert window.current_settings().trigger == "A"
+
+    def test_a_calibrated_instrument_drops_the_badge(self, window):
+        """When the bench session lands, no GUI change is needed."""
+        from bitscope.gui.acquisition import InstrumentInfo
+
+        window._on_opened(
+            InstrumentInfo(
+                "BS001003",
+                "/dev/fake",
+                widest_window_v=(-5.22, 8.03),
+                volts_are_absolute=True,
+                seconds_are_absolute=True,
+            )
+        )
+        assert window.calibration_label.text() == ""
 
     def test_the_parser_accepts_a_port_and_capture_settings(self):
         args = build_parser().parse_args(["/dev/cu.usbserial-X", "--samples", "2048"])
