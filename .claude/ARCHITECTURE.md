@@ -405,6 +405,31 @@ analysis resolution is 12.5 Hz, so every tone sat exactly on an FFT bin and
 produced no spectral leakage. Off-bin tones would smear across neighbours and
 look considerably worse.
 
+### Waveform shapes, plotted
+
+Every shape captured in loopback at 1 kHz and compared with the shape requested
+(`docs/_static/phase3_waveforms.png`). RMS shape error as a percentage of span:
+
+| Shape | Error |
+|---|---|
+| `custom triangle_table()` | 0.26 % |
+| built-in `TRIANGLE` | 0.34 % |
+| `custom triangle_table(symmetry=0.2)` | 0.36 % |
+| built-in `SINE` | 0.75 % |
+| `custom sawtooth_table()` | 1.59 % |
+| built-in `SQUARE` | 2.98 % |
+| `custom square_table(duty=0.25)` | 3.49 % |
+
+The square and sawtooth figures are edge effects, not distortion: the error is
+concentrated entirely at the discontinuities, where the output stage cannot slew
+instantaneously. Continuous shapes come in under 1 %, and a written triangle
+slightly beats the device's own built-in one.
+
+**`EXPONENTIAL` is now characterised.** It has no definition in any surviving
+vendor material, and the capture shows a fast decay followed by a slow
+exponential recovery. Recorded by measurement since there is nothing to check it
+against.
+
 ### Waveform shapes, measured
 
 Harmonic content at a 1 kHz fundamental, relative to the fundamental, in dB:

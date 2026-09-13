@@ -31,6 +31,52 @@ Limits worth knowing first
    This is three orders of magnitude below the instrument's 100 MHz analog
    bandwidth, so the generator cannot exercise most of the input's range.
 
+What the shapes look like
+-------------------------
+
+Every shape, captured in loopback at 1 kHz and overlaid on the shape requested:
+
+.. figure:: _static/phase3_waveforms.png
+   :alt: Eight generator shapes, measured against their reference shapes
+   :width: 100%
+
+   Built-in and custom shapes. Amplitude is normalised and phase aligned by
+   cross-correlation, because Phase 3 yields counts rather than volts and these
+   plots are about shape.
+
+Shape error, as RMS deviation from the reference in percent of span:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 70 30
+
+   * - Shape
+     - Error
+   * - ``custom triangle_table()``
+     - 0.26 %
+   * - built-in ``TRIANGLE``
+     - 0.34 %
+   * - ``custom triangle_table(symmetry=0.2)``
+     - 0.36 %
+   * - built-in ``SINE``
+     - 0.75 %
+   * - ``custom sawtooth_table()``
+     - 1.59 %
+   * - built-in ``SQUARE``
+     - 2.98 %
+   * - ``custom square_table(duty=0.25)``
+     - 3.49 %
+
+The square and sawtooth figures are not distortion in any useful sense: their
+error sits entirely at the discontinuities, where a real output stage cannot
+slew instantaneously. Continuous shapes come in under 1 %, and a written
+triangle beats the device's own built-in one.
+
+``EXPONENTIAL``, which has no documented definition anywhere in the surviving
+vendor material, turns out to be a **fast decay followed by a slow exponential
+recovery** --- visible in the figure. It is plotted measured-only, since there
+is no reference to compare it against.
+
 Built-in shapes
 ---------------
 
