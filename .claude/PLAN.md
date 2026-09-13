@@ -362,6 +362,60 @@ Not scheduled. In rough order of expected value:
 
 ---
 
+## Phase 7 — Real-time GUI  ◑ IN PROGRESS (2026-09-13)
+
+**Entry:** a driver that captures in volts and seconds (Phase 5). Deliberately
+**not** gated on v1.0: the GUI reads whatever the driver reports and surfaces
+`volts_are_absolute` / `seconds_are_absolute`, so calibration lands as data
+without a GUI change.
+
+**Work.** A PySide6 + pyqtgraph application giving what the vendor's
+`bitscope-dso` did, plus three displays it never had: FFT/PSD, a waterfall, and
+a persistence display accumulating many triggers as a density heatmap. Scope
+and stack decisions are D-0014.
+
+Not covered: logic analyzer and protocol decode, both of which need logic
+capture (D-0009, Phase 6); and chart/logging, which is straightforward but
+widens the first milestone.
+
+### Milestones
+
+| | | |
+|---|---|---|
+| **M0** | Measure throughput before designing the interaction model | ✅ complete |
+| **M1** | `bitscope/analysis.py` --- pure numpy, no Qt, fully tested | next |
+| **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | |
+| **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | |
+| **M4** | Spectrum and waterfall | |
+| **M5** | Persistence display | |
+| **M6** | `[gui]` extra, `bitscope-scope` entry point, docs | |
+
+### M0 outcome
+
+Measuring first was worth it: it found a **4.7x performance bug in this driver**
+rather than a hardware limit. Full numbers in `ARCHITECTURE.md` under
+"Throughput, measured"; in summary 3.0 -> 7.5 -> 14.1 captures per second, via
+sizing reply reads to what has arrived and then batching opcodes into fewer
+exchanges.
+
+Two results constrain the UI design:
+
+- **Sample count is nearly free.** 100 samples costs 67 ms, 4000 costs 77 ms.
+  Capture generous records; there is no speed argument for small ones.
+- **Dual-channel costs roughly double** (151 ms against 71 ms), because the dump
+  repeats per channel. Two channels at ~6.6/s is visibly less fluid than one at
+  ~14/s and the UI should not pretend otherwise.
+
+### Exit criteria
+
+- A live trace from a real signal, with timebase and trigger controls that work.
+- FFT/PSD, waterfall and persistence displays, each fed from `analysis.py`.
+- Analysis tier green on 3.11/3.12/3.13; GUI tier green offscreen; hardware tier
+  green. Docs build clean.
+- `import bitscope` still pulls in no Qt.
+
+---
+
 ## Parallel, non-blocking
 
 Outreach to Bruce Tulloch for the Free Pascal source of `metachip/master/src/Library`
