@@ -636,8 +636,20 @@ between them were all correct.
 
 Single-channel capture is unaffected, on either channel.
 
-Fixing this needs something not yet found: either a register that reports the
-phase, or a dump anchor that is phase-stable (the trigger address rather than
-the end address), or a marker in the stream that identifies the channel. Until
-then dual-channel capture should not be trusted to label its channels, and
-`bitscope/capture.py:591` carries a comment saying so.
+**What settles it is taking a capture, not resetting.** Measured over 30 trials
+each: no intervention 9 swapped, `!` 11, `K` then `!` 10, `U` 8, rewriting the
+dump registers 8 --- and one discarded dual-channel capture, 0. Broken down by
+position, the 1st dual capture after a single-channel one was wrong 8/30, the
+2nd 0/30, the 3rd 0/30, and never the 2nd in a run whose 1st was wrong: the
+phase settles to the correct value rather than latching to whatever the first
+capture found. The reverse transition is unaffected, 0/30 on each channel.
+
+`capture()` accordingly discards one capture on entry to dual-channel mode and
+returns the next, tracking the previous channel count in
+`VirtualMachine.last_analog_channels`. Cost is one extra capture (~105 ms) on
+the transition only. A minimal warm-up capture is *slower* than a full one
+(291 ms against 105 ms), so shrinking it gains nothing.
+
+The underlying cause --- why the first capture after the mode change lands on
+the wrong interleave phase --- remains unexplained, and no register reporting
+the phase has been found. The workaround is empirical and its evidence is above.

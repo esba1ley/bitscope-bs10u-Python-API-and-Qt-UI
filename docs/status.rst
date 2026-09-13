@@ -75,6 +75,15 @@ through the *same* affine map --- slopes agreeing within 1.1 %, offsets within
 0.3 %, cross-coupling below 0.2 %. bitlib's four "ranges" are host-side presets.
 See :doc:`calibration`.
 
+**Why dual-channel capture transposed its channels.** The first capture with
+both channels enabled, following a single-channel one, landed on the wrong
+interleave phase in about a quarter of attempts --- returning each channel's
+samples under the other's name. No reset settles the phase (``!``, ``K``, ``U``
+and rewriting the dump registers all left the rate unchanged at 8--11 in 30);
+taking a capture does. :func:`~bitscope.capture.capture` now discards one
+capture on entry to dual-channel mode, which costs about 105 ms on the
+transition only. Measured 0 in 30 after the fix, against 9 in 30 before.
+
 **Does a USB power cycle restore register defaults?** Yes. ``!`` does not ---
 it resynchronises the command interpreter only --- but a power cycle restores
 every register. Demonstrated with eight sentinel values across the address
@@ -95,15 +104,6 @@ Still open
    and are marked ``PROVISIONAL``. Upstream's BS05 figures differ by about 1 %,
    which is *inside* that uncertainty --- so the data is consistent with the two
    sharing an analog scale and cannot establish a difference either way.
-
-.. todo::
-
-   **Dual-channel capture transposes its channels.** With both analog channels
-   enabled, roughly a quarter of captures come back with the two channels
-   swapped. The dump start is one sample out of interleave phase, and nothing
-   the driver reads predicts which way it will land. Single-channel capture on
-   either channel is unaffected. A strict-``xfail`` hardware test reproduces it;
-   see the corrections log in ``.claude/JOURNAL.md`` (C-13).
 
 .. todo::
 

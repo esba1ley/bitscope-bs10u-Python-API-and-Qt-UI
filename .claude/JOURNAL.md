@@ -443,9 +443,45 @@ never have appeared.
    captures in a row, with no single-channel capture between them, came back
    correct every time.
 
-**Status.** Not fixed. `tests/test_hardware.py` carries a strict-`xfail`
-regression test that reproduces it reliably, so the day it is fixed the test
-fails and asks to have its marker removed.
+**Fix.** Found by asking whether a reset between the two modes would make it
+repeatable. It does not --- but the question led to measuring the transition
+itself, which turned out to be the whole story:
+
+| between the single- and dual-channel capture | swapped |
+|---|---|
+| nothing (control) | 9/30 |
+| `!` reset | 11/30 |
+| `K` cancel then `!` | 10/30 |
+| `U` reconfigure | 8/30 |
+| rewriting the dump registers | 8/30 |
+| **one discarded dual-channel capture** | **0/30** |
+
+No reset settles the phase; performing the capture does. Taking it further:
+the 1st dual capture after a single-channel one was wrong 8/30, the 2nd 0/30,
+the 3rd 0/30 --- and in none of the 8 runs whose first was wrong was the second
+also wrong. So the phase does not latch to whatever the first capture drew; it
+settles to the correct one. The reverse transition is unaffected (0/30 on each
+channel).
+
+`capture()` therefore discards one capture when entering dual-channel mode and
+returns the next, tracking the previous channel count on the virtual machine.
+The cost is one extra capture, about 105 ms, paid on the transition only --- not
+on a run of dual captures. A minimal warm-up capture also works but is *slower*
+(291 ms against 105 ms for a full one), so there is nothing to gain by shrinking
+it.
+
+**Status.** Fixed. The hardware test that reproduced it now passes and stays in
+the suite as a regression guard, still with the single-channel capture that
+provokes the fault --- without it the test would pass even against the bug.
+
+**Lessons.**
+
+- *The user's question was better than my plan.* I had written this up as needing
+  a bench session to find a phase register. "What if you force a reset first?"
+  was answerable in one experiment, and although the answer was *no*, setting up
+  to measure it is what exposed the transition as the variable that mattered.
+- *Measure the intervention you doubt, alongside the ones you believe.* The
+  discarded-capture case was included as a control, not as a candidate fix.
 
 **Lessons.**
 

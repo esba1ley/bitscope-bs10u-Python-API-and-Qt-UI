@@ -436,7 +436,82 @@ def capture(
     awg_running: bool = False,
     analog_filter: bool = True,
 ) -> CaptureSet:
-    """Run one triggered capture on channel A and return raw counts.
+    """Run one triggered capture and return raw counts.
+
+    Parameters are those of the internal ``_capture_once``, which this forwards
+    to; the two signatures are kept identical deliberately, so introspection and
+    editor completion see the real arguments rather than a ``**kwargs`` screen.
+
+    Returns
+    -------
+    CaptureSet
+        Raw counts per channel, plus the configuration that produced them.
+
+    Notes
+    -----
+    **The dual-channel interleave quirk.** With both analog channels enabled
+    the samples interleave in a shared buffer, and the *first* such capture
+    after a single-channel one lands on the wrong interleave phase about a
+    quarter of the time --- returning each channel's samples under the other's
+    name. Measured on a BS10U, 2026-09-13: 8 of 30 first captures transposed,
+    0 of 30 second captures, and never the second in a run whose first was
+    wrong. Re-dumping the same trace one sample later recovers the correct
+    assignment exactly, so it is a phase error and not an index error.
+
+    Nothing the host reads predicts the phase, and no reset settles it: ``!``,
+    ``K``, ``U`` and rewriting the dump registers all leave the rate unchanged.
+    What does settle it is performing the capture itself, so this function
+    **discards one capture** when entering dual-channel mode and returns the
+    next. The cost is one extra capture --- about 105 ms --- paid only on the
+    transition, never on a run of dual captures.
+
+    The reverse transition is unaffected: a single-channel capture following a
+    dual one was correct in 30 of 30 trials on each channel.
+
+    See ``.claude/JOURNAL.md`` C-13 for how this was found.
+    """
+    settings = {
+        "period_s": period_s,
+        "nsamples": nsamples,
+        "trigger": trigger,
+        "trigger_level": trigger_level,
+        "trigger_falling": trigger_falling,
+        "trigger_position": trigger_position,
+        "timeout_s": timeout_s,
+        "converter_lo": converter_lo,
+        "converter_hi": converter_hi,
+        "awg_running": awg_running,
+        "analog_filter": analog_filter,
+    }
+    requested = [c.upper() for c in channels]
+    if len(requested) == 2 and vm.last_analog_channels != 2:
+        # Settle the interleave phase, then take the capture that counts.
+        _capture_once(vm, channels=channels, **settings)
+        vm.last_analog_channels = 2
+    result = _capture_once(vm, channels=channels, **settings)
+    vm.last_analog_channels = len(requested)
+    return result
+
+
+def _capture_once(
+    vm: VirtualMachine,
+    channels: Sequence[str] = ("A",),
+    period_s: float = 1e-3,
+    nsamples: int = 1000,
+    trigger: str | None = None,
+    trigger_level: float = 0.5,
+    trigger_falling: bool = False,
+    trigger_position: float = 0.25,
+    timeout_s: float | None = None,
+    converter_lo: float | None = None,
+    converter_hi: float | None = None,
+    awg_running: bool = False,
+    analog_filter: bool = True,
+) -> CaptureSet:
+    """Run exactly one triggered capture and return raw counts.
+
+    Internal. Use :func:`capture`, which additionally works around the
+    dual-channel interleave quirk described there.
 
     Parameters
     ----------
@@ -592,12 +667,11 @@ def capture(
     # half the effective rate. DumpChan indexes the *enabled* set, not the
     # physical channel, so capturing B alone still dumps from channel 0.
     #
-    # KNOWN DEFECT (JOURNAL C-13): in dual-channel mode the two channels come
-    # back transposed in roughly a quarter of captures. The interleave phase of
-    # the shared buffer is not fixed to buffer parity, and nothing this driver
-    # reads predicts it -- re-dumping one sample later recovers the correct
-    # assignment exactly. The alignment above is not at fault. Single-channel
-    # capture is unaffected.
+    # The first dual-channel capture after a single-channel one lands on the
+    # wrong interleave phase about a quarter of the time, transposing the two
+    # channels. The alignment above is not at fault and no reset settles it;
+    # capture() discards one capture on entry to dual-channel mode instead.
+    # See capture()'s notes and JOURNAL C-13.
     per_channel = plan.nsamples // len(requested)
     sample_period = plan.sample_period_s(clock_rate) * len(requested) if clock_rate else None
 

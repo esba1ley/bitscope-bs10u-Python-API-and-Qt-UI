@@ -6,17 +6,22 @@ subtle errors live are testable with no instrument attached.
 
 from __future__ import annotations
 
+import importlib
+from types import SimpleNamespace
+
 import pytest
 
 from bitscope.capture import (
     CAPTURE_MODES,
     BufferMode,
+    CaptureSet,
     ConfigurationError,
     KitchenSinkA,
     KitchenSinkB,
     SpockOption,
     TraceMode,
     TraceStatus,
+    capture,
     decode_samples,
     plan_capture,
 )
@@ -174,3 +179,87 @@ def test_the_analog_filter_can_be_disabled():
     from bitscope.capture import capture
 
     assert inspect.signature(capture).parameters["analog_filter"].default is True
+
+
+class TestDualChannelWarmUp:
+    """Entering dual-channel mode discards one capture; see capture()'s notes."""
+
+    # The module must be reached through importlib: ``bitscope.capture`` as an
+    # attribute resolves to the re-exported *function* of that name, not to the
+    # submodule, so a string monkeypatch target would patch the wrong object.
+    MODULE = importlib.import_module("bitscope.capture")
+
+    @staticmethod
+    def _counting_vm(monkeypatch):
+        """Return a stand-in VM and a list recording each single-shot capture."""
+        calls = []
+
+        def fake_once(vm, channels=("A",), **kwargs):
+            calls.append(tuple(c.upper() for c in channels))
+            return CaptureSet(traces={}, cause=TraceStatus.Done, plan=None)
+
+        monkeypatch.setattr(TestDualChannelWarmUp.MODULE, "_capture_once", fake_once)
+        return SimpleNamespace(last_analog_channels=None), calls
+
+    def test_a_single_channel_capture_is_taken_once(self, monkeypatch):
+        vm, calls = self._counting_vm(monkeypatch)
+        capture(vm, channels=("A",))
+        assert calls == [("A",)]
+
+    def test_entering_dual_channel_mode_discards_one_capture(self, monkeypatch):
+        vm, calls = self._counting_vm(monkeypatch)
+        capture(vm, channels=("A", "B"))
+        assert calls == [("A", "B"), ("A", "B")], (
+            "the first dual capture after single-channel use lands on the wrong "
+            "interleave phase about a quarter of the time and must be discarded"
+        )
+
+    def test_a_run_of_dual_captures_pays_the_cost_only_once(self, monkeypatch):
+        vm, calls = self._counting_vm(monkeypatch)
+        for _ in range(4):
+            capture(vm, channels=("A", "B"))
+        assert len(calls) == 5, f"expected 1 warm-up plus 4 captures, got {len(calls)}"
+
+    def test_returning_to_dual_after_a_single_warms_up_again(self, monkeypatch):
+        vm, calls = self._counting_vm(monkeypatch)
+        capture(vm, channels=("A", "B"))
+        capture(vm, channels=("B",))
+        capture(vm, channels=("A", "B"))
+        assert calls == [("A", "B"), ("A", "B"), ("B",), ("A", "B"), ("A", "B")]
+
+    def test_the_reverse_transition_costs_nothing(self, monkeypatch):
+        """Dual to single is unaffected on hardware, so it must not warm up."""
+        vm, calls = self._counting_vm(monkeypatch)
+        capture(vm, channels=("A", "B"))
+        calls.clear()
+        capture(vm, channels=("A",))
+        assert calls == [("A",)]
+
+    def test_the_wrapper_and_the_implementation_agree_on_their_signature(self):
+        """The wrapper restates the parameter list, so it can drift from it.
+
+        Restating beats ``**kwargs``, which would hide the real arguments from
+        introspection and editor completion -- but only while the two stay in
+        step.
+        """
+        import inspect
+
+        wrapper = inspect.signature(self.MODULE.capture).parameters
+        impl = inspect.signature(self.MODULE._capture_once).parameters
+        assert list(wrapper) == list(impl)
+        assert [p.default for p in wrapper.values()] == [p.default for p in impl.values()]
+        assert [p.annotation for p in wrapper.values()] == [p.annotation for p in impl.values()]
+
+    def test_the_result_returned_is_the_second_capture(self, monkeypatch):
+        """The discarded one must not be what the caller receives."""
+        produced = [
+            CaptureSet(traces={}, cause=TraceStatus.Auto, plan=None),
+            CaptureSet(traces={}, cause=TraceStatus.Done, plan=None),
+        ]
+        monkeypatch.setattr(
+            self.MODULE,
+            "_capture_once",
+            lambda vm, channels=("A",), **kw: produced.pop(0),
+        )
+        vm = SimpleNamespace(last_analog_channels=None)
+        assert capture(vm, channels=("A", "B")).cause is TraceStatus.Done
