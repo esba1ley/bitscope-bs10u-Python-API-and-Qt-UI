@@ -112,16 +112,21 @@ def port(request: pytest.FixtureRequest) -> str:
     return request.config.getoption("--port")
 
 
-#: Values read from a freshly-attached BS10U at first contact, before anything
-#: had been written to it. ``!`` does not restore these -- see ARCHITECTURE.md --
-#: so the hardware fixture writes them back explicitly.
+#: Power-on values, measured from a freshly power-cycled unit and recorded in
+#: ``tests/fixtures/power_on_registers.txt``. ``!`` does not restore them --
+#: register state is volatile RAM, and only a USB power cycle is a true reset --
+#: so the hardware fixture writes them back explicitly between tests.
 #:
-#: ``TraceOption`` is absent deliberately: its power-on value was never measured,
-#: so no value can honestly be asserted for it.
+#: This is a deliberately **curated subset**. The full power-on state is known,
+#: but restoring all of it would mean writing the PLL (``PrimaryClockN/M``),
+#: the peripheral pin select (``Map0..Map7``) and the clock generator control
+#: registers. Those are the registers with real electrical consequences, and
+#: nothing in the test suite has any business touching them.
 IDLE_STATE = {
     "ClockTicks": 20,
     "ClockScale": 1,
     "TraceMode": 0,
+    "TraceOption": 70,
     "BufferMode": 0,
     "DumpMode": 0,
     "KitchenSinkA": 0,

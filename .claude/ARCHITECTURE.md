@@ -159,10 +159,35 @@ transcripts in `tests/fixtures/`.
 - **`<addr>@p` then `np` addressing works exactly as upstream encodes it**, so the
   BS10 shares the addressing idiom with the BS05.
 - **Multi-byte registers are little-endian** across the `n` walk.
-- **`!` does not reset the register file.** A register written to a non-default
-  value still reads that value after `!`, after a one-second settle, and after a
-  second `!`. The opcode resynchronises the command interpreter and framing only.
-  Whether a USB power cycle restores defaults is untested.
+- **`!` does not reset the register file, but a USB power cycle does.** A
+  register written to a non-default value still reads that value after `!`,
+  after a one-second settle, and after a second `!`. Unplugging and replugging
+  restores every register to its power-on value. Demonstrated with eight
+  distinctive sentinel values written across the address space
+  (`spike/probe_volatility.py`): none survived. **Register state is volatile
+  RAM.** A power cycle is the only true reset.
+- **The complete power-on register file is recorded** in
+  `tests/fixtures/power_on_registers.txt`, read from a freshly power-cycled unit
+  before anything had been written. Three consecutive reads were byte-identical,
+  so no value is a free-running counter sampled mid-flight. This is the only
+  condition under which those values are observable, since `!` cannot recover
+  them once anything has been written.
+- Notable power-on values, and what they suggest (hypotheses, not conclusions):
+
+  - `TraceIntro` = **12288** — exactly 12 x 1024, the documented capture buffer
+    size. Likely the buffer length in samples rather than an arbitrary default.
+  - `PrimaryClockN` = **3**, `PrimaryClockM` = **40** — the PLL prescale and
+    multiplier. Directly relevant to establishing the primary clock rate in
+    Phase 2 rather than inheriting the BS05's assumed 40 MHz.
+  - `ConverterLo` = **0.0758**, `ConverterHi` = **0.9242** — upstream clamps a
+    BS05 to `analog_lo_min` 0.07 and `analog_hi_max` 0.88. Ours power up
+    *outside* that upper bound, which is the first concrete hint that the BS10's
+    usable converter window differs from the BS05's. Feeds the Phase 4 range
+    question. Note these are power-on values against upstream's *limits*, so the
+    comparison is suggestive, not decisive.
+  - `TraceOption` = **70** (0x46), not zero. This was an explicit open question
+    and the guess would have been wrong.
+
 - Idle values observed at first contact, before anything had been written: `TraceMode`, `BufferMode`, `DumpMode`,
   `KitchenSinkA`, `KitchenSinkB`, `SampleAddress` all zero; `ClockTicks` = 20;
   `ClockScale` = 1. At a 40 MHz primary clock that idles at 2 MSa/s.

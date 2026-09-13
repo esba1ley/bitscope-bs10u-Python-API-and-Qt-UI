@@ -228,14 +228,18 @@ and no aarch64 build was ever produced.
 
 ---
 
+## Resolved
+
+- **Does a USB power cycle restore register defaults?** *Yes* (2026-09-12).
+  Eight sentinel values written across the address space; none survived a
+  replug, and the known idle values returned. Register state is volatile RAM.
+  `!` resynchronises framing only; a power cycle is the only true reset.
+- **`TraceOption`'s power-on value?** *70* (0x46), not zero (2026-09-12).
+  Captured in the full power-on snapshot,
+  `tests/fixtures/power_on_registers.txt`.
+
 ## Open questions
 
-- **Does a USB power cycle restore register defaults?** Untested. `!` does not
-  (JOURNAL C-8), so the only known route to a documented idle state is to write
-  it. Matters for reproducibility of captures and for what a fixture can assume.
-- **`TraceOption`'s power-on value.** Never measured -- it was not among the
-  registers probed at first contact, and the unit has been written to since.
-  Would need a freshly power-cycled device to establish.
 
 - **How the analog range is actually implemented.** `bitlib` exposes four discrete
   ranges on `POD` (a BS05 reports 9.20 / 5.20 / 3.50 / 1.10 V) plus an offset;
