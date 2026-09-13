@@ -319,11 +319,30 @@ actually show. Note that `numpy` is now a hard import dependency of the package
 root via `scope.py`, so even the protocol-only tests need it --- relevant when
 setting up any further environment.
 
-**Criterion 3 not met, and deliberately so.** `v1.0.0` is not tagged. Two axes
+**Criterion 3 not met, and deliberately so (D-0013).** `v1.0.0` is not tagged. Two axes
 remain self-consistent but untraceable --- `volts_are_absolute` and
 `seconds_are_absolute` both report `False` --- and tagging a 1.0 whose voltage
 and time axes are both explicitly uncalibrated would overstate what the release
 provides. Both close with one measurement each; see Phase 4 and Phase 3.
+`spike/calibrate_absolute.py` runs either one and prints the corrected
+constants --- the models are fitted, only a scalar is missing in each case.
+
+### The bench session, when the gear is out
+
+1. **Voltage.** Tie a DC source to a channel, measure it with a multimeter, then
+   `python3 spike/calibrate_absolute.py voltage --applied <your reading>`.
+   Several voltages across the range give a better estimate than one.
+   Paste the three corrected constants into `bitscope/models.py` and change
+   their provenance from `PROVISIONAL` to `MEASURED`.
+2. **Time.** Feed in a square wave of known frequency --- an Arduino's
+   crystal-derived output is ample --- then
+   `python3 spike/calibrate_absolute.py time --applied <frequency>`.
+   Update `primary_clock_rate_hz` and change `INHERITED` to `MEASURED`.
+3. Re-run the matrix, rebuild the docs, and tag `v1.0.0`.
+
+While the gear is out, this is also the session that unblocks all eight logic
+channels (Phase 6), since the external source removes the constraint that L4 is
+lost to the generator.
 
 ---
 
