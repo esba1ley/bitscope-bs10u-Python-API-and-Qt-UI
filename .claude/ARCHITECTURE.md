@@ -368,6 +368,43 @@ aperture, but not established. The first sweep let the planner choose freely and
 drifted through four modes, which inflated the apparent rolloff at 100 kHz from
 3.2 dB to 5.3 dB. **Any sweep must pin the mode.**
 
+### Multi-tone spectral behaviour
+
+Single and superimposed tones generated from custom wavetables and captured on
+channel B (`docs/_static/phase3_spectra.png`). Superimposed tones require a
+table holding one period of their greatest common divisor, so each tone occupies
+a whole number of cycles within the 1024 points:
+
+| Tones (Hz) | Fundamental | Cycles in table | Tones found | SFDR | Noise floor |
+|---|---|---|---|---|---|
+| 1000 | 1000 Hz | 1 | within 0.1 Hz | 58.6 dB | -91.2 dB |
+| 1000, 1500 | 500 Hz | 2, 3 | within 0.1 Hz | 50.8 dB | -81.4 dB |
+| 1000, 1500, 225 | 25 Hz | 40, 60, 9 | within 0.1 Hz | 24.0 dB | -64.8 dB |
+
+**Frequency recovery is exact in every case.** Every intended tone appears at
+its intended frequency to within one tenth of a hertz.
+
+**Spectral purity degrades sharply with tone count, and that is the generator,
+not the capture.** Three causes compound, all on the generator side:
+
+- The wavetable is **8-bit**. Summing N equal tones and normalising to full
+  scale gives each tone roughly 1/N of the range, so each one sees proportionally
+  coarser quantisation.
+- At a 25 Hz fundamental the 1.5 kHz component gets only ~17 table points per
+  cycle, so its reconstruction is visibly stepped --- plainly so in the
+  time-domain trace.
+- Three tones generate far more intermodulation products than two.
+
+The single-tone noise floor of **-91 dB** --- about 15 bits equivalent --- shows
+the capture path is much cleaner than the three-tone figure suggests. Anything
+needing multi-tone fidelity should drive the instrument from an external source
+rather than its own generator.
+
+**These were near-ideal conditions.** All tones are multiples of 25 Hz and the
+analysis resolution is 12.5 Hz, so every tone sat exactly on an FFT bin and
+produced no spectral leakage. Off-bin tones would smear across neighbours and
+look considerably worse.
+
 ### Register map
 
 ~70 registers, grouped:

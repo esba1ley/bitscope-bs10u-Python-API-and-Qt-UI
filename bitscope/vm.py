@@ -207,6 +207,33 @@ class VirtualMachine:
         """
         self._transport.issue(b"A")
 
+    def wavetable_write(self, data: bytes) -> None:
+        """Write raw bytes into the generator wavetable (``W``).
+
+        Each byte is pushed then stored with ``W``; a value equal to the
+        previous one is left implicit, exactly as the register encoder omits an
+        unchanged data register.
+
+        Note that ``W`` is **uppercase** and unrelated to the lowercase ``w``
+        EEPROM write opcode that :data:`bitscope.transport.DESTRUCTIVE_OPCODES`
+        guards. Hex digits cannot contain a lowercase ``w``, so a wavetable
+        write can never trip that guard.
+
+        Parameters
+        ----------
+        data : bytes
+            Sample values, one per wavetable entry.
+        """
+        parts: list[str] = []
+        previous: int | None = None
+        for byte in data:
+            if byte != previous:
+                parts.append(f"{byte:02x}")
+                previous = byte
+            parts.append("W")
+        if parts:
+            self._transport.issue("".join(parts).encode("ascii"))
+
     def synthesize_wavetable(self) -> None:
         """Generate a wavetable from the staged waveform parameters (``Y``)."""
         self._transport.issue(b"Y")

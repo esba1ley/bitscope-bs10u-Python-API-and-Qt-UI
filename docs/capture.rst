@@ -59,6 +59,32 @@ were measured. The random component is about 25 counts RMS. Whether the
 distortion originates in the generator's output stage, the channel A input path,
 or loading between them cannot be separated without an external reference.
 
+Multi-tone signals
+------------------
+
+The generator plays a wavetable, so superimposed tones come from writing one
+period of their greatest common divisor and letting each tone occupy a whole
+number of cycles within it. Pass a sequence of 1024 values to
+:func:`~bitscope.generator.start_waveform` instead of a
+:class:`~bitscope.generator.Waveform`.
+
+.. figure:: _static/phase3_spectra.png
+   :alt: Time domain, FFT and PSD for one, two and three superimposed tones
+   :width: 100%
+
+   One tone, two tones and three tones; time domain, FFT magnitude and Welch
+   PSD. Dashed lines mark intended frequencies, triangles mark detected peaks.
+
+Every intended tone is recovered to within 0.1 Hz in all three cases. Spectral
+purity, however, falls off steeply with tone count --- 58.6 dB SFDR for one
+tone, 50.8 dB for two, 24.0 dB for three --- and that degradation is the
+**generator's**, not the capture path's. The wavetable is 8-bit, so summing and
+renormalising N tones gives each roughly 1/N of the range; at a 25 Hz
+fundamental the 1.5 kHz component gets only ~17 table points per cycle; and
+three tones produce far more intermodulation products than two. The single-tone
+noise floor of -91 dB, about 15 bits equivalent, shows the capture path itself
+is far cleaner.
+
 .. warning::
 
    **This does not verify the sample rate.** The generator's output frequency is

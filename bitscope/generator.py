@@ -23,6 +23,7 @@ The frequency-solving approach and the register sequence are derived from
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import TYPE_CHECKING
@@ -146,7 +147,7 @@ def plan_waveform(
 def start_waveform(
     vm: VirtualMachine,
     frequency_hz: float,
-    waveform: Waveform = Waveform.SINE,
+    waveform: Waveform | Sequence[float] = Waveform.SINE,
     low_v: float = 0.0,
     high_v: float | None = None,
     duty: float = 0.5,
@@ -160,8 +161,12 @@ def start_waveform(
         A connected virtual machine.
     frequency_hz : float
         Requested output frequency.
-    waveform : Waveform
-        Shape to synthesise.
+    waveform : Waveform or sequence of float
+        A built-in shape, or an explicit wavetable of exactly
+        ``awg_wavetable_size`` values in [0, 1) describing **one period**. A
+        custom table is how superimposed tones are produced: the table holds one
+        period of their greatest common divisor, and each tone appears as a
+        whole number of cycles within it.
     low_v, high_v : float
         Output range in volts. ``high_v`` defaults to the device maximum.
     duty : float
@@ -193,10 +198,22 @@ def start_waveform(
         min_samples=min_samples,
     )
 
-    # 1. Synthesise the shape into the wavetable.
-    with vm.transaction():
-        vm.set_registers(Cmd=0, Mode=int(waveform), Ratio=duty)
-    vm.synthesize_wavetable()
+    # 1. Put one period of the shape into the wavetable, either by asking the
+    #    device to synthesise a built-in or by writing an explicit table.
+    table_size = model.get("awg_wavetable_size", 1024)
+    if isinstance(waveform, Waveform):
+        with vm.transaction():
+            vm.set_registers(Cmd=0, Mode=int(waveform), Ratio=duty)
+        vm.synthesize_wavetable()
+    else:
+        values = list(waveform)
+        if len(values) != table_size:
+            raise ValueError(
+                f"a custom wavetable needs exactly {table_size} values, got {len(values)}"
+            )
+        with vm.transaction():
+            vm.set_registers(Cmd=0, Mode=1, Address=0, Size=1)
+        vm.wavetable_write(bytes(min(max(0, round(value * 256)), 255) for value in values))
 
     # 2. Scale and offset it into the output buffer.
     offset_v = (high_v + low_v) / 2 - awg_max / 2
