@@ -33,7 +33,6 @@ from bitscope.capture import ConfigurationError, capture
 from bitscope.errors import BitScopeError
 from bitscope.generator import WaveformError, start_waveform, stop_waveform
 
-
 #: Conventional limits of human hearing. The upper bound is nominal --- adult
 #: hearing typically rolls off well below it.
 AUDIBLE_LOW, AUDIBLE_HIGH = 20.0, 20e3
@@ -141,7 +140,8 @@ def main(argv=None):
             print(
                 f"  {row['frequency']:10.1f} {row['amplitude']:8.5f} "
                 f"{20 * np.log10(row['amplitude']):7.2f} {row['mode']:>12s} "
-                f"{row['width']:2d} {row['rate']:10,.0f} {row['per_cycle']:7.1f}  {row['cause']}"
+                f"{row['width']:2d} {row['rate']:10,.0f} "
+                f"{row['per_cycle']:7.1f}  {row['cause']}"
             )
     finally:
         vm.close()

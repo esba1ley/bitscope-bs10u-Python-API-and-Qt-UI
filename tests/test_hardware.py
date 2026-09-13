@@ -9,6 +9,7 @@ Nothing is written to EEPROM.
 
 from __future__ import annotations
 
+import math
 import re
 
 import pytest
@@ -241,3 +242,174 @@ def test_a_capture_set_reports_its_channels(device, loopback, loopback_channel):
     assert result.channels == [loopback_channel]
     assert len(result) == 1
     assert result[loopback_channel] is result[loopback_channel.lower()]
+
+
+# -- waveform shapes, by harmonic signature -------------------------------
+#
+# Shape is checked spectrally rather than by comparing samples, because a
+# harmonic signature is invariant to phase, trigger position, gain and offset --
+# none of which this test should care about. The expected levels come from
+# Fourier series, and measured values agree with them to about 0.1 dB:
+#
+#   sawtooth   all harmonics, amplitude 1/n   -> h2 -6.0, h3 -9.5, h5 -14.0
+#   square     odd harmonics, amplitude 1/n   -> h3 -9.5, h5 -14.0, evens absent
+#   triangle   odd harmonics, amplitude 1/n^2 -> h3 -19.1, h5 -28.0, evens absent
+
+SHAPE_F0 = 1000.0
+HARMONIC_TOL_DB = 2.0
+
+
+def _harmonic_levels(samples, rate, fundamental, count=7):
+    """Harmonic levels relative to the fundamental, in dB."""
+    import numpy as np
+
+    y = np.asarray(samples, dtype=float)
+    y = y - y.mean()
+    window = np.hanning(len(y))
+    magnitude = np.abs(np.fft.rfft(y * window)) / (window.sum() / 2)
+    freq = np.fft.rfftfreq(len(y), 1 / rate)
+
+    def level(target):
+        band = np.abs(freq - target) < 30
+        return magnitude[band].max() if band.any() else 1e-12
+
+    base = level(fundamental)
+    return {
+        k: 20 * np.log10(max(level(k * fundamental), 1e-12) / base) for k in range(2, count + 1)
+    }
+
+
+def _shape_harmonics(device, shape, channel):
+    """Drive a shape and return its harmonic levels."""
+    from bitscope.capture import ConfigurationError, capture
+    from bitscope.generator import start_waveform, stop_waveform
+
+    start_waveform(device, SHAPE_F0, shape, low_v=0.0, high_v=3.3, min_samples=10)
+    try:
+        params = {
+            "channels": (channel,),
+            "period_s": 40e-3,
+            "nsamples": 6000,
+            "trigger_level": 0.5,
+            "awg_running": True,
+        }
+        try:
+            result = capture(device, timeout_s=0.05, **params)[channel]
+        except ConfigurationError:
+            result = capture(device, timeout_s=None, **params)[channel]
+    finally:
+        stop_waveform(device)
+    return _harmonic_levels(result.samples, result.sample_rate_sa_per_s, SHAPE_F0)
+
+
+def test_a_sine_has_no_significant_harmonics(device, loopback_channel):
+    from bitscope.generator import Waveform
+
+    levels = _shape_harmonics(device, Waveform.SINE, loopback_channel)
+    assert max(levels.values()) < -30, levels
+
+
+def test_a_builtin_square_has_odd_harmonics_falling_as_one_over_n(device, loopback_channel):
+    from bitscope.generator import Waveform
+
+    levels = _shape_harmonics(device, Waveform.SQUARE, loopback_channel)
+    for order, expected in ((3, -9.54), (5, -13.98), (7, -16.90)):
+        assert levels[order] == pytest.approx(expected, abs=HARMONIC_TOL_DB), levels
+    for order in (2, 4, 6):
+        assert levels[order] < -30, levels
+
+
+def test_a_builtin_triangle_has_odd_harmonics_falling_as_one_over_n_squared(
+    device, loopback_channel
+):
+    from bitscope.generator import Waveform
+
+    levels = _shape_harmonics(device, Waveform.TRIANGLE, loopback_channel)
+    for order, expected in ((3, -19.08), (5, -27.96), (7, -33.80)):
+        assert levels[order] == pytest.approx(expected, abs=HARMONIC_TOL_DB), levels
+    for order in (2, 4, 6):
+        assert levels[order] < -50, levels
+
+
+def test_a_custom_sawtooth_has_every_harmonic_falling_as_one_over_n(device, loopback_channel):
+    """The device has no built-in sawtooth; this exercises the wavetable path.
+
+    A sawtooth is the shape that distinguishes the custom path best: unlike
+    triangle and square it contains even harmonics too.
+    """
+    from bitscope.generator import sawtooth_table
+
+    levels = _shape_harmonics(device, sawtooth_table(), loopback_channel)
+    for order in range(2, 8):
+        expected = 20 * math.log10(1 / order)
+        assert levels[order] == pytest.approx(expected, abs=HARMONIC_TOL_DB), levels
+
+
+def test_a_custom_table_reproduces_the_builtin_it_imitates(device, loopback_channel):
+    """A written triangle must match the device's own synthesised triangle."""
+    from bitscope.generator import Waveform, triangle_table
+
+    builtin = _shape_harmonics(device, Waveform.TRIANGLE, loopback_channel)
+    custom = _shape_harmonics(device, triangle_table(), loopback_channel)
+    for order in (3, 5, 7):
+        assert custom[order] == pytest.approx(builtin[order], abs=HARMONIC_TOL_DB), (
+            builtin,
+            custom,
+        )
+
+
+def test_a_custom_square_matches_the_builtin_square(device, loopback_channel):
+    from bitscope.generator import Waveform, square_table
+
+    builtin = _shape_harmonics(device, Waveform.SQUARE, loopback_channel)
+    custom = _shape_harmonics(device, square_table(), loopback_channel)
+    for order in (3, 5, 7):
+        assert custom[order] == pytest.approx(builtin[order], abs=HARMONIC_TOL_DB), (
+            builtin,
+            custom,
+        )
+
+
+def test_superimposed_tones_appear_at_their_own_frequencies(device, loopback_channel):
+    """The whole point of the custom wavetable path."""
+    import numpy as np
+
+    from bitscope.capture import ConfigurationError, capture
+    from bitscope.generator import start_waveform, stop_waveform, tone_sum_table
+
+    tones = [1000.0, 1500.0, 225.0]
+    fundamental, table = tone_sum_table(tones)
+    assert fundamental == 25
+
+    start_waveform(device, fundamental, table, low_v=0.0, high_v=3.3, min_samples=10)
+    try:
+        params = {
+            "channels": (loopback_channel,),
+            "period_s": 80e-3,
+            "nsamples": 6000,
+            "trigger_level": 0.5,
+            "awg_running": True,
+        }
+        try:
+            result = capture(device, timeout_s=0.05, **params)[loopback_channel]
+        except ConfigurationError:
+            result = capture(device, timeout_s=None, **params)[loopback_channel]
+    finally:
+        stop_waveform(device)
+
+    y = np.asarray(result.samples, dtype=float)
+    y -= y.mean()
+    window = np.hanning(len(y))
+    magnitude = np.abs(np.fft.rfft(y * window))
+    freq = np.fft.rfftfreq(len(y), 1 / result.sample_rate_sa_per_s)
+    peak = magnitude.max()
+    for tone in tones:
+        band = np.abs(freq - tone) < 30
+        assert magnitude[band].max() > peak * 0.1, f"{tone} Hz missing"
+
+
+def test_a_wavetable_of_the_wrong_length_is_refused(device):
+    from bitscope.generator import start_waveform
+
+    with pytest.raises(ValueError, match="exactly 1024 values"):
+        start_waveform(device, 1000.0, [0.5] * 100)

@@ -50,7 +50,7 @@ def wavetable(tones, size=1024, headroom=0.95):
         ``(fundamental_hz, table)``. The fundamental is the greatest common
         divisor of the tones, which is the period the table must hold.
     """
-    fundamental = int(np.gcd.reduce([int(round(f)) for f in tones]))
+    fundamental = int(np.gcd.reduce([round(f) for f in tones]))
     phase = np.arange(size) / size
     summed = sum(np.sin(2 * np.pi * (f / fundamental) * phase) for f in tones)
     summed = summed / np.abs(summed).max()

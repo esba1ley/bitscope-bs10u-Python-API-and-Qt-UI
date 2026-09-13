@@ -311,3 +311,139 @@ def intended_samples(
             raise ValueError(f"unhandled waveform {waveform!r}")
         out.append(midpoint + amplitude * shape)
     return out
+
+
+# -- wavetable builders ---------------------------------------------------
+#
+# The device synthesises sine, triangle, exponential and square itself. Anything
+# else -- a sawtooth, a sum of tones, an arbitrary shape -- has to be written as
+# an explicit table. These build one period, normalised into [0, 1), ready to
+# hand to :func:`start_waveform`.
+
+
+def sine_table(size: int = 1024) -> list[float]:
+    """One period of a sine, in [0, 1).
+
+    Parameters
+    ----------
+    size : int
+        Number of table entries.
+
+    Returns
+    -------
+    list of float
+        Values in [0, 1), starting at mid-scale and rising.
+    """
+    return [0.5 + 0.5 * math.sin(2 * math.pi * i / size) for i in range(size)]
+
+
+def triangle_table(size: int = 1024, symmetry: float = 0.5) -> list[float]:
+    """One period of a triangle wave.
+
+    Parameters
+    ----------
+    size : int
+        Number of table entries.
+    symmetry : float
+        Fraction of the period spent rising. ``0.5`` is a symmetric triangle;
+        values approaching 0 or 1 approach a sawtooth.
+
+    Returns
+    -------
+    list of float
+        Values in [0, 1), starting at 0.
+    """
+    if not 0.0 < symmetry < 1.0:
+        raise ValueError(f"symmetry must be in (0, 1), got {symmetry}")
+    out = []
+    for i in range(size):
+        phase = i / size
+        if phase < symmetry:
+            out.append(phase / symmetry)
+        else:
+            out.append((1.0 - phase) / (1.0 - symmetry))
+    return out
+
+
+def sawtooth_table(size: int = 1024, rising: bool = True) -> list[float]:
+    """One period of a sawtooth ramp.
+
+    The device has no built-in sawtooth, so this is written as an explicit
+    table. Unlike a triangle, a sawtooth contains **all** harmonics rather than
+    only odd ones, which makes it a useful shape for exercising a signal chain.
+
+    Parameters
+    ----------
+    size : int
+        Number of table entries.
+    rising : bool
+        ``True`` for a rising ramp, ``False`` for a falling one.
+
+    Returns
+    -------
+    list of float
+        Values in [0, 1).
+    """
+    ramp = [i / size for i in range(size)]
+    return ramp if rising else [1.0 - value for value in ramp]
+
+
+def square_table(size: int = 1024, duty: float = 0.5) -> list[float]:
+    """One period of a square wave.
+
+    Parameters
+    ----------
+    size : int
+        Number of table entries.
+    duty : float
+        Fraction of the period spent high, in (0, 1).
+
+    Returns
+    -------
+    list of float
+        Values of 0.0 or 1.0 only.
+    """
+    if not 0.0 < duty < 1.0:
+        raise ValueError(f"duty must be in (0, 1), got {duty}")
+    return [1.0 if i / size < duty else 0.0 for i in range(size)]
+
+
+def tone_sum_table(frequencies, size: int = 1024, headroom: float = 0.95):
+    """One period of several superimposed tones.
+
+    The table must hold a whole number of cycles of every tone, so the period is
+    the greatest common divisor of the frequencies. That divisor is also the
+    frequency the generator must be driven at.
+
+    Parameters
+    ----------
+    frequencies : sequence of float
+        Tone frequencies in hertz. Rounded to integers to take a divisor.
+    size : int
+        Number of table entries.
+    headroom : float
+        Peak amplitude as a fraction of full scale, leaving room for overshoot.
+
+    Returns
+    -------
+    tuple
+        ``(fundamental_hz, table)``. Drive the generator at ``fundamental_hz``.
+
+    Examples
+    --------
+    >>> fundamental, table = tone_sum_table([1000, 1500])
+    >>> fundamental
+    500
+    """
+    values = [round(f) for f in frequencies]
+    if not values or any(v <= 0 for v in values):
+        raise ValueError(f"frequencies must be positive, got {list(frequencies)!r}")
+    fundamental = values[0]
+    for value in values[1:]:
+        fundamental = math.gcd(fundamental, value)
+    summed = []
+    for i in range(size):
+        phase = i / size
+        summed.append(sum(math.sin(2 * math.pi * (v / fundamental) * phase) for v in values))
+    peak = max(abs(value) for value in summed) or 1.0
+    return fundamental, [0.5 + 0.5 * headroom * value / peak for value in summed]

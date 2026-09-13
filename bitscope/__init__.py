@@ -40,8 +40,13 @@ from bitscope.generator import (
     WaveformPlan,
     intended_samples,
     plan_waveform,
+    sawtooth_table,
+    sine_table,
+    square_table,
     start_waveform,
     stop_waveform,
+    tone_sum_table,
+    triangle_table,
 )
 from bitscope.models import MODELS, Constant, DeviceModel, Provenance, identify
 from bitscope.registers import REGISTERS, Register, register
@@ -94,6 +99,11 @@ __all__ = [
     "plan_capture",
     "plan_waveform",
     "register",
+    "sawtooth_table",
+    "sine_table",
+    "square_table",
     "start_waveform",
     "stop_waveform",
+    "tone_sum_table",
+    "triangle_table",
 ]
