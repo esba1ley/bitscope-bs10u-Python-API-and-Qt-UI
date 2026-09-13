@@ -78,6 +78,7 @@ napoleon_type_aliases = {
     "DeviceModel": ":class:`~bitscope.models.DeviceModel`",
     "Constant": ":class:`~bitscope.models.Constant`",
     "Provenance": ":class:`~bitscope.models.Provenance`",
+    "ConverterCalibration": ":class:`~bitscope.calibrate.ConverterCalibration`",
 }
 
 # -- autodoc -----------------------------------------------------------------

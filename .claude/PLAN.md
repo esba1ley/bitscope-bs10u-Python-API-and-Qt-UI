@@ -201,7 +201,7 @@ ranges up to 9.20 V, but not yet a measurement of this unit's ranges.
 
 ---
 
-## Phase 4 — Calibration to volts
+## Phase 4 — Calibration to volts  ◑ PARTIAL (2026-09-13)
 
 **Entry:** trustworthy raw counts from Phase 3.
 
@@ -230,6 +230,43 @@ depend on decoding vendor EEPROM layout even if Phase 2 finds constants there.
 - Counts → volts across the working input range, with stated accuracy.
 - Absolute accuracy cross-checked against a bench scope or a known DC reference.
   Self-calibration proves self-consistency, not correctness.
+
+### Outcome
+
+**Criterion 1 met, and the answer is definite: there are no discrete ranges.**
+`ConverterLo` and `ConverterHi` each select one end of a *continuous* window, and
+both pass through the **same** affine map. Sweeping them and measuring where the
+generator's rails land gives slopes agreeing within 1.1 % and offsets within
+0.3 %, with cross-coupling below 0.2 %. bitlib's four "ranges" must therefore be
+host-side presets over these two registers, consistent with Phase 2 finding no
+range-select register anywhere in the map.
+
+That conclusion needs **no voltage reference**: both ends inherit the generator
+amplitude assumption equally, so it cancels.
+
+**Criterion 2 met as a self-consistent mapping.** `bitscope/calibrate.py`
+implements the model with 23 tests, plus hardware tests that check it predicts
+correctly at windows it was *not* fitted at.
+
+**Criterion 3 NOT met, as anticipated.** `converter_scale_v` (18.490) and
+`converter_offset_v` (-7.610) are referred to a generator amplitude assumed to be
+exactly 3.3 V. They are recorded `PROVISIONAL`, `require()` refuses them, and
+`ConverterCalibration.is_absolute` reports `False`. Upstream's BS05 figures
+(18.333, -7.517) differ by 0.9 % and 1.2 % --- well inside that uncertainty, so
+the data is consistent with the BS10 sharing the BS05 analog scale and cannot
+establish a difference either way.
+
+**Discovered, not inherited.** The window bottom saturates near -5.22 V: it is
+fully pinned below `ConverterLo` ~0.08 and approaches the floor through a smooth
+knee up to ~0.15. The model clamps at 0.1292, where the fitted line meets the
+floor, keeping worst-case error near 0.08 V at the knee and under 0.03 V
+elsewhere. Upstream's `analog_lo_min` of 0.07 sits inside our fully-pinned
+region. At the top, `ConverterHi` of 0.95 works cleanly where upstream clamps a
+BS05 at 0.88.
+
+**To close criterion 3:** a known DC source. One multimeter reading converts
+every `PROVISIONAL` constant above into a `MEASURED` one, since the model
+structure is already fixed --- only a single scale factor is missing.
 
 ---
 

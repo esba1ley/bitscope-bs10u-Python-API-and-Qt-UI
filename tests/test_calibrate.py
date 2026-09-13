@@ -1,0 +1,147 @@
+"""The converter window model and counts-to-volts conversion."""
+
+from __future__ import annotations
+
+import itertools
+
+import pytest
+
+from bitscope.calibrate import (
+    FULL_SCALE_COUNTS,
+    CalibrationError,
+    ConverterCalibration,
+    calibration_for,
+)
+from bitscope.models import identify
+
+CAL = calibration_for(identify("BS001003"))
+
+
+def test_the_model_carries_a_calibration():
+    assert isinstance(CAL, ConverterCalibration)
+
+
+def test_an_unknown_model_has_no_calibration():
+    with pytest.raises(CalibrationError, match="no converter calibration"):
+        calibration_for(identify("BS999999"))
+
+
+# -- the affine map -------------------------------------------------------
+
+
+def test_register_and_volts_round_trip():
+    for value in (0.1, 0.25, 0.5, 0.75, 0.95):
+        assert CAL.volts_to_register(CAL.register_to_volts(value)) == pytest.approx(value)
+
+
+def test_both_ends_use_the_same_map():
+    """The measured finding: Lo and Hi are not different mechanisms."""
+    bottom, top = CAL.window(0.3, 0.3)
+    assert bottom == pytest.approx(top)
+
+
+def test_a_wider_register_span_gives_a_wider_window():
+    narrow = CAL.window(0.4, 0.5)
+    wide = CAL.window(0.2, 0.9)
+    assert (wide[1] - wide[0]) > (narrow[1] - narrow[0])
+
+
+# -- the clamp ------------------------------------------------------------
+
+
+def test_the_window_bottom_pins_below_the_clamp():
+    """Measured: ConverterLo stops having an effect below ~0.08."""
+    pinned = CAL.window(0.02, 0.9)[0]
+    assert pinned == CAL.bottom_limit_v
+    assert CAL.window(0.05, 0.9)[0] == pinned
+    assert CAL.window(CAL.lo_min, 0.9)[0] == pinned
+
+
+def test_above_the_clamp_the_bottom_tracks_the_register():
+    below = CAL.window(0.20, 0.9)[0]
+    above = CAL.window(0.30, 0.9)[0]
+    assert above > below
+    assert above - below == pytest.approx(CAL.scale_v * 0.10, rel=1e-9)
+
+
+def test_requesting_a_window_below_the_clamp_widens_rather_than_fails():
+    lo, _ = CAL.settings_for(-20.0, 5.0)
+    assert lo == CAL.lo_min
+
+
+# -- selecting a window ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [(0.0, 3.3), (-2.0, 2.0), (0.0, 5.0), (-4.0, 8.0), (1.0, 1.5)],
+)
+def test_a_selected_window_is_the_one_requested(low, high):
+    lo, hi = CAL.settings_for(low, high)
+    bottom, top = CAL.window(lo, hi)
+    assert bottom == pytest.approx(low, abs=1e-6)
+    assert top == pytest.approx(high, abs=1e-6)
+
+
+def test_an_inverted_window_is_refused():
+    with pytest.raises(CalibrationError, match="must exceed"):
+        CAL.settings_for(3.0, 1.0)
+    with pytest.raises(CalibrationError, match="must exceed"):
+        CAL.settings_for(1.0, 1.0)
+
+
+def test_a_window_beyond_the_top_of_range_is_refused_with_the_limit():
+    with pytest.raises(CalibrationError, match="top of the range"):
+        CAL.settings_for(0.0, 50.0)
+
+
+# -- counts to volts ------------------------------------------------------
+
+
+def test_count_extremes_map_to_the_window_edges():
+    lo, hi = CAL.settings_for(0.0, 3.3)
+    volts = CAL.counts_to_volts([0, FULL_SCALE_COUNTS], lo, hi)
+    assert volts[0] == pytest.approx(0.0, abs=1e-6)
+    assert volts[1] == pytest.approx(3.3, abs=1e-6)
+
+
+def test_mid_scale_lands_mid_window():
+    lo, hi = CAL.settings_for(-2.0, 2.0)
+    assert CAL.counts_to_volts([FULL_SCALE_COUNTS // 2], lo, hi)[0] == pytest.approx(
+        0.0, abs=1e-3
+    )
+
+
+def test_counts_and_volts_round_trip():
+    lo, hi = CAL.settings_for(-1.0, 4.0)
+    counts = [0, 1000, 20000, 40000, 65535]
+    volts = CAL.counts_to_volts(counts, lo, hi)
+    assert CAL.volts_to_counts(volts, lo, hi) == pytest.approx(counts, abs=1e-6)
+
+
+def test_conversion_is_monotonic():
+    lo, hi = CAL.settings_for(0.0, 3.3)
+    volts = CAL.counts_to_volts(range(0, 65536, 4096), lo, hi)
+    assert all(b > a for a, b in itertools.pairwise(volts))
+
+
+def test_resolution_is_reported_for_the_widest_window():
+    assert 0.0 < CAL.resolution_v < 0.001  # sub-millivolt per count
+
+
+def test_a_degenerate_window_is_refused():
+    degenerate = ConverterCalibration(
+        scale_v=18.49, offset_v=-7.61, lo_min=0.08, hi_max=0.95, bottom_limit_v=-5.22
+    )
+    with pytest.raises(CalibrationError, match="degenerate"):
+        degenerate.volts_to_counts([1.0], 0.5, 0.5)
+
+
+def test_the_calibration_declares_that_it_is_not_absolute():
+    """It is self-consistent, but the scale rests on an assumed amplitude."""
+    assert CAL.is_absolute is False
+
+
+def test_an_unknown_model_names_what_is_missing():
+    with pytest.raises(CalibrationError, match="converter_offset_v"):
+        calibration_for(identify("BS999999"))

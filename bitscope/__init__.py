@@ -8,6 +8,12 @@ See ``RESEARCH_RESULTS.md`` for why this approach, and ``.claude/ARCHITECTURE.md
 for the layering.
 """
 
+from bitscope.calibrate import (
+    FULL_SCALE_COUNTS,
+    CalibrationError,
+    ConverterCalibration,
+    calibration_for,
+)
 from bitscope.capture import (
     CAPTURE_MODES,
     BufferMode,
@@ -57,16 +63,19 @@ __version__ = "0.1.0"
 
 __all__ = [
     "CAPTURE_MODES",
+    "FULL_SCALE_COUNTS",
     "MODELS",
     "REGISTERS",
     "BitScopeError",
     "BufferMode",
+    "CalibrationError",
     "Capture",
     "CaptureMode",
     "CapturePlan",
     "CaptureSet",
     "ConfigurationError",
     "Constant",
+    "ConverterCalibration",
     "DeviceModel",
     "DumpMode",
     "EchoMismatchError",
@@ -90,6 +99,7 @@ __all__ = [
     "Waveform",
     "WaveformError",
     "WaveformPlan",
+    "calibration_for",
     "capture",
     "decode_samples",
     "encode_read",

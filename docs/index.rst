@@ -26,6 +26,7 @@ that serial port.
    protocol
    capture
    generator
+   calibration
    architecture
    status
 

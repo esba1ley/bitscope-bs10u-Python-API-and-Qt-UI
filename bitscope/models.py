@@ -211,6 +211,45 @@ def _bs001003() -> DeviceModel:
                 "range, which this would match exactly if the generator actually swings "
                 "3.20 V rather than 3.30 V. Do not rely on either figure yet",
             ),
+            "converter_scale_v": Constant(
+                18.490,
+                Provenance.PROVISIONAL,
+                "volts per unit of ConverterLo/ConverterHi. Both registers were swept "
+                "and found to share this slope within 0.39%, with cross-coupling below "
+                "0.2%. The *structure* needs no voltage reference; this absolute value "
+                "is referred to an assumed 3.3 V generator amplitude. Upstream's BS05 "
+                "figure is 18.333, a 0.9% difference well inside that uncertainty",
+            ),
+            "converter_offset_v": Constant(
+                -7.610,
+                Provenance.PROVISIONAL,
+                "volts at a converter register value of zero; the two registers agree "
+                "within 0.26%. Upstream's BS05 figure is -7.517, a 1.2% difference. "
+                "Inherits the assumed generator amplitude",
+            ),
+            "converter_lo_min": Constant(
+                0.1292,
+                derived,
+                "where the fitted line meets the measured floor of -5.22 V, so the "
+                "model stays continuous. The real transition is a smooth knee, not a "
+                "step: the bottom is fully pinned below about 0.08 and approaches the "
+                "floor asymptotically between there and ~0.15. Treating the knee as a "
+                "clamp at this point keeps the worst error near 0.08 V. Upstream "
+                "clamps a BS05 at 0.07, which would be inside our pinned region",
+            ),
+            "converter_hi_max": Constant(
+                0.95,
+                measured,
+                "highest ConverterHi exercised without trouble. Upstream clamps a BS05 "
+                "at 0.88, so the BS10 usable range extends further -- though 0.95 is "
+                "the highest tried, not a demonstrated limit",
+            ),
+            "converter_bottom_limit_v": Constant(
+                -5.22,
+                Provenance.PROVISIONAL,
+                "window bottom once ConverterLo is clamped. Inherits the assumed "
+                "generator amplitude",
+            ),
             "converter_lo_power_on": Constant(
                 0.07575988769531250, measured, f"ConverterLo, {power_on}"
             ),

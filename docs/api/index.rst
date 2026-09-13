@@ -23,6 +23,8 @@ package.
    models.identify
    capture.capture
    capture.plan_capture
+   calibrate.ConverterCalibration
+   calibrate.calibration_for
    generator.start_waveform
 
 .. toctree::
@@ -31,6 +33,7 @@ package.
    vm
    capture
    generator
+   calibrate
    transport
    models
    registers

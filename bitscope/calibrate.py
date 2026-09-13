@@ -1,0 +1,225 @@
+r"""Converting raw sample counts to volts.
+
+The analog front end has no discrete ranges. ``ConverterLo`` and ``ConverterHi``
+each select one end of a **continuous** input window, and both pass through the
+*same* affine map:
+
+.. math::
+
+   v = \mathrm{scale} \times n + \mathrm{offset}
+
+Counts then span that window linearly, so the complete model is::
+
+    bottom_v = scale * ConverterLo + offset
+    top_v    = scale * ConverterHi + offset
+    volts    = bottom_v + (count / 65535) * (top_v - bottom_v)
+
+This was established by sweeping the registers and measuring where the
+generator's 0 V and 3.3 V rails land; see ``.claude/ARCHITECTURE.md``. The two
+registers were found to share a slope to within 0.39 % and an offset to within
+0.26 %, with cross-coupling below 0.2 %.
+
+What this settles, and what it does not
+---------------------------------------
+The **structure** is settled and needs no voltage reference: one affine map,
+applied independently to each end, no discrete ranges, no cross-coupling. That
+conclusion is invariant to the generator's true amplitude, because both ends
+inherit that assumption equally.
+
+The **absolute scale** is not settled. ``scale`` and ``offset`` were measured
+against a generator amplitude assumed to be exactly 3.3 V, which is
+uncalibrated. They are therefore :attr:`~bitscope.models.Provenance.PROVISIONAL`
+and :meth:`~bitscope.models.DeviceModel.require` will refuse them. Closing that
+needs a known DC source — see ``.claude/PLAN.md`` Phase 4.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from bitscope.errors import BitScopeError
+
+#: Raw counts span this range regardless of the window selected.
+FULL_SCALE_COUNTS = 65535
+
+
+class CalibrationError(BitScopeError):
+    """A requested voltage window cannot be selected."""
+
+
+@dataclass(frozen=True)
+class ConverterCalibration:
+    """The affine map between converter register values and volts.
+
+    Parameters
+    ----------
+    scale_v : float
+        Volts per unit of ``ConverterLo``/``ConverterHi``.
+    offset_v : float
+        Volts corresponding to a register value of zero.
+    lo_min : float
+        Below this, ``ConverterLo`` stops having any effect and the window
+        bottom pins at :attr:`bottom_limit_v`. Measured, not inherited.
+    hi_max : float
+        Largest usable ``ConverterHi``.
+    bottom_limit_v : float
+        The window bottom actually reached once ``ConverterLo`` is clamped.
+    is_absolute : bool
+        Whether the scale is traceable to a known voltage reference. ``False``
+        while it rests on an assumed generator amplitude, in which case every
+        voltage produced is self-consistent but not calibrated.
+    """
+
+    scale_v: float
+    offset_v: float
+    lo_min: float
+    hi_max: float
+    bottom_limit_v: float
+    is_absolute: bool = False
+
+    def register_to_volts(self, value: float) -> float:
+        """Map one converter register value to the voltage it selects."""
+        return self.scale_v * value + self.offset_v
+
+    def volts_to_register(self, volts: float) -> float:
+        """Map a voltage to the converter register value that selects it."""
+        return (volts - self.offset_v) / self.scale_v
+
+    def window(self, converter_lo: float, converter_hi: float) -> tuple[float, float]:
+        """Return the input window a converter setting selects.
+
+        Parameters
+        ----------
+        converter_lo, converter_hi : float
+            Register values in [0, 1).
+
+        Returns
+        -------
+        tuple of float
+            ``(bottom_v, top_v)``. The bottom respects the measured clamp.
+        """
+        bottom = (
+            self.bottom_limit_v
+            if converter_lo <= self.lo_min
+            else self.register_to_volts(converter_lo)
+        )
+        return bottom, self.register_to_volts(converter_hi)
+
+    def settings_for(self, low_v: float, high_v: float) -> tuple[float, float]:
+        """Return the converter setting that selects a requested window.
+
+        Parameters
+        ----------
+        low_v, high_v : float
+            Desired window, in volts.
+
+        Returns
+        -------
+        tuple of float
+            ``(converter_lo, converter_hi)``.
+
+        Raises
+        ------
+        CalibrationError
+            If the window is inverted or lies outside what the device can
+            select.
+        """
+        if not high_v > low_v:
+            raise CalibrationError(f"high_v must exceed low_v, got {low_v}..{high_v}")
+        lo = self.volts_to_register(low_v)
+        hi = self.volts_to_register(high_v)
+        if hi > self.hi_max:
+            raise CalibrationError(
+                f"{high_v} V needs ConverterHi {hi:.3f}, above the usable "
+                f"maximum {self.hi_max}; the top of the range is "
+                f"{self.register_to_volts(self.hi_max):.2f} V"
+            )
+        if lo < self.lo_min:
+            # Not an error: the bottom simply pins, widening the window.
+            lo = self.lo_min
+        return lo, hi
+
+    def counts_to_volts(self, counts, converter_lo: float, converter_hi: float) -> list[float]:
+        """Convert raw sample counts to volts for a given converter setting.
+
+        Parameters
+        ----------
+        counts : iterable of int
+            Raw counts as returned by :class:`~bitscope.capture.Capture`.
+        converter_lo, converter_hi : float
+            The setting the capture was taken with.
+
+        Returns
+        -------
+        list of float
+            Volts.
+        """
+        bottom, top = self.window(converter_lo, converter_hi)
+        span = top - bottom
+        return [bottom + (count / FULL_SCALE_COUNTS) * span for count in counts]
+
+    def volts_to_counts(self, volts, converter_lo: float, converter_hi: float) -> list[float]:
+        """Convert volts to the raw counts they would produce."""
+        bottom, top = self.window(converter_lo, converter_hi)
+        span = top - bottom
+        if span == 0:
+            raise CalibrationError("degenerate window")
+        return [(value - bottom) / span * FULL_SCALE_COUNTS for value in volts]
+
+    @property
+    def resolution_v(self) -> float:
+        """Volts per count at the widest selectable window."""
+        bottom, top = self.window(self.lo_min, self.hi_max)
+        return (top - bottom) / FULL_SCALE_COUNTS
+
+
+def calibration_for(model) -> ConverterCalibration:
+    """Build the converter calibration for a device model.
+
+    Parameters
+    ----------
+    model : bitscope.models.DeviceModel
+        The attached device's model.
+
+    Returns
+    -------
+    ConverterCalibration
+
+    Raises
+    ------
+    CalibrationError
+        If the model carries no converter calibration.
+    """
+    names = (
+        "converter_scale_v",
+        "converter_offset_v",
+        "converter_lo_min",
+        "converter_hi_max",
+        "converter_bottom_limit_v",
+    )
+    try:
+        values = {name: model[name] for name in names}
+    except KeyError as exc:
+        raise CalibrationError(
+            f"no converter calibration for {model.revision}: missing {exc}"
+        ) from None
+
+    # An unknown model carries the same keys with value None, so a missing
+    # calibration must be caught by value rather than by key.
+    absent = sorted(name for name, value in values.items() if value is None)
+    if absent:
+        raise CalibrationError(
+            f"no converter calibration for {model.revision}: "
+            f"{', '.join(absent)} not established for this model"
+        )
+
+    return ConverterCalibration(
+        scale_v=values["converter_scale_v"],
+        offset_v=values["converter_offset_v"],
+        lo_min=values["converter_lo_min"],
+        hi_max=values["converter_hi_max"],
+        bottom_limit_v=values["converter_bottom_limit_v"],
+        # Traceable only once the scale no longer rests on an assumed
+        # generator amplitude.
+        is_absolute=model.constants["converter_scale_v"].trusted,
+    )

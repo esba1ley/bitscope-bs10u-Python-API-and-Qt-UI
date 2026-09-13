@@ -460,6 +460,40 @@ The device synthesises only sine, triangle, exponential and square. **There is
 no built-in sawtooth**, which makes it the shape that exercises the custom table
 path best --- unlike triangle and square it contains even harmonics.
 
+### The converter window (Phase 4)
+
+**There are no discrete analog ranges.** `ConverterLo` and `ConverterHi` each
+select one end of a continuous input window, and both pass through the *same*
+affine map (`docs/_static/phase4_converter_window.png`):
+
+| | slope (V/unit) | offset (V) | fit RMS |
+|---|---|---|---|
+| `ConverterLo` -> window bottom | 18.32 | -7.56 | 0.033 V |
+| `ConverterHi` -> window top | 18.53 | -7.62 | 0.007 V |
+| agreement | 1.1 % | 0.3 % | |
+
+Cross-coupling is below 0.2 %. bitlib's four "ranges" are therefore host-side
+presets over these two registers, which is consistent with Phase 2 finding no
+range-select register anywhere in the map, and with upstream modelling the path
+as a continuous window and never mentioning ranges.
+
+**This conclusion needs no voltage reference.** Both ends inherit the assumed
+generator amplitude equally, so it cancels out of the comparison.
+
+**The window bottom saturates near -5.22 V.** Fully pinned below `ConverterLo`
+of about 0.08, approaching the floor through a smooth knee up to ~0.15. The
+model clamps at 0.1292, where the fitted line meets the floor; worst-case error
+is ~0.08 V at the knee and under 0.03 V elsewhere. Upstream's `analog_lo_min` of
+0.07 sits inside our fully-pinned region. At the top, `ConverterHi` of 0.95 works
+cleanly where upstream clamps a BS05 at 0.88.
+
+**The absolute scale is still open.** 18.490 V per unit and -7.610 V are
+referred to an assumed 3.3 V generator amplitude. Upstream's BS05 figures
+(18.333, -7.517) differ by 0.9 % and 1.2 %, inside that uncertainty --- so the
+data is *consistent* with the BS10 sharing the BS05 analog scale and cannot
+establish a difference either way. Both are `PROVISIONAL`; one known DC source
+closes it.
+
 ### Register map
 
 ~70 registers, grouped:

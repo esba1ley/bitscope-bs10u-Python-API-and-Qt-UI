@@ -413,3 +413,87 @@ def test_a_wavetable_of_the_wrong_length_is_refused(device):
 
     with pytest.raises(ValueError, match="exactly 1024 values"):
         start_waveform(device, 1000.0, [0.5] * 100)
+
+
+# -- Phase 4: counts to volts ---------------------------------------------
+#
+# These are partly self-referential: the calibration was fitted against the same
+# generator these tests use as a source. What they establish is that the *model*
+# predicts behaviour at settings it was not fitted at, and that the whole path
+# from converter registers through capture to volts is wired up consistently.
+# They cannot establish absolute accuracy; that needs a known DC source.
+
+
+def _volts(device, low_v, high_v, channel):
+    """Capture the generator through a requested window and convert to volts."""
+    from bitscope.calibrate import calibration_for
+    from bitscope.capture import ConfigurationError, capture
+
+    cal = calibration_for(device.model())
+    lo, hi = cal.settings_for(low_v, high_v)
+    params = {
+        "channels": (channel,),
+        "period_s": 4e-3,
+        "nsamples": 1000,
+        "trigger_level": 0.5,
+        "awg_running": True,
+        "converter_lo": lo,
+        "converter_hi": hi,
+    }
+    try:
+        result = capture(device, timeout_s=0.05, **params)[channel]
+    except ConfigurationError:
+        result = capture(device, timeout_s=None, **params)[channel]
+    return cal.counts_to_volts(result.samples, lo, hi)
+
+
+@pytest.mark.parametrize(("low_v", "high_v"), [(-1.0, 4.5), (-2.0, 5.0), (-0.5, 4.0)])
+def test_the_generator_rails_land_where_the_model_says(
+    device, loopback, loopback_channel, low_v, high_v
+):
+    """At windows the calibration was not fitted at, 0 V and 3.3 V still land right."""
+    volts = _volts(device, low_v, high_v, loopback_channel)
+    assert min(volts) == pytest.approx(0.0, abs=0.15)
+    assert max(volts) == pytest.approx(3.3, abs=0.15)
+
+
+def test_a_narrower_window_resolves_more_finely(device, loopback, loopback_channel):
+    """Narrowing the window must not change the volts, only the resolution."""
+    wide = _volts(device, -4.0, 8.0, loopback_channel)
+    narrow = _volts(device, -0.5, 4.0, loopback_channel)
+    for measured in (wide, narrow):
+        assert min(measured) == pytest.approx(0.0, abs=0.2)
+        assert max(measured) == pytest.approx(3.3, abs=0.2)
+
+
+def test_the_converter_clamp_is_where_it_was_measured(device, loopback_channel):
+    """Below the clamp, ConverterLo stops moving the window bottom."""
+    from bitscope.capture import ConfigurationError, capture
+
+    spans = []
+    # All three are inside the fully-pinned region, so the window -- and
+    # therefore the span for a fixed input -- must be identical.
+    for lo in (0.02, 0.05, 0.075):
+        params = {
+            "channels": (loopback_channel,),
+            "period_s": 4e-3,
+            "nsamples": 1000,
+            "trigger_level": 0.5,
+            "awg_running": True,
+            "converter_lo": lo,
+            "converter_hi": 0.9,
+        }
+        try:
+            result = capture(device, timeout_s=0.05, **params)[loopback_channel]
+        except ConfigurationError:
+            result = capture(device, timeout_s=None, **params)[loopback_channel]
+        spans.append(max(result.samples) - min(result.samples))
+    # Identical windows give identical spans for the same input.
+    assert max(spans) - min(spans) < 0.02 * max(spans), spans
+
+
+def test_the_calibration_reports_itself_as_not_absolute(device):
+    """Anything converting to volts must be able to say the scale is unverified."""
+    from bitscope.calibrate import calibration_for
+
+    assert calibration_for(device.model()).is_absolute is False

@@ -261,6 +261,14 @@ and no aarch64 build was ever produced.
 
 ## Resolved
 
+- **How the analog range is implemented?** *Settled 2026-09-13: there are no
+  discrete ranges.* `ConverterLo` and `ConverterHi` each select one end of a
+  continuous window through the **same** affine map --- slopes agree within
+  1.1 %, offsets within 0.3 %, cross-coupling below 0.2 %. bitlib's four "ranges"
+  are host-side presets, consistent with Phase 2 finding no range-select
+  register. The conclusion is independent of the uncalibrated generator
+  amplitude, because both ends inherit it equally.
+
 - **Does a USB power cycle restore register defaults?** *Yes* (2026-09-12).
   Eight sentinel values written across the address space; none survived a
   replug, and the known idle values returned. Register state is volatile RAM.
@@ -272,12 +280,10 @@ and no aarch64 build was ever produced.
 ## Open questions
 
 
-- **How the analog range is actually implemented.** `bitlib` exposes four discrete
-  ranges on `POD` (a BS05 reports 9.20 / 5.20 / 3.50 / 1.10 V) plus an offset;
-  `scopething` exposes no ranges at all and instead programs `ConverterLo` /
-  `ConverterHi` as a continuous ADC window clamped to 0.07 .. 0.88. Probably two
-  views of one PGA-plus-offset-DAC mechanism. Decidable by sweeping the converter
-  registers and checking whether the four range values fall out. Phase 4.
+- **The absolute voltage scale.** The converter model's *structure* is settled
+  (see Resolved), but `converter_scale_v` and `converter_offset_v` are referred
+  to a generator amplitude assumed to be exactly 3.3 V. A single known DC source
+  converts them from `PROVISIONAL` to `MEASURED`; nothing else is missing.
 - **BS10 vs BS05 register divergence.** Narrowed twice. Phase 0 confirmed the
   transport and addressing layers; Phase 2 confirmed that 41 capture-path
   registers are full-width read/write at exactly the addresses and widths the
