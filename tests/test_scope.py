@@ -1,0 +1,147 @@
+"""The instrument-level API.
+
+``Trace`` and ``TraceSet`` are pure data and are tested here. ``Scope.capture``
+needs a device and is covered in ``test_hardware.py``.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from bitscope.capture import TraceStatus
+from bitscope.scope import NoDeviceError, Scope, Trace, TraceSet
+
+
+def make_trace(channel="A", volts=None, window=(-1.0, 4.5), cause=TraceStatus.Done):
+    """Build a Trace without touching hardware."""
+    values = np.array([0.0, 1.0, 2.0, 3.0] if volts is None else volts, dtype=float)
+    seconds = (np.arange(len(values)) - 1) / 1000.0
+    return Trace(
+        channel=channel,
+        volts=values,
+        seconds=seconds,
+        counts=np.arange(len(values), dtype=np.int64),
+        sample_rate_hz=1000.0,
+        trigger_index=1,
+        cause=cause,
+        window_v=window,
+    )
+
+
+# -- Trace ----------------------------------------------------------------
+
+
+def test_length_is_the_sample_count():
+    assert len(make_trace()) == 4
+
+
+def test_summary_statistics():
+    trace = make_trace(volts=[-2.0, 0.0, 2.0])
+    assert trace.peak_to_peak_v == pytest.approx(4.0)
+    assert trace.mean_v == pytest.approx(0.0)
+    assert trace.rms_v == pytest.approx(np.sqrt(8 / 3))
+
+
+def test_rms_is_about_zero_not_about_the_mean():
+    """A DC level contributes to RMS, as it must for a voltage measurement."""
+    assert make_trace(volts=[2.0, 2.0, 2.0]).rms_v == pytest.approx(2.0)
+
+
+def test_duration_spans_the_capture():
+    assert make_trace().duration_s == pytest.approx(3 / 1000.0)
+
+
+def test_time_is_zero_at_the_trigger():
+    trace = make_trace()
+    assert trace.seconds[trace.trigger_index] == pytest.approx(0.0)
+    assert trace.seconds[0] < 0  # pre-trigger samples are negative
+
+
+def test_triggered_reflects_the_cause():
+    assert make_trace(cause=TraceStatus.Done).triggered
+    assert not make_trace(cause=TraceStatus.Auto).triggered
+    assert not make_trace(cause=TraceStatus.Stop).triggered
+
+
+def test_clipping_is_detected_at_the_window_edges():
+    assert make_trace(volts=[-1.0, 0.0, 1.0], window=(-1.0, 4.5)).clipped()
+    assert make_trace(volts=[0.0, 1.0, 4.5], window=(-1.0, 4.5)).clipped()
+    assert not make_trace(volts=[0.0, 1.0, 2.0], window=(-1.0, 4.5)).clipped()
+
+
+def test_accuracy_flags_default_to_untraceable():
+    """Nothing should silently imply a calibrated measurement."""
+    trace = make_trace()
+    assert trace.volts_are_absolute is False
+    assert trace.seconds_are_absolute is False
+
+
+# -- TraceSet -------------------------------------------------------------
+
+
+def test_lookup_is_case_insensitive():
+    traces = TraceSet(traces={"A": make_trace("A")})
+    assert traces["a"] is traces["A"]
+
+
+def test_an_uncaptured_channel_explains_itself():
+    """A bare KeyError would not tell the caller what to do."""
+    traces = TraceSet(traces={"B": make_trace("B")})
+    with pytest.raises(KeyError, match=r"was not captured.*\['B'\]"):
+        traces["A"]
+
+
+def test_a_set_reports_its_channels():
+    traces = TraceSet(traces={"B": make_trace("B"), "A": make_trace("A")})
+    assert traces.channels == ["A", "B"]
+    assert len(traces) == 2
+    assert sorted(traces) == ["A", "B"]
+
+
+# -- Scope construction ---------------------------------------------------
+
+
+def test_no_device_raises_a_helpful_error(monkeypatch):
+    monkeypatch.setattr("bitscope.scope.SerialLink.discover", staticmethod(list))
+    with pytest.raises(NoDeviceError, match=r"/dev/cu\.usbserial"):
+        Scope()
+
+
+def test_a_virtual_machine_can_be_injected():
+    """So the API is testable, and so a caller can configure the link.
+
+    The injected machine still has to behave like a device: the scope asks it
+    which model it is before it can pick a calibration.
+    """
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    assert scope.port == "<injected>"
+    assert scope.revision == "BS001003"
+    assert scope.calibration.is_absolute is False
+    assert link.exhausted
+
+
+def test_an_injected_machine_is_not_reset():
+    """Resetting would discard state a caller deliberately configured."""
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    Scope(vm=VirtualMachine(Transport(link)))
+    assert b"!" not in link.writes
+
+
+def test_the_widest_window_is_the_default_capture_range():
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    bottom, top = scope.widest_window_v
+    cal = scope.calibration
+    assert (bottom, top) == cal.window(cal.lo_min, cal.hi_max)
+    assert top > bottom

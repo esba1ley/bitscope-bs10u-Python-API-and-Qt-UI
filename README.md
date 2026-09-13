@@ -18,17 +18,19 @@ published ASCII virtual-machine protocol over that serial port.
 
 ## Status
 
-**Phase 1 of 5.** The protocol layer works and is verified against real
-hardware; analog capture is not built yet.
+**Phase 5 of 5.** Triggered analog capture works on both channels and returns
+volts and seconds. Two axes are self-consistent but **not yet traceable**: the
+voltage scale rests on an assumed generator amplitude, and the time base on an
+inherited clock rate. Each closes with one measurement — see `.claude/PLAN.md`.
 
 | Phase | | |
 |---|---|---|
 | 0 | Bench contact | ✅ complete |
 | 1 | Transport and virtual machine | ✅ complete |
-| 2 | Identification and per-model constants | next |
-| 3 | Triggered analog capture | |
-| 4 | Calibration to volts | |
-| 5 | Instrument API, v1.0 | |
+| 2 | Identification and per-model constants | ✅ complete |
+| 3 | Triggered analog capture | ✅ complete |
+| 4 | Calibration to volts | ◑ partial — scale not yet traceable |
+| 5 | Instrument API, v1.0 | in progress |
 
 See `.claude/PLAN.md` for the phases and their exit criteria.
 
@@ -43,18 +45,19 @@ Requires Python 3.11+ and `pyserial`. Tested against 3.11, 3.12 and 3.13.
 ## Use
 
 ```python
-from bitscope import SerialLink, Transport, VirtualMachine
+from bitscope import Scope
 
-port, = SerialLink.discover()          # finds 0403:6001, skips /dev/tty.*
-vm = VirtualMachine(Transport(SerialLink(port)))
+with Scope.discover() as scope:
+    trace = scope.capture(duration_s=4e-3, volts=(-1, 4.5))["A"]
+    print(trace.volts[:10], trace.seconds[:10])
+```
 
-vm.reset()                             # resynchronises framing
-print(vm.revision())                   # 'BS001003' -> model 0010, revision 03
-print(vm.get_register("ClockTicks"))   # 20
+`trace.seconds` is zeroed at the trigger point, so pre-trigger samples are
+negative. Register-level access remains available through `scope.vm`:
 
-with vm.transaction():                 # compiled into one command
-    vm.set_registers(TraceOption=0x01)
-    vm.set_registers(TraceMode=0x0E)
+```python
+print(scope.vm.revision())                 # 'BS001003'
+print(scope.vm.get_register("ClockTicks")) # 20
 ```
 
 Two things that will otherwise cost you an afternoon:

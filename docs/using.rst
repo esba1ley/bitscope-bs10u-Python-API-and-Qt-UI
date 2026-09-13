@@ -1,0 +1,98 @@
+Using the instrument
+====================
+
+:class:`~bitscope.scope.Scope` is the layer you should normally use. Everything
+beneath it speaks in registers, counts and device modes; this one speaks in
+**volts and seconds**.
+
+.. code-block:: python
+
+   from bitscope import Scope
+
+   with Scope.discover() as scope:
+       trace = scope.capture(duration_s=4e-3, volts=(-1, 4.5))["A"]
+       print(trace.volts[:10], trace.seconds[:10])
+
+That is the whole thing: discover, capture, read. The context manager closes the
+link and stops the generator if one is running, so no pin is left driven.
+
+A trace
+-------
+
+:class:`~bitscope.scope.Trace` carries both the converted and the raw data,
+along with enough metadata to know what you are looking at.
+
+.. code-block:: python
+
+   trace.volts            # numpy array, calibrated
+   trace.seconds          # numpy array, zero at the trigger point
+   trace.counts           # the raw device counts behind the volts
+   trace.sample_rate_hz
+   trace.peak_to_peak_v, trace.mean_v, trace.rms_v
+   trace.triggered        # stopped on a trigger, not a timeout
+   trace.clipped()        # signal reached the edges of the window
+
+The time axis is zeroed at the trigger, so pre-trigger samples are negative --
+the convention a bench oscilloscope uses.
+
+Choosing a window
+-----------------
+
+``volts=(low, high)`` selects the input window. Narrowing it improves resolution
+proportionally, from 183 µV/count across −4 … +8 V down to 23 µV/count across
++1 … +2.5 V. Omitting it selects the widest available window, which cannot clip
+but resolves most coarsely.
+
+.. code-block:: python
+
+   scope.widest_window_v            # what the device can span
+   scope.capture(volts=(0, 3.3))    # narrow, fine resolution
+   scope.capture()                  # widest, safe default
+
+Requesting a window below the converter's floor is not an error; the bottom
+simply pins, widening the window. Requesting one above its ceiling raises
+:class:`~bitscope.calibrate.CalibrationError` and tells you the limit.
+
+Both channels
+-------------
+
+.. code-block:: python
+
+   traces = scope.capture(channels=("A", "B"), duration_s=1e-3, trigger="A")
+   a, b = traces["A"], traces["B"]
+
+The two channels share one capture buffer, so each gets half the samples and
+half the rate.
+
+Generating a signal
+-------------------
+
+.. code-block:: python
+
+   scope.generate(1000.0)                       # 1 kHz sine, 0-3.3 V
+   scope.generate(1000.0, sawtooth_table())     # a custom wavetable
+   scope.stop_generator()
+
+See :doc:`generator` for shapes, limits and measured behaviour.
+
+.. warning::
+
+   **Both axes are currently self-consistent but not traceable.**
+
+   ``trace.volts_are_absolute`` is ``False`` while the converter scale rests on
+   an assumed generator amplitude. ``trace.seconds_are_absolute`` is ``False``
+   while the primary clock rate is inherited from a BS05 rather than measured on
+   this unit.
+
+   Ratios, shapes, frequencies relative to each other, and anything comparative
+   are trustworthy. Absolute magnitudes are not. Each closes with a single
+   measurement — a known DC source and an external frequency reference
+   respectively.
+
+Going lower
+-----------
+
+:attr:`~bitscope.scope.Scope.vm` exposes the underlying
+:class:`~bitscope.vm.VirtualMachine` for register-level work, and
+``Scope(vm=...)`` accepts one you built yourself — useful for testing against a
+fake transport, or for configuring the link differently.

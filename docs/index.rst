@@ -22,6 +22,7 @@ that serial port.
    :caption: Guide
 
    overview
+   using
    hardware
    protocol
    capture

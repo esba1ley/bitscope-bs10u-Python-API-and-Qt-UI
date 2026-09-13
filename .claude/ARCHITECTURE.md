@@ -61,6 +61,26 @@ and checking whether the selection took; a real BS05 answers for `POD` only,
 reporting four ranges (9.20 / 5.20 / 3.50 / 1.10 V). Use the same probe-and-observe
 approach in Phase 2 rather than trusting any table.
 
+## The instrument API
+
+`bitscope/scope.py` sits above everything else and is what callers should
+normally use. It converts between the instrument's terms and the user's:
+
+| Below | Above |
+|---|---|
+| converter register values | a voltage window |
+| raw counts | volts |
+| sample index | seconds, zeroed at the trigger |
+| capture modes and dividers | a duration and a sample count |
+
+`Trace` carries the converted data, the raw counts it came from, and
+**`volts_are_absolute` / `seconds_are_absolute`** --- so nothing silently implies
+a calibrated measurement while the voltage scale and clock rate remain
+untraceable.
+
+`Scope(vm=...)` accepts an injected virtual machine. Without it the class would
+construct its own `SerialLink` and could not be tested without hardware.
+
 ## Software layering
 
 See `docs/uml/component-layers.svg` for the component view and

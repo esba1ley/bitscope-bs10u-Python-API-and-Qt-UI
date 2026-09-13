@@ -9,6 +9,10 @@ package.
 .. autosummary::
    :nosignatures:
 
+   scope.Scope
+   scope.Trace
+   scope.TraceSet
+
    vm.VirtualMachine
    vm.encode_writes
    vm.encode_read
@@ -30,6 +34,7 @@ package.
 .. toctree::
    :maxdepth: 2
 
+   scope
    vm
    capture
    generator

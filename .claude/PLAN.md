@@ -270,7 +270,7 @@ structure is already fixed --- only a single scale factor is missing.
 
 ---
 
-## Phase 5 — Instrument API, packaging, v1.0
+## Phase 5 — Instrument API, packaging, v1.0  ◑ PARTIAL (2026-09-13)
 
 **Entry:** Phases 3 and 4 complete.
 
@@ -284,6 +284,38 @@ Returns numpy arrays in volts and seconds. Then ruff, Sphinx/numpydoc, and the
 - A trace is obtainable from a cold start in under ten lines at a REPL.
 - Docs build clean; lint clean; suite green on all three Python versions.
 - Tagged `v1.0.0` on `main`.
+
+### Outcome
+
+`bitscope/scope.py` delivers the instrument-level API: `Scope`, `Trace` and
+`TraceSet`, speaking volts and seconds. 486 protocol tests and 45 hardware
+tests; docs build clean under `-n -W`; lint clean.
+
+**Criterion 1 met.** A trace from a cold start takes four lines:
+
+```python
+from bitscope import Scope
+with Scope.discover() as scope:
+    trace = scope.capture(duration_s=4e-3, volts=(-1, 4.5))["A"]
+    print(trace.volts[:10], trace.seconds[:10])
+```
+
+The time axis is zeroed at the trigger, so pre-trigger samples are negative.
+`Scope(vm=...)` accepts an injected virtual machine, which keeps the API
+testable against a fake transport rather than requiring hardware.
+
+**Criterion 2 partially met.** Docs and lint are clean, and the suite is green
+on 3.12. The **compatibility matrix is not done**: no 3.11 interpreter exists on
+this host, and neither 3.13 environment has `numpy` or `pyserial`. All modules
+compile under 3.13, which is a weak signal, not a passing suite. Note that
+`numpy` is now a hard import dependency of the package root via `scope.py`, so
+even the protocol-only tests need it.
+
+**Criterion 3 not met, and deliberately so.** `v1.0.0` is not tagged. Two axes
+remain self-consistent but untraceable --- `volts_are_absolute` and
+`seconds_are_absolute` both report `False` --- and tagging a 1.0 whose voltage
+and time axes are both explicitly uncalibrated would overstate what the release
+provides. Both close with one measurement each; see Phase 4 and Phase 3.
 
 ---
 

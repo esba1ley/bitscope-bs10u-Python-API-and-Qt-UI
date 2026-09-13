@@ -497,3 +497,107 @@ def test_the_calibration_reports_itself_as_not_absolute(device):
     from bitscope.calibrate import calibration_for
 
     assert calibration_for(device.model()).is_absolute is False
+
+
+# -- Phase 5: the instrument API ------------------------------------------
+
+
+@pytest.fixture
+def scope(port):
+    """Yield a Scope over the real instrument."""
+    from bitscope.scope import Scope
+
+    instrument = Scope(port)
+    try:
+        yield instrument
+    finally:
+        instrument.close()
+
+
+def test_a_scope_identifies_itself(scope):
+    assert scope.revision == "BS001003"
+    assert "BS001003" in repr(scope)
+
+
+def test_the_widest_window_spans_the_converter_range(scope):
+    bottom, top = scope.widest_window_v
+    assert bottom < 0 < top
+    assert top - bottom > 10.0
+
+
+def test_a_trace_comes_back_in_volts_and_seconds(scope, loopback_channel):
+    scope.generate(1000.0)
+    try:
+        trace = scope.capture(channels=(loopback_channel,), duration_s=4e-3, volts=(-1.0, 4.5))[
+            loopback_channel
+        ]
+    finally:
+        scope.stop_generator()
+
+    assert len(trace) == 1000
+    assert trace.triggered
+    assert not trace.clipped()
+    # A 0-3.3 V generator output, measured through the calibration.
+    assert trace.peak_to_peak_v == pytest.approx(3.3, abs=0.2)
+    assert trace.mean_v == pytest.approx(1.65, abs=0.2)
+
+
+def test_the_time_axis_is_zeroed_at_the_trigger(scope, loopback_channel):
+    scope.generate(1000.0)
+    try:
+        trace = scope.capture(channels=(loopback_channel,), duration_s=4e-3)[loopback_channel]
+    finally:
+        scope.stop_generator()
+    assert trace.seconds[trace.trigger_index] == pytest.approx(0.0, abs=1e-9)
+    assert trace.seconds[0] < 0 < trace.seconds[-1]
+    assert trace.duration_s == pytest.approx(4e-3, rel=0.05)
+
+
+def test_a_narrower_window_gives_the_same_volts(scope, loopback_channel):
+    """Changing resolution must not change the measurement."""
+    scope.generate(1000.0)
+    try:
+        wide = scope.capture(channels=(loopback_channel,), duration_s=4e-3, volts=(-4.0, 8.0))[
+            loopback_channel
+        ]
+        narrow = scope.capture(
+            channels=(loopback_channel,), duration_s=4e-3, volts=(-0.5, 4.0)
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+    assert narrow.peak_to_peak_v == pytest.approx(wide.peak_to_peak_v, abs=0.2)
+    assert narrow.mean_v == pytest.approx(wide.mean_v, abs=0.2)
+
+
+def test_the_scope_reports_both_axes_as_untraceable(scope, loopback_channel):
+    """Neither the voltage scale nor the clock rate is calibrated yet."""
+    scope.generate(1000.0)
+    try:
+        trace = scope.capture(channels=(loopback_channel,), duration_s=4e-3)[loopback_channel]
+    finally:
+        scope.stop_generator()
+    assert trace.volts_are_absolute is False
+    assert trace.seconds_are_absolute is False
+
+
+def test_closing_stops_the_generator(port):
+    """A pin must not be left driven after the instrument is closed."""
+    from bitscope.scope import Scope
+
+    instrument = Scope(port)
+    instrument.generate(1000.0)
+    assert instrument.generator_running
+    instrument.close()
+    assert not instrument.generator_running
+
+
+def test_the_context_manager_closes(port, loopback_channel):
+    from bitscope.scope import Scope
+
+    with Scope(port) as instrument:
+        instrument.generate(1000.0)
+        trace = instrument.capture(channels=(loopback_channel,), duration_s=4e-3)[
+            loopback_channel
+        ]
+    assert len(trace) > 0
+    assert not instrument.generator_running

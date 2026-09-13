@@ -79,6 +79,17 @@ napoleon_type_aliases = {
     "Constant": ":class:`~bitscope.models.Constant`",
     "Provenance": ":class:`~bitscope.models.Provenance`",
     "ConverterCalibration": ":class:`~bitscope.calibrate.ConverterCalibration`",
+    "Trace": ":class:`~bitscope.scope.Trace`",
+    "TraceSet": ":class:`~bitscope.scope.TraceSet`",
+    "Scope": ":class:`~bitscope.scope.Scope`",
+    "WaveformPlan": ":class:`~bitscope.generator.WaveformPlan`",
+    "TraceStatus": ":class:`~bitscope.capture.TraceStatus`",
+    "Waveform": ":class:`~bitscope.generator.Waveform`",
+    "Capture": ":class:`~bitscope.capture.Capture`",
+    "CapturePlan": ":class:`~bitscope.capture.CapturePlan`",
+    "CaptureMode": ":class:`~bitscope.capture.CaptureMode`",
+    "CaptureSet": ":class:`~bitscope.capture.CaptureSet`",
+    "BufferMode": ":class:`~bitscope.capture.BufferMode`",
 }
 
 # -- autodoc -----------------------------------------------------------------

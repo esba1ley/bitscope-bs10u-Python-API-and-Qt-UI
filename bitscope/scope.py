@@ -1,0 +1,424 @@
+"""The instrument-level API.
+
+Everything below this module speaks in registers, counts and device modes. This
+one speaks in **volts and seconds**, and is what you should normally use::
+
+    from bitscope import Scope
+
+    with Scope.discover() as scope:
+        trace = scope.capture(duration_s=4e-3, volts=(-1, 4.5))["A"]
+        print(trace.volts[:10], trace.seconds[:10])
+
+Honesty about accuracy
+----------------------
+Two of this instrument's axes are currently **self-consistent but not
+traceable**, and :class:`Trace` says so rather than letting a caller assume
+otherwise:
+
+``volts_are_absolute``
+    False while the converter scale rests on an assumed generator amplitude.
+``seconds_are_absolute``
+    False while the primary clock rate is inherited from a BS05 rather than
+    measured on this unit.
+
+Both close with a single measurement each --- see ``.claude/PLAN.md``. Until
+then, ratios and shapes are trustworthy; absolute magnitudes are not.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from bitscope.calibrate import ConverterCalibration, calibration_for
+from bitscope.capture import TraceStatus, capture
+from bitscope.errors import BitScopeError
+from bitscope.generator import Waveform, start_waveform, stop_waveform
+from bitscope.transport import SerialLink, Transport
+from bitscope.vm import VirtualMachine
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+
+    from bitscope.generator import WaveformPlan
+    from bitscope.models import DeviceModel
+
+
+class NoDeviceError(BitScopeError):
+    """No BitScope could be found."""
+
+
+@dataclass(frozen=True)
+class Trace:
+    """One channel's captured waveform, in volts and seconds.
+
+    Parameters
+    ----------
+    channel : str
+        ``"A"`` or ``"B"``.
+    volts : numpy.ndarray
+        Samples converted through the converter calibration.
+    seconds : numpy.ndarray
+        Time axis with zero at the trigger point, so pre-trigger samples are
+        negative.
+    counts : numpy.ndarray
+        The raw device counts the volts were derived from.
+    sample_rate_hz : float
+        Samples per second.
+    trigger_index : int or None
+        Index of the trigger point, or ``None`` if the trace did not trigger.
+    cause : TraceStatus
+        Why the trace stopped.
+    window_v : tuple of float
+        The input window this capture used.
+    volts_are_absolute, seconds_are_absolute : bool
+        Whether each axis is traceable to a reference. See the module docstring.
+    """
+
+    channel: str
+    volts: np.ndarray
+    seconds: np.ndarray
+    counts: np.ndarray
+    sample_rate_hz: float
+    trigger_index: int | None
+    cause: TraceStatus
+    window_v: tuple[float, float]
+    volts_are_absolute: bool = False
+    seconds_are_absolute: bool = False
+
+    def __len__(self) -> int:
+        """Return the number of samples."""
+        return len(self.volts)
+
+    @property
+    def duration_s(self) -> float:
+        """Length of the capture in seconds."""
+        return float(self.seconds[-1] - self.seconds[0]) if len(self.seconds) > 1 else 0.0
+
+    @property
+    def peak_to_peak_v(self) -> float:
+        """Difference between the largest and smallest sample."""
+        return float(self.volts.max() - self.volts.min())
+
+    @property
+    def mean_v(self) -> float:
+        """Arithmetic mean of the samples."""
+        return float(self.volts.mean())
+
+    @property
+    def rms_v(self) -> float:
+        """Root-mean-square about zero, not about the mean."""
+        return float(np.sqrt(np.mean(self.volts**2)))
+
+    @property
+    def triggered(self) -> bool:
+        """Whether the trace stopped on a trigger rather than a timeout."""
+        return self.cause is TraceStatus.Done
+
+    def clipped(self, margin: float = 0.01) -> bool:
+        """Whether the signal reached the edges of the selected window.
+
+        Parameters
+        ----------
+        margin : float
+            Fraction of the window treated as the edge.
+        """
+        bottom, top = self.window_v
+        edge = (top - bottom) * margin
+        return bool(self.volts.min() <= bottom + edge or self.volts.max() >= top - edge)
+
+
+@dataclass(frozen=True)
+class TraceSet:
+    """Traces captured together, keyed by channel.
+
+    Parameters
+    ----------
+    traces : dict of str to Trace
+        Per-channel results.
+    cause : TraceStatus
+        Why the trace stopped. Shared by every channel.
+    """
+
+    traces: dict[str, Trace] = field(default_factory=dict)
+    cause: TraceStatus = TraceStatus.Done
+
+    def __getitem__(self, channel: str) -> Trace:
+        """Return one channel's trace.
+
+        Raises
+        ------
+        KeyError
+            If that channel was not part of the capture, naming what was.
+        """
+        name = channel.upper()
+        if name not in self.traces:
+            raise KeyError(
+                f"channel {channel!r} was not captured; this set has "
+                f"{self.channels}. Pass channels={(name,)} to capture()."
+            )
+        return self.traces[name]
+
+    def __iter__(self) -> Iterator[str]:
+        """Iterate channel names."""
+        return iter(self.traces)
+
+    def __len__(self) -> int:
+        """Return the number of channels captured."""
+        return len(self.traces)
+
+    @property
+    def channels(self) -> list[str]:
+        """Channel names present, sorted."""
+        return sorted(self.traces)
+
+
+class Scope:
+    """A connected BitScope, addressed in volts and seconds.
+
+    Parameters
+    ----------
+    port : str, optional
+        Device node. Omit to discover one.
+    vm : VirtualMachine, optional
+        An already-built virtual machine to drive instead of opening a port.
+        Chiefly for testing against a fake transport, but also the escape hatch
+        if you need to configure the link yourself.
+
+    Raises
+    ------
+    NoDeviceError
+        If no port is given, no ``vm`` is supplied, and none can be found.
+    """
+
+    def __init__(self, port: str | None = None, *, vm: VirtualMachine | None = None):
+        if vm is not None:
+            self.port = port or "<injected>"
+            self._vm = vm
+        else:
+            if port is None:
+                found = SerialLink.discover()
+                if not found:
+                    raise NoDeviceError(
+                        "no BitScope found. Check it is plugged in and appears as "
+                        "/dev/cu.usbserial-*"
+                    )
+                port = found[0]
+            self.port = port
+            self._vm = VirtualMachine(Transport(SerialLink(port)))
+            self._vm.reset()
+        self._model = self._vm.model()
+        self._calibration = calibration_for(self._model)
+        self._generator_running = False
+
+    @classmethod
+    def discover(cls) -> Scope:
+        """Open the first BitScope found.
+
+        Returns
+        -------
+        Scope
+        """
+        return cls()
+
+    # -- lifecycle ---------------------------------------------------------
+
+    def close(self) -> None:
+        """Stop the generator if running and close the link."""
+        try:
+            if self._generator_running:
+                self.stop_generator()
+        finally:
+            self._vm.close()
+
+    def __enter__(self) -> Scope:
+        """Enter a context that closes the instrument on exit."""
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        """Close the instrument."""
+        self.close()
+
+    def __repr__(self) -> str:
+        """Describe the connected instrument."""
+        return f"<Scope {self._model.revision} on {self.port}>"
+
+    # -- what is attached --------------------------------------------------
+
+    @property
+    def model(self) -> DeviceModel:
+        """Constants for the attached device, each with its provenance."""
+        return self._model
+
+    @property
+    def calibration(self) -> ConverterCalibration:
+        """The converter calibration in use."""
+        return self._calibration
+
+    @property
+    def revision(self) -> str:
+        """The revision string the device reports."""
+        return self._model.revision
+
+    @property
+    def widest_window_v(self) -> tuple[float, float]:
+        """The largest input window the device can select."""
+        return self._calibration.window(self._calibration.lo_min, self._calibration.hi_max)
+
+    # -- capture -----------------------------------------------------------
+
+    def capture(
+        self,
+        channels: Sequence[str] = ("A",),
+        duration_s: float = 1e-3,
+        samples: int = 1000,
+        volts: tuple[float, float] | None = None,
+        trigger: str | None = None,
+        trigger_level_v: float | None = None,
+        trigger_falling: bool = False,
+        trigger_position: float = 0.25,
+        timeout_s: float | None = 0.1,
+    ) -> TraceSet:
+        """Capture a waveform and return it in volts and seconds.
+
+        Parameters
+        ----------
+        channels : sequence of str
+            Analog channels: ``("A",)``, ``("B",)`` or ``("A", "B")``. Capturing
+            both halves the samples and the rate available to each.
+        duration_s : float
+            Capture window in seconds.
+        samples : int
+            Requested sample count; the device may return fewer.
+        volts : tuple of float, optional
+            Input window as ``(low, high)``. Defaults to the widest available,
+            which cannot clip but resolves most coarsely.
+        trigger : str, optional
+            Channel to trigger on. Defaults to the first captured channel.
+        trigger_level_v : float, optional
+            Threshold in volts. Defaults to the middle of the window.
+        trigger_falling : bool
+            Trigger on a falling edge rather than a rising one.
+        trigger_position : float
+            Fraction of the window captured before the trigger.
+        timeout_s : float, optional
+            Capture anyway after this long without a trigger. ``None`` waits
+            indefinitely.
+
+        Returns
+        -------
+        TraceSet
+            Traces keyed by channel.
+        """
+        cal = self._calibration
+        low_v, high_v = self.widest_window_v if volts is None else volts
+        converter_lo, converter_hi = cal.settings_for(low_v, high_v)
+        bottom, top = cal.window(converter_lo, converter_hi)
+
+        if trigger_level_v is None:
+            trigger_level_v = (bottom + top) / 2
+        # The comparator threshold is a fraction of the selected window.
+        level = (trigger_level_v - bottom) / (top - bottom)
+        level = min(max(level, 0.0), 1.0)
+
+        captured = capture(
+            self._vm,
+            channels=channels,
+            period_s=duration_s,
+            nsamples=samples,
+            trigger=trigger,
+            trigger_level=level,
+            trigger_falling=trigger_falling,
+            trigger_position=trigger_position,
+            timeout_s=timeout_s,
+            converter_lo=converter_lo,
+            converter_hi=converter_hi,
+            awg_running=self._generator_running,
+        )
+
+        volts_absolute = cal.is_absolute
+        seconds_absolute = self._model.constants["primary_clock_rate_hz"].trusted
+
+        traces = {}
+        for name in captured.channels:
+            raw = captured[name]
+            counts = np.asarray(raw.samples, dtype=np.int64)
+            values = np.asarray(
+                cal.counts_to_volts(counts, converter_lo, converter_hi), dtype=float
+            )
+            index = np.arange(len(counts), dtype=float)
+            origin = raw.trigger_index if raw.trigger_index is not None else 0
+            seconds = (index - origin) / raw.sample_rate_sa_per_s
+            traces[name] = Trace(
+                channel=name,
+                volts=values,
+                seconds=seconds,
+                counts=counts,
+                sample_rate_hz=raw.sample_rate_sa_per_s,
+                trigger_index=raw.trigger_index,
+                cause=raw.cause,
+                window_v=(bottom, top),
+                volts_are_absolute=volts_absolute,
+                seconds_are_absolute=seconds_absolute,
+            )
+        return TraceSet(traces=traces, cause=captured.cause)
+
+    # -- generator ---------------------------------------------------------
+
+    def generate(
+        self,
+        frequency_hz: float,
+        waveform: Waveform | Sequence[float] = Waveform.SINE,
+        low_v: float = 0.0,
+        high_v: float | None = None,
+        min_samples: int = 50,
+    ) -> WaveformPlan:
+        """Start the built-in waveform generator.
+
+        The output is unipolar, 0 to +3.3 V, and cannot swing below ground.
+
+        Parameters
+        ----------
+        frequency_hz : float
+            Requested frequency. The device may produce a nearby one; the plan
+            returned says which.
+        waveform : Waveform or sequence of float
+            A built-in shape, or an explicit 1024-point wavetable.
+        low_v, high_v : float
+            Output range in volts.
+        min_samples : int
+            Minimum samples per cycle, which sets the frequency ceiling.
+
+        Returns
+        -------
+        WaveformPlan
+        """
+        plan = start_waveform(
+            self._vm,
+            frequency_hz,
+            waveform,
+            low_v=low_v,
+            high_v=high_v,
+            min_samples=min_samples,
+        )
+        self._generator_running = True
+        return plan
+
+    def stop_generator(self) -> None:
+        """Stop the generator and stop driving the output pin."""
+        stop_waveform(self._vm)
+        self._generator_running = False
+
+    @property
+    def generator_running(self) -> bool:
+        """Whether the generator is currently driving its pin."""
+        return self._generator_running
+
+    # -- escape hatch ------------------------------------------------------
+
+    @property
+    def vm(self) -> VirtualMachine:
+        """The underlying virtual machine, for register-level access."""
+        return self._vm

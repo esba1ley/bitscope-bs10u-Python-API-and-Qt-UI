@@ -56,6 +56,7 @@ from bitscope.generator import (
 )
 from bitscope.models import MODELS, Constant, DeviceModel, Provenance, identify
 from bitscope.registers import REGISTERS, Register, register
+from bitscope.scope import NoDeviceError, Scope, Trace, TraceSet
 from bitscope.transport import FakeLink, Link, RecordingLink, SerialLink, Transport
 from bitscope.vm import VirtualMachine, encode_read, encode_writes
 
@@ -83,14 +84,18 @@ __all__ = [
     "KitchenSinkA",
     "KitchenSinkB",
     "Link",
+    "NoDeviceError",
     "Provenance",
     "RecordingLink",
     "Register",
     "ReplyTimeoutError",
     "ResetFailedError",
+    "Scope",
     "SerialLink",
     "SpockOption",
+    "Trace",
     "TraceMode",
+    "TraceSet",
     "TraceStatus",
     "Transport",
     "UnknownRegisterError",
