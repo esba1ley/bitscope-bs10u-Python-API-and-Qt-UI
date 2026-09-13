@@ -613,3 +613,31 @@ Two tiers, split by pytest marker:
   BS05 and are provisional for the BS10 until confirmed here. Known-signal
   round trips (internal waveform generator into the analog front end) are the
   cheapest way to check calibration without external gear.
+
+## Dual-channel capture: interleave phase is not observable
+
+With two analog channels enabled the capture buffer is shared and the samples
+interleave. The driver reads the trace address where writing stopped, rounds it
+down to even, and dumps `nsamples` back from there, assuming channel 0 occupies
+even buffer offsets.
+
+**That assumption does not hold on this unit.** Measured 2026-09-13: roughly a
+quarter of dual-channel captures come back with the two channels transposed, and
+re-dumping the same trace one sample later recovers the correct assignment
+exactly (16 of 16 trials). The alignment itself works --- the computed start
+address was even in every capture observed --- so the interleave phase varies
+between traces rather than being fixed to buffer parity.
+
+Nothing currently read from the device predicts it: trace-address parity does
+not correlate (3/21 against 5/19), and `trace_intro` and the stop cause are
+constant across both outcomes. A preceding single-channel capture is what
+provokes the phase to differ; thirty consecutive dual captures with nothing
+between them were all correct.
+
+Single-channel capture is unaffected, on either channel.
+
+Fixing this needs something not yet found: either a register that reports the
+phase, or a dump anchor that is phase-stable (the trigger address rather than
+the end address), or a marker in the stream that identifies the channel. Until
+then dual-channel capture should not be trusted to label its channels, and
+`bitscope/capture.py:591` carries a comment saying so.

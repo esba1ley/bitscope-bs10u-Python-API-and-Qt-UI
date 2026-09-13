@@ -25,6 +25,16 @@ to masquerade as one another.
    print(len(result), result.cause.name, result.trigger_index)
    print(result.samples[:8])
 
+.. warning::
+
+   **Capturing both analog channels at once transposes them, intermittently.**
+   With ``channels=("A", "B")`` roughly a quarter of captures come back with
+   each channel's samples under the other's name. The two channels interleave in
+   a shared buffer and the dump start lands one sample out of phase; nothing the
+   driver reads predicts which way. Capturing a single channel is unaffected on
+   either channel, so capture them separately until this is fixed. See
+   :doc:`status`.
+
 Planning is separated from execution. :func:`~bitscope.capture.plan_capture`
 resolves a requested window into a capture mode and timebase without touching the
 device, so the arithmetic --- where the subtle errors live --- is testable with

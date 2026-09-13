@@ -98,6 +98,15 @@ Still open
 
 .. todo::
 
+   **Dual-channel capture transposes its channels.** With both analog channels
+   enabled, roughly a quarter of captures come back with the two channels
+   swapped. The dump start is one sample out of interleave phase, and nothing
+   the driver reads predicts which way it will land. Single-channel capture on
+   either channel is unaffected. A strict-``xfail`` hardware test reproduces it;
+   see the corrections log in ``.claude/JOURNAL.md`` (C-13).
+
+.. todo::
+
    **The primary clock rate.** Inherited from a BS05 at 40 MHz. It cannot be
    checked against the built-in generator, which runs from the same clock, so a
    loopback measurement is self-referential. Needs an external frequency

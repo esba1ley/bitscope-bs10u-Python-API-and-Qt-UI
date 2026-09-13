@@ -411,6 +411,53 @@ outside the artefact is planning that will be lost.
 
 Kept deliberately. The root causes are more reusable than the facts.
 
+### C-13 · Dual-channel capture silently swaps its two channels
+
+**Symptom.** With the generator jumpered to channel A, a dual-channel capture
+returned the tone labelled `B` and a flat trace labelled `A` --- intermittently.
+Single-channel captures of A and of B were both correct at the same moment, and
+the whole 45-test hardware tier passed.
+
+**How it surfaced.** By accident, and only because of a redundant check. After
+the jumper was moved back to A, a dual-channel capture was used as a quick
+"is the signal where I think it is" sanity readout. It said B. The hardware tier
+had just passed on A, so one of the two had to be wrong. Had the sanity check
+been single-channel --- the obvious way to write it --- the contradiction would
+never have appeared.
+
+**Diagnosis.** Measured, not reasoned:
+
+1. Single-channel captures of A and B are always right; only dual is affected.
+2. Repeating a dual capture swapped it 20-50 % of the time, varying between
+   runs. A coin flip means a phase, not an index error.
+3. Re-dumping the same trace at `SampleAddress + 1` recovered channel A's tone
+   exactly --- 14912 counts peak-to-peak against 64 --- in 16 of 16 trials. The
+   fault is precisely a one-sample interleave phase error in the dump start.
+4. Nothing the driver reads predicts the phase. Raw trace-address parity gave
+   3/21 against 5/19; `trace_intro` and the stop cause were constant. The
+   existing `address -= address % 2` alignment at `capture.py:578` does hold ---
+   the computed start was even in every single capture observed --- so it is
+   not that the alignment fails, but that "channel 0 lives at even offsets" is
+   not true of every trace.
+5. A preceding **single-channel** capture is what provokes it. Thirty dual
+   captures in a row, with no single-channel capture between them, came back
+   correct every time.
+
+**Status.** Not fixed. `tests/test_hardware.py` carries a strict-`xfail`
+regression test that reproduces it reliably, so the day it is fixed the test
+fails and asks to have its marker removed.
+
+**Lessons.**
+
+- *A passing hardware tier proved less than it appeared to.* Every loopback test
+  captures one channel. Dual-channel capture had no coverage asserting **which**
+  channel was which, so a complete swap was invisible to the suite.
+- *Two ways of measuring the same physical fact are worth the redundancy.* The
+  contradiction between them is the whole signal; neither alone was suspicious.
+- *"Intermittent" is a measurement, not a verdict.* Counting the rate
+  (20-50 %) is what ruled out an index error and pointed at phase, and the
+  `+1` re-dump turned a hypothesis into a number.
+
 ### C-12 · Docstrings claimed numpydoc without being checked
 
 **Symptom.** Enabling ruff's pydocstyle rules with `convention = "numpy"` --

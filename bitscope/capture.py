@@ -591,6 +591,13 @@ def capture(
     # With two channels the buffer is shared, so each gets half the samples and
     # half the effective rate. DumpChan indexes the *enabled* set, not the
     # physical channel, so capturing B alone still dumps from channel 0.
+    #
+    # KNOWN DEFECT (JOURNAL C-13): in dual-channel mode the two channels come
+    # back transposed in roughly a quarter of captures. The interleave phase of
+    # the shared buffer is not fixed to buffer parity, and nothing this driver
+    # reads predicts it -- re-dumping one sample later recovers the correct
+    # assignment exactly. The alignment above is not at fault. Single-channel
+    # capture is unaffected.
     per_channel = plan.nsamples // len(requested)
     sample_period = plan.sample_period_s(clock_rate) * len(requested) if clock_rate else None
 

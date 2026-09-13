@@ -179,6 +179,37 @@ def test_a_signal_is_actually_present(device, loopback, loopback_channel):
     assert span > result.full_scale * 0.05, "flat capture; is the AWG jumpered to CHA?"
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "dual-channel capture mislabels its channels non-deterministically: the "
+        "dump start is one sample out of interleave phase in roughly a quarter of "
+        "captures, and nothing the driver reads predicts which. See JOURNAL C-13."
+    ),
+)
+def test_dual_channel_capture_keeps_its_channels_straight(device, loopback, loopback_channel):
+    """The jumpered channel must carry the signal every time, not most of the time.
+
+    Repeated because the fault is intermittent: a single capture passes about
+    three times in four, which is exactly how it went unnoticed.
+    """
+    other = "B" if loopback_channel == "A" else "A"
+    wrong = 0
+    for index in range(30):
+        # A single-channel capture first is what provokes it. Without one, 30
+        # dual captures in a row come back correct and the fault stays hidden.
+        _grab_set(device, channels=(("A", "B")[index % 2],))
+        both = _grab_set(device, channels=("A", "B"))
+        quiet = max(both[other].samples) - min(both[other].samples)
+        live = max(both[loopback_channel].samples) - min(both[loopback_channel].samples)
+        if quiet > live:
+            wrong += 1
+    assert wrong == 0, (
+        f"{wrong} of 30 dual-channel captures put the signal on {other} when the "
+        f"generator is jumpered to {loopback_channel}"
+    )
+
+
 def test_samples_are_within_the_representable_range(device, loopback, loopback_channel):
     result = _grab(device, loopback_channel)
     assert min(result.samples) >= 0
