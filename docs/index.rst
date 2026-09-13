@@ -25,6 +25,7 @@ that serial port.
    hardware
    protocol
    capture
+   generator
    architecture
    status
 

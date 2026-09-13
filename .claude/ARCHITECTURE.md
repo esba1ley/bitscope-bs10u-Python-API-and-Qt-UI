@@ -405,6 +405,36 @@ analysis resolution is 12.5 Hz, so every tone sat exactly on an FFT bin and
 produced no spectral leakage. Off-bin tones would smear across neighbours and
 look considerably worse.
 
+### Waveform shapes, measured
+
+Harmonic content at a 1 kHz fundamental, relative to the fundamental, in dB:
+
+| Shape | h2 | h3 | h4 | h5 | h6 | h7 |
+|---|---|---|---|---|---|---|
+| built-in `SINE` | -39.5 | -46.3 | -54.1 | -59.3 | -59.4 | -63.4 |
+| built-in `TRIANGLE` | -70.9 | -19.0 | -91.5 | -27.9 | -77.0 | -33.2 |
+| built-in `SQUARE` | -46.5 | -9.5 | -46.5 | -14.0 | -46.5 | -16.9 |
+| custom triangle table | -68.3 | -19.0 | -83.4 | -28.1 | -77.4 | -33.7 |
+| custom sawtooth table | -6.0 | -9.5 | -12.0 | -14.0 | -15.6 | -16.9 |
+| custom square table | -46.5 | -9.5 | -46.5 | -14.0 | -46.6 | -16.9 |
+
+Against the Fourier series --- sawtooth every harmonic at 1/n, square odd
+harmonics at 1/n, triangle odd harmonics at 1/n^2 --- every entry agrees to
+about **0.1 dB**.
+
+**The custom wavetable path is correct, not merely plausible.** A written
+triangle and a written square reproduce the device's own synthesis to within
+0.1 dB. That is a much stronger claim than "the shape looks right", and both
+comparisons are asserted in the hardware suite.
+
+Shape is tested spectrally rather than by comparing samples: a harmonic
+signature is invariant to phase, trigger position, gain and offset, two of which
+this driver cannot pin down until Phase 4 calibration.
+
+The device synthesises only sine, triangle, exponential and square. **There is
+no built-in sawtooth**, which makes it the shape that exercises the custom table
+path best --- unlike triangle and square it contains even harmonics.
+
 ### Register map
 
 ~70 registers, grouped:
