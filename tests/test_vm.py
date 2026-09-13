@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from bitscope.errors import UnsafeCommandError
 from bitscope.registers import register
 from bitscope.transport import FakeLink, Transport
 from bitscope.vm import VirtualMachine, encode_read, encode_writes
@@ -191,3 +192,40 @@ def test_register_names_are_discoverable():
     names = VirtualMachine.register_names()
     assert "ClockTicks" in names
     assert names == sorted(names)
+
+
+# -- transaction opcode batching ------------------------------------------
+
+
+def test_trailing_opcodes_ride_in_the_same_exchange():
+    """Each exchange costs ~16 ms, so folding opcodes in is worth real time."""
+    link = FakeLink([(b"21@[s>UD", [b"21@[s>UD"])])
+    vm = VirtualMachine(Transport(link))
+    with vm.transaction(then=b">UD"):
+        vm.set_registers(TraceMode=0)
+    assert link.writes == [b"21@[s>UD"]
+
+
+def test_trailing_opcodes_are_sent_even_with_no_register_writes():
+    link = FakeLink([(b">UD", [b">UD"])])
+    vm = VirtualMachine(Transport(link))
+    with vm.transaction(then=b">UD"):
+        pass
+    assert link.writes == [b">UD"]
+
+
+def test_nothing_is_sent_if_the_block_raises():
+    link = FakeLink([])
+    vm = VirtualMachine(Transport(link))
+    with pytest.raises(RuntimeError, match="boom"), vm.transaction(then=b">UD"):
+        vm.set_registers(TraceMode=1)
+        raise RuntimeError("boom")
+    assert link.writes == []
+
+
+def test_batching_cannot_smuggle_a_destructive_opcode():
+    link = FakeLink([])
+    vm = VirtualMachine(Transport(link))
+    with pytest.raises(UnsafeCommandError), vm.transaction(then=b">w"):
+        vm.set_registers(TraceMode=0)
+    assert link.writes == []

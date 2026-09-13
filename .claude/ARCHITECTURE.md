@@ -543,9 +543,30 @@ bridge waits before flushing a short packet. It is not adjustable through
 about eight exchanges per capture it sets the ceiling near 7.5 captures per
 second.
 
-**The next lever is fewer exchanges, not faster ones.** The VM accepts
-concatenated opcodes, so sequences such as the register writes followed by
-`>`, `U` and `D` could be issued as one string rather than four.
+**Fewer exchanges was indeed the next lever, and it worked --- selectively.**
+
+| | exchanges | rate |
+|---|---|---|
+| original | ~10 | 3.0 /s |
+| reply-read fix | ~10 | 7.5 /s |
+| + opcode batching | ~6 | **14.1 /s** |
+
+`VirtualMachine.transaction(then=...)` appends opcodes to the compiled register
+command so they ride in the same exchange. Arming a trace is now
+`transaction(then=b">UD")` and the dump is `transaction(then=b">")`.
+
+**Batching is not uniformly safe, and the failure is silent.** Appending the
+dump start as `then=b">A"` returns *wrong samples* --- span collapsing from
+39232 to 256 --- while still reporting a successful trace. The dump must be
+programmed before it starts. The arm sequence, by contrast, is identical to the
+unbatched path over ten captures each way: same min, max and span, with a
+sorted-value RMS difference of 28 counts, inside the measured noise floor.
+
+Any new batching must be verified against the unbatched path. `transaction`'s
+docstring says so, because a silent wrong answer is worse than a refusal.
+
+Dual-channel capture remains roughly twice the cost of single (151 ms against
+71 ms), since the dump sequence repeats per channel.
 
 ### Register map
 

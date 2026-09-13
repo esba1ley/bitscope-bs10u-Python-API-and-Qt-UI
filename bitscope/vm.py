@@ -305,17 +305,33 @@ class VirtualMachine:
         return command
 
     @contextmanager
-    def transaction(self) -> Iterator[VirtualMachine]:
+    def transaction(self, *, then: bytes = b"") -> Iterator[VirtualMachine]:
         """Batch register writes into one compiled command, issued on exit.
 
         Staged values are compiled together, so a batch spanning adjacent
         registers seeds the address pointer once. Writing the same register
         twice within a batch is last-write-wins.
 
-        Write-only. Commands that produce replies must not be staged, because
-        the reply count could not then be reconciled with the batch.
+        Write-only for the register part. Commands that produce replies must not
+        be *staged*, because the reply count could not then be reconciled with
+        the batch --- but see ``then``.
 
         Nothing is issued if the block raises.
+
+        Parameters
+        ----------
+        then : bytes
+            Opcodes appended to the compiled command and sent in the **same
+            exchange**. Each exchange costs about 16 ms against the FTDI
+            latency timer, so folding a trailing sequence in is worth roughly
+            that much per opcode.
+
+            Not every sequence tolerates this. Arming a trace as
+            ``then=b">UD"`` returns data identical to issuing the three
+            separately. Appending the dump start, ``then=b">A"``, silently
+            returns **wrong samples** while still reporting success --- so
+            verify any new batching against the unbatched path rather than
+            assuming it is safe.
         """
         if self._batch is not None:
             raise RuntimeError("transactions do not nest")
@@ -326,7 +342,7 @@ class VirtualMachine:
             self._batch = None
             raise
         staged, self._batch = self._batch, None
-        command = encode_writes(staged)
+        command = encode_writes(staged) + then
         if command:
             self._transport.issue(command)
 

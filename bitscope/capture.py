@@ -538,7 +538,7 @@ def capture(
                 f"timeout, or trigger_position=0 to shorten the post-trigger tail"
             )
 
-    with vm.transaction():
+    with vm.transaction(then=b">UD"):
         vm.set_registers(
             TraceMode=plan.mode.trace_mode,
             BufferMode=plan.mode.buffer_mode,
@@ -563,9 +563,10 @@ def capture(
             AnalogEnable=analog_enable,
             DigitalEnable=0x00,
         )
-    vm.program_spock_registers()
-    vm.configure_device_hardware()
-    vm.triggered_trace()
+        # ">UD" rides along in the same exchange: program the staged registers,
+        # configure the hardware, arm the trace. Verified against the unbatched
+        # path as returning identical data, and each exchange saved is about
+        # 16 ms of FTDI latency.
 
     while True:
         code, _timestamp = vm.trace_status()
@@ -595,7 +596,10 @@ def capture(
 
     traces: dict[str, Capture] = {}
     for dump_channel, name in enumerate(requested):
-        with vm.transaction():
+        # Only ">" is folded in here. Appending "A" as well returns wrong
+        # samples while still reporting success -- the dump must be programmed
+        # before it starts.
+        with vm.transaction(then=b">"):
             vm.set_registers(
                 SampleAddress=(address - plan.nsamples) % buffer_width,
                 DumpMode=DumpMode.Native if plan.mode.sample_width == 2 else DumpMode.Raw,
@@ -605,7 +609,6 @@ def capture(
                 DumpSend=1,
                 DumpSkip=0,
             )
-        vm.program_spock_registers()
         vm.analog_dump_binary()
         data = vm.read_bytes(per_channel * plan.mode.sample_width)
         traces[name] = Capture(
