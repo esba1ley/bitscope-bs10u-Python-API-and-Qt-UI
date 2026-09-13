@@ -140,6 +140,43 @@ useful for cross-checking a suspect encoding.
   cross-reference still fails the build.
 - `.claude/PLAN.md` holds the phased plan and each phase's exit criteria.
 
+## Finishing a phase
+
+Work through this before committing the last change of a phase or milestone.
+The published docs drift otherwise: they are written by hand while
+`.claude/*.md` is updated commit by commit, and the landing page once announced
+"Phase 1 of 5 -- analog capture is not built yet" three phases after capture
+worked.
+
+1. **Green across the board.**
+   `for e in esb311 esb312 esb313; do ~/miniforge3/envs/$e/bin/python3 -m pytest -q; done`,
+   the hardware tier if the instrument is attached, `ruff check . && ruff format --check .`,
+   and `make -C docs strict`.
+2. **`.claude/PLAN.md`** --- mark the phase, and write an **Outcome** section.
+   State exit criteria that were *not* met and why, rather than deleting them.
+   Several phases here have deliberately unmet criteria; that is information.
+3. **`.claude/ARCHITECTURE.md`** --- anything newly measured or newly known
+   about the device, with the evidence.
+4. **`.claude/DECISIONS.md`** --- any decision taken, changed or retired. Amend
+   an existing entry in place rather than rewriting it, so the correction shows.
+5. **`.claude/JOURNAL.md`** --- what happened, including what went wrong. The
+   corrections log is the most reused part of this repository.
+6. **Review `docs/`.** The part most often skipped:
+   - `docs/status.rst`: the phase row, and **move anything answered from "Still
+     open" to "Settled"**. Resolved questions sitting in a todo block actively
+     mislead.
+   - Any page asserting something no longer true --- capability, limit or number.
+   - New public API gets a page under `docs/api/` and an entry in the toctree.
+   - Never write an exact test count into a page describing the present; it is
+     stale by the next commit.
+7. **Commit** with the reasoning, not just the change.
+
+`tests/test_docs_consistency.py` mechanises what it can: every phase in
+`PLAN.md` must appear in `docs/status.rst` with a matching state, no page may
+quote an exact test count, and known stale phrases must not reappear. It runs in
+the normal suite, so drift fails rather than waits to be noticed. It cannot
+judge whether prose is still *true* --- that is step 6.
+
 ## Conventions specific to this repo
 
 - Sample data crosses three representations: raw device counts, normalised

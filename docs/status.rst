@@ -42,8 +42,11 @@ is in ``.claude/PLAN.md``.
      - **In progress.** PySide6 + pyqtgraph; oscilloscope plus FFT/PSD,
        waterfall and persistence displays (D-0014).
 
-Current test coverage: **493 protocol tests** across Python 3.11, 3.12 and
-3.13, and **45 hardware-in-the-loop tests** against a real BS10U.
+The suite runs in tiers: protocol tests needing no instrument, and
+hardware-in-the-loop tests against a real BS10U, with the protocol tier green
+across Python 3.11, 3.12 and 3.13. ``pytest -q`` reports the current count ---
+it is deliberately not quoted here, because a number written into prose is
+stale by the next commit.
 
 Why v1.0 is not tagged
 ----------------------
