@@ -5,6 +5,35 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0018 — Frequency-analysis defaults chosen against the obvious ones
+**Status:** accepted · 2026-09-13
+
+**Context.** Two defaults in `bitscope/analysis.py` differ from what a reader
+would reasonably expect, and both look like oversights until the measurement is
+seen. Recorded so that neither is "fixed" by someone who has not measured it.
+
+**Decisions.**
+
+*Baseline removal defaults to `"constant"`, not `"linear"`.* MATLAB's `detrend`
+removes a linear trend by default, so the obvious choice is linear. It is wrong
+here: a straight line fitted to an oscillating record has a non-zero slope
+because it is fitting the *waveform*, not a trend, and subtracting it injects a
+ramp --- which is broadband low-frequency energy. `"linear"` remains available
+and genuinely wins when a baseline wanders.
+
+*Log resampling uses peak-hold, not averaging.* High in the band many FFT bins
+share one column of the waterfall. Averaging them buries a narrow line among
+quiet neighbours, which is the one thing a spectrum display exists not to do.
+Peak-hold is what a spectrum analyser's detector does.
+
+**Consequences.**
+
+- Both are exercised by tests that assert the *measured* difference, not the
+  code path, so changing the default fails loudly rather than silently
+  degrading a display.
+- The numbers are in `ARCHITECTURE.md` under "Frequency analysis" and are not
+  repeated here.
+
 ## D-0017 — Archive the vendor VM documentation verbatim, under its own licence
 **Status:** accepted · 2026-09-13
 
@@ -43,9 +72,10 @@ except through a bug in a script anyone can re-run and diff.
   against it on every run, so the two cannot drift and the archive cannot be
   deleted unnoticed.
 - It supersedes `scopething` as the primary protocol reference, and confirms the
-  register table inherited from it: 70 registers in common, zero address or
-  width mismatches. D-0002's attribution stands regardless --- where the table
-  came from is a fact about history, not about correctness.
+  register table inherited from it. The comparison and its numbers live in
+  `ARCHITECTURE.md` under "Register map", where the other measured facts are;
+  they are not repeated here. D-0002's attribution stands regardless --- where
+  the table came from is a fact about history, not about correctness.
 - It does **not** supersede D-0004. Like `bitlib.h`, the page is family-wide;
   per-model capability is still probed at runtime.
 

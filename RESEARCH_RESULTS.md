@@ -123,7 +123,31 @@ sigrok's own summary: BitScope's "product range is very open with all protocol
 information and hardware schematics freely available." The device runs a small
 ASCII-driven virtual machine over the serial link.
 
-**Wire protocol characteristics** (derived from `jonathanhogg/scopething`):
+### 3.0 The vendor documented it, and that documentation is now archived here
+
+`docs.bitscope.com` outlived the rest of BitScope's web presence, and was still
+serving **"The BitScope Virtual Machine"** --- the vendor's own description of
+the command set, the register map and the mode enumerations --- when this
+project went looking. It is archived verbatim at
+[`reference/bitscope-vm-docs/`](reference/bitscope-vm-docs/), with provenance,
+checksum and retrieval date in the README beside it (D-0017).
+
+That changes the standing of everything below. The opcode and register
+summaries in this section were originally *derived from prior art* and marked
+provisional; they have since been checked against the vendor's own statement,
+and `tests/test_registers_match_vendor_docs.py` re-checks on every test run.
+The result of that comparison lives in `.claude/ARCHITECTURE.md` under
+"Register map" and is deliberately not repeated here.
+
+Two caveats travel with the archive:
+
+- It is **CC BY-NC-ND 4.0**, not this project's MIT. See
+  `THIRD_PARTY_NOTICES.md` before copying anything out of it.
+- Like `bitlib.h`, it is **family-wide** documentation rather than a BS10U
+  datasheet, so per-model capability is still probed at run time (D-0004).
+
+**Wire protocol characteristics** (originally derived from
+`jonathanhogg/scopething`, since confirmed against the vendor archive above):
 
 - Commands are ASCII opcodes written to the serial port.
 - **The device echoes every byte it receives.** The client reads back exactly what
@@ -154,13 +178,15 @@ Opcode vocabulary observed:
 Roughly 70 VM registers are mapped, covering trigger logic/mask/level, sample
 clock divider and period, trace mode and pre/post-trigger counts, buffer and dump
 modes, analog/digital/snoop channel enables, waveform generator level/offset/
-ratio, three clock generators, EEPROM access, and PLL prescale/multiplier.
+ratio, three clock generators, EEPROM access, and PLL prescale/multiplier. The
+vendor's own table --- addresses, widths and descriptions --- is in the archive;
+`bitscope/registers.py` is the machine-readable copy this project uses.
 
 ### 3.1 Prior art
 
 | Project | Language | Notes |
 |---|---|---|
-| [`jonathanhogg/scopething`](https://github.com/jonathanhogg/scopething) | Python (asyncio + pyserial) | **Best reference.** Full VM register map plus `VM registers.xlsx`. Written against a BS05; BS10 is the same BSNG VM family. Last touched 2021. |
+| [`jonathanhogg/scopething`](https://github.com/jonathanhogg/scopething) | Python (asyncio + pyserial) | **Best third-party reference**, and the source of this project's register table as data (D-0002). Full VM register map plus `VM registers.xlsx`. Written against a BS05; BS10 is the same BSNG VM family. Last touched 2021. Superseded as the *primary* reference by the vendor archive, §3.0. |
 | [`rveen/bitscope`](https://github.com/rveen/bitscope) | Go, ISC-style | Explicitly targets BS10/BS05. Partial (6 commits, 2014), but an independent read of the same registers — useful as a cross-check. |
 | [`kahache7/bitscope-micro-pulseview-proxy`](https://github.com/kahache7/bitscope-micro-pulseview-proxy) | Python | Bridges a BitScope into sigrok PulseView via an SCPI proxy. |
 | [`codenio/python3-bindings-2.0-DC01L`](https://github.com/codenio/python3-bindings-2.0-DC01L) | C | Official `bitlibmodule.c` Python binding **source**, plus every `bitscope-library` binary package. |
@@ -240,6 +266,9 @@ curl -s 'http://web.archive.org/cdx/search/cdx?url=bitscope.com/download/files/&
 
 ## 7. Sources
 
+- **BitScope, "The BitScope Virtual Machine"**, <https://docs.bitscope.com/LYK5QKSL/>
+  --- the vendor's own protocol documentation, archived at
+  `reference/bitscope-vm-docs/` (retrieved 2026-09-13; CC BY-NC-ND 4.0)
 - sigrok — [BitScope BS10](https://sigrok.org/wiki/BitScope_BS10),
   [BS10/Info (USB descriptors)](https://www.sigrok.org/wiki/BitScope_BS10/Info)
 - [jonathanhogg/scopething](https://github.com/jonathanhogg/scopething)

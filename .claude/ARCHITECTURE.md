@@ -1,9 +1,19 @@
 # Architecture
 
-> **Diagrams.** A UML 2.0 set lives in `docs/uml/` (component, class, two
+> **Diagrams.** A UML 2.0 set lives in `docs/uml/` (component, class, three
 > sequence, state machine, activity), rendered to SVG and regenerated with
 > `make -C docs/uml`. The ASCII sketches below are a quick orientation; the
 > diagrams are the detailed view.
+
+> **This file owns the measurements.** Every number established on the bench
+> belongs here, with the evidence that produced it. `DECISIONS.md` says *why* a
+> choice was made and cites this file rather than repeating a table;
+> `PLAN.md` records outcomes in a line and points here for the detail. See
+> "One fact, one home" in `CLAUDE.md`.
+
+Sections run outward from the hardware: the instrument itself, the API over it,
+the software layering, the virtual machine and everything measured through it,
+the optional GUI, then testing.
 
 
 ## The instrument
@@ -88,11 +98,20 @@ See `docs/uml/component-layers.svg` for the component view and
 
 
 ```
-  ┌──────────────────────────────────────────────────────────────┐
-  │  consumers: REPL / SciPy / Matplotlib / future Qt GUI        │
-  └──────────────────────────────┬───────────────────────────────┘
-                                 │  traces as numpy arrays, volts & seconds
-  ┌──────────────────────────────▼───────────────────────────────┐
+  ┌──────────────────────────────┐   ┌───────────────────────────┐
+  │ bitscope/gui/  «[gui] extra» │   │ consumers: REPL / SciPy / │
+  │   app, panels, views;        │   │ Matplotlib / notebooks    │
+  │   acquisition worker thread  │   └─────────────┬─────────────┘
+  └──────────────┬───────────────┘                 │
+                 │   both use bitscope/analysis.py --- spectra, PSD,
+                 │   frequency estimates, persistence and waterfall
+                 │   accumulators. Pure numpy, free of Qt, so it is
+                 │   usable from a REPL and testable without a widget.
+                 └────────────────┬────────────────┘
+                                  │  traces as numpy arrays, volts & seconds
+                                  │  (the worker is the only thread that
+                                  │   touches the Scope --- D-0008, D-0014)
+  ┌───────────────────────────────▼──────────────────────────────┐
   │  bitscope/scope.py      instrument-level API                 │
   │    "give me N samples over T seconds at ±V" → picks mode,    │
   │    clock divider, buffer layout, trigger encoding            │
@@ -103,7 +122,8 @@ See `docs/uml/component-layers.svg` for the component view and
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
   │  bitscope/capture.py    trace modes, pre/post-trigger counts,│
-  │                         timebase, dump modes, sample decode  │
+  │  bitscope/generator.py  timebase, dump modes, sample decode; │
+  │                         wavetables and the AWG               │
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
   │  bitscope/vm.py         register map + opcode encoding +     │
@@ -115,10 +135,17 @@ See `docs/uml/component-layers.svg` for the component view and
   └──────────────────────────────────────────────────────────────┘
 ```
 
-The boundary that matters is **transport ↔ vm**. `transport` owns the echo
+Two boundaries matter. The first is **transport ↔ vm**. `transport` owns the echo
 discipline and `\r` reply framing and knows nothing about registers; `vm` owns the
 register map and opcode grammar and knows nothing about serial ports. Keeping that
 seam clean is what makes the protocol testable without an instrument attached.
+
+The second is **gui ↔ everything else**. `bitscope/gui/` is an optional extra;
+importing `bitscope` must not import Qt, and `bitscope/analysis.py` sits
+deliberately outside the GUI package so the part worth testing hardest is
+testable without a widget and usable from a REPL. Three tests enforce the
+separation, one of which greps the driver source for Qt names so an import
+hidden inside a function cannot slip through.
 
 ## The virtual machine
 
@@ -340,6 +367,47 @@ element --- the generator output stage, or the loopback wiring. Not proof, since
 the two channels may share input circuitry, but it makes per-channel input
 distortion the less likely explanation.
 
+
+### Dual-channel capture: the interleave phase is not observable
+
+With two analog channels enabled the capture buffer is shared and the samples
+interleave. The driver reads the trace address where writing stopped, rounds it
+down to even, and dumps `nsamples` back from there, assuming channel 0 occupies
+even buffer offsets.
+
+**That assumption does not hold on this unit.** Measured 2026-09-13: roughly a
+quarter of dual-channel captures come back with the two channels transposed, and
+re-dumping the same trace one sample later recovers the correct assignment
+exactly (16 of 16 trials). The alignment itself works --- the computed start
+address was even in every capture observed --- so the interleave phase varies
+between traces rather than being fixed to buffer parity.
+
+Nothing currently read from the device predicts it: trace-address parity does
+not correlate (3/21 against 5/19), and `trace_intro` and the stop cause are
+constant across both outcomes. A preceding single-channel capture is what
+provokes the phase to differ; thirty consecutive dual captures with nothing
+between them were all correct.
+
+Single-channel capture is unaffected, on either channel.
+
+**What settles it is taking a capture, not resetting.** Measured over 30 trials
+each: no intervention 9 swapped, `!` 11, `K` then `!` 10, `U` 8, rewriting the
+dump registers 8 --- and one discarded dual-channel capture, 0. Broken down by
+position, the 1st dual capture after a single-channel one was wrong 8/30, the
+2nd 0/30, the 3rd 0/30, and never the 2nd in a run whose 1st was wrong: the
+phase settles to the correct value rather than latching to whatever the first
+capture found. The reverse transition is unaffected, 0/30 on each channel.
+
+`capture()` accordingly discards one capture on entry to dual-channel mode and
+returns the next, tracking the previous channel count in
+`VirtualMachine.last_analog_channels`. Cost is one extra capture (~105 ms) on
+the transition only. A minimal warm-up capture is *slower* than a full one
+(291 ms against 105 ms), so shrinking it gains nothing.
+
+The underlying cause --- why the first capture after the mode change lands on
+the wrong interleave phase --- remains unexplained, and no register reporting
+the phase has been found. The workaround is empirical and its evidence is above.
+
 ### Loopback frequency response
 
 Swept 24 Hz to 100 kHz with the generator into channel B, pinned to Macro mode
@@ -480,6 +548,25 @@ The device synthesises only sine, triangle, exponential and square. **There is
 no built-in sawtooth**, which makes it the shape that exercises the custom table
 path best --- unlike triangle and square it contains even harmonics.
 
+
+### Stopping the waveform generator
+
+`start_waveform` programs the clock generator (`Cmd = 2`, then `Z`) and then
+enables the output (`KitchenSinkB.WaveformGeneratorEnable`, then `U`). Both
+must be undone. Clearing `KitchenSinkB` alone leaves the clock generator
+clocking the buffer out to the pin, and the output continues at **full
+amplitude** --- measured 3.298 V peak-to-peak, unchanged, before and after.
+
+`Cmd = 2` runs the clock generator; every other command vector tried (0, 1, 3,
+4, 5) halts it. `stop_waveform` writes `Cmd = 0` with `Z` before clearing the
+enable.
+
+This matters beyond a tidy shutdown, because **register state survives a host
+disconnect**. A generator left running keeps running into the next session,
+where a fresh `Scope` reports `generator_running == False` and a GUI shows its
+own defaults. Anything that displays generator state must write that state on
+open rather than assume it. See `JOURNAL.md` C-17.
+
 ### The converter window (Phase 4)
 
 **There are no discrete analog ranges.** `ConverterLo` and `ConverterHi` each
@@ -601,58 +688,37 @@ Trace modes span Analog / Mixed / Logic crossed with Fast, Chop, Shot and Macro
 variants. Choosing among them from a user's "N samples over T seconds at ±V"
 request is the central piece of instrument logic and lives in `scope.py`.
 
-## Testing strategy
 
-Two tiers, split by pytest marker:
+**Confirmed against the vendor's own documentation.**
 
-- **Protocol tier (default)** — a fake transport replays the echo contract and
-  canned replies. Everything from `vm.py` upward is exercised with no instrument.
-  This is what CI runs.
-- **Hardware tier (`-m hardware`)** — requires a BS10U on `/dev/cu.usbserial-*`.
-  Validates register semantics inherited from `scopething`, which were derived on a
-  BS05 and are provisional for the BS10 until confirmed here. Known-signal
-  round trips (internal waveform generator into the analog front end) are the
-  cheapest way to check calibration without external gear.
+The vendor's Virtual Machine documentation was archived on 2026-09-13
+(`reference/bitscope-vm-docs/`) and checked mechanically against
+`bitscope/registers.py`:
 
-## Dual-channel capture: interleave phase is not observable
+| | |
+|---|---|
+| Registers in the vendor table | 73 |
+| Registers in ours | 72 |
+| Matched by name | 68, plus 2 by alias = **70** |
+| Address mismatches | **0** |
+| Width mismatches | **0** |
 
-With two analog channels enabled the capture buffer is shared and the samples
-interleave. The driver reads the trace address where writing stopped, rounds it
-down to even, and dumps `nsamples` back from there, assuming channel 0 occupies
-even buffer offsets.
+The two aliases are `PrimaryClockM` / `PrimaryClockN`, which are the vendor's
+`vrMasterClockM` / `vrMasterClockN` at the same addresses (0xf8, 0xf7) with the
+same widths and the same descriptions --- a naming difference inherited from
+`scopething`, nothing more. Three vendor registers are absent from ours
+deliberately (`vrLedLevelRED/GRN/YEL`, VM10 only). Two of ours are absent from
+the vendor's register table (`EepromAddress`, `EepromData`) and stay marked
+unconfirmed; the EEPROM *opcodes* `r` and `w` are documented, the registers they
+use are not.
 
-**That assumption does not hold on this unit.** Measured 2026-09-13: roughly a
-quarter of dual-channel captures come back with the two channels transposed, and
-re-dumping the same trace one sample later recovers the correct assignment
-exactly (16 of 16 trials). The alignment itself works --- the computed start
-address was even in every capture observed --- so the interleave phase varies
-between traces rather than being fixed to buffer parity.
+`tests/test_registers_match_vendor_docs.py` performs this comparison on every
+run, parsing the archive's text rendition with the standard library only.
 
-Nothing currently read from the device predicts it: trace-address parity does
-not correlate (3/21 against 5/19), and `trace_intro` and the stop cause are
-constant across both outcomes. A preceding single-channel capture is what
-provokes the phase to differ; thirty consecutive dual captures with nothing
-between them were all correct.
-
-Single-channel capture is unaffected, on either channel.
-
-**What settles it is taking a capture, not resetting.** Measured over 30 trials
-each: no intervention 9 swapped, `!` 11, `K` then `!` 10, `U` 8, rewriting the
-dump registers 8 --- and one discarded dual-channel capture, 0. Broken down by
-position, the 1st dual capture after a single-channel one was wrong 8/30, the
-2nd 0/30, the 3rd 0/30, and never the 2nd in a run whose 1st was wrong: the
-phase settles to the correct value rather than latching to whatever the first
-capture found. The reverse transition is unaffected, 0/30 on each channel.
-
-`capture()` accordingly discards one capture on entry to dual-channel mode and
-returns the next, tracking the previous channel count in
-`VirtualMachine.last_analog_channels`. Cost is one extra capture (~105 ms) on
-the transition only. A minimal warm-up capture is *slower* than a full one
-(291 ms against 105 ms), so shrinking it gains nothing.
-
-The underlying cause --- why the first capture after the mode change lands on
-the wrong interleave phase --- remains unexplained, and no register reporting
-the phase has been found. The workaround is empirical and its evidence is above.
+This retires the standing caveat that the register table was "inherited from a
+BS05 and never checked against a vendor statement" --- for **addresses and
+widths**. Semantics per model are a separate question the page cannot answer,
+because it is family-wide (D-0004).
 
 ## The GUI layer
 
@@ -713,55 +779,6 @@ selectable 9.96 V the device cannot reach --- see `JOURNAL.md` C-15.
 
 **Measured end to end**, 2026-09-13: 67 captures with no errors while changing
 waveform, timebase, window, trigger position and channel count mid-run.
-
-## Stopping the waveform generator
-
-`start_waveform` programs the clock generator (`Cmd = 2`, then `Z`) and then
-enables the output (`KitchenSinkB.WaveformGeneratorEnable`, then `U`). Both
-must be undone. Clearing `KitchenSinkB` alone leaves the clock generator
-clocking the buffer out to the pin, and the output continues at **full
-amplitude** --- measured 3.298 V peak-to-peak, unchanged, before and after.
-
-`Cmd = 2` runs the clock generator; every other command vector tried (0, 1, 3,
-4, 5) halts it. `stop_waveform` writes `Cmd = 0` with `Z` before clearing the
-enable.
-
-This matters beyond a tidy shutdown, because **register state survives a host
-disconnect**. A generator left running keeps running into the next session,
-where a fresh `Scope` reports `generator_running == False` and a GUI shows its
-own defaults. Anything that displays generator state must write that state on
-open rather than assume it. See `JOURNAL.md` C-17.
-
-## The register map is no longer inherited-unverified
-
-The vendor's Virtual Machine documentation was archived on 2026-09-13
-(`reference/bitscope-vm-docs/`) and checked mechanically against
-`bitscope/registers.py`:
-
-| | |
-|---|---|
-| Registers in the vendor table | 73 |
-| Registers in ours | 72 |
-| Matched by name | 68, plus 2 by alias = **70** |
-| Address mismatches | **0** |
-| Width mismatches | **0** |
-
-The two aliases are `PrimaryClockM` / `PrimaryClockN`, which are the vendor's
-`vrMasterClockM` / `vrMasterClockN` at the same addresses (0xf8, 0xf7) with the
-same widths and the same descriptions --- a naming difference inherited from
-`scopething`, nothing more. Three vendor registers are absent from ours
-deliberately (`vrLedLevelRED/GRN/YEL`, VM10 only). Two of ours are absent from
-the vendor's register table (`EepromAddress`, `EepromData`) and stay marked
-unconfirmed; the EEPROM *opcodes* `r` and `w` are documented, the registers they
-use are not.
-
-`tests/test_registers_match_vendor_docs.py` performs this comparison on every
-run, parsing the archive's text rendition with the standard library only.
-
-This retires the standing caveat that the register table was "inherited from a
-BS05 and never checked against a vendor statement" --- for **addresses and
-widths**. Semantics per model are a separate question the page cannot answer,
-because it is family-wide (D-0004).
 
 ### Displays
 
@@ -827,4 +844,17 @@ spacing is 1/duration --- still invalidates them.
 
 Both frequency displays share `views/controls.FrequencyRange`, whose spin boxes
 step adaptively because a fixed step across five decades is unusable.
+
+## Testing strategy
+
+Two tiers, split by pytest marker:
+
+- **Protocol tier (default)** — a fake transport replays the echo contract and
+  canned replies. Everything from `vm.py` upward is exercised with no instrument.
+  This is what CI runs.
+- **Hardware tier (`-m hardware`)** — requires a BS10U on `/dev/cu.usbserial-*`.
+  Validates register semantics inherited from `scopething`, which were derived on a
+  BS05 and are provisional for the BS10 until confirmed here. Known-signal
+  round trips (internal waveform generator into the analog front end) are the
+  cheapest way to check calibration without external gear.
 

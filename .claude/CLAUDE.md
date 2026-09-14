@@ -4,17 +4,32 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this project is
 
-A clean-room Python driver for the **BitScope BS10U Pocket Analyzer**, replacing the
-defunct vendor library (`bitlib` / `libBitLib`). BitScope Designs' web presence went
+A Python driver for the **BitScope BS10U Pocket Analyzer**, replacing the
+defunct vendor library (`bitlib` / `libBitLib`). It is a **permissive
+derivation with attribution, not clean-room** (D-0002) --- the register table
+was inherited from `scopething` as data. Do not describe it as clean-room; that
+wording was corrected once already (JOURNAL C-4). BitScope Designs' web presence went
 dark after 2025-09; the vendor library is a closed 32-bit Free Pascal binary that
 cannot run on Apple Silicon. Primary target host is **macOS on arm64**, with 64-bit
 Linux (x86_64 and aarch64) as a secondary target.
 
 Read `RESEARCH_RESULTS.md` before doing anything substantial — it records the
 hardware, protocol, licensing and provenance findings that justify this approach.
-`.claude/ARCHITECTURE.md` describes the layering; `.claude/DECISIONS.md` records
-what has been settled and what is still open; `.claude/PLAN.md` holds the phased
-plan and exit criteria.
+
+### One fact, one home
+
+These documents overlap by subject and must not overlap by content. When adding
+something, put it in exactly one of them and **cite** it from the others rather
+than restating it --- a number copied into three files goes stale in two.
+
+| File | Owns | Does not carry |
+|---|---|---|
+| `RESEARCH_RESULTS.md` | Why this project exists: hardware identification, the vendor's collapse, licensing, prior art, sources. Discovery, before any code. | Anything measured on the bench afterwards. |
+| `.claude/ARCHITECTURE.md` | How it is built, and **every measured fact about the device**, with its evidence. The canonical home for numbers. | Why a choice was made; that is a decision. |
+| `.claude/DECISIONS.md` | What was decided, the context, and the consequences. Amended in place when a decision changes, so the correction shows. | Measurement tables. Cite ARCHITECTURE. |
+| `.claude/PLAN.md` | The phased plan, exit criteria, and an **Outcome** per phase --- including criteria deliberately *not* met. | Detail. An outcome gives a one-line gist and points at ARCHITECTURE. |
+| `.claude/JOURNAL.md` | The narrative, and the **corrections log**. | Nothing --- it restates by design, because a correction is only useful with its story attached. |
+| `docs/` | The published site, written for someone who did not build this. | Internal planning. It may restate conclusions; it is a different audience. |
 
 `.claude/JOURNAL.md` is the engineering log — the narrative of how the project got here,
 the investigative methods that worked, and a **corrections log** of mistakes made
@@ -22,24 +37,38 @@ and how they surfaced. Read its corrections log before repeating an inference fr
 `bitlib.h`, an upstream data structure, or memory; several entries exist precisely
 because those inferences went wrong.
 
-**Status: pre-code.** The commands below describe the intended toolchain. If they
-do not yet work, the scaffolding has not been built — say so rather than inventing
-output.
+**Status.** The driver works and is exercised against real hardware; a Qt GUI is
+being built on top of it. Phases 0--3 are complete, 4 and 5 partial, 7 in
+progress. `PLAN.md` is the authority --- read the milestone table there rather
+than trusting a summary here, which is exactly the drift this file has already
+suffered from once.
+
+Two things block tagging v1.0, both single measurements the bench owner has to
+make: the **absolute voltage scale** and the **primary clock rate**. Until they
+land, `Trace.volts_are_absolute` and `seconds_are_absolute` stay `False` and the
+GUI says so on its axes. Ratios and shapes are trustworthy; absolute magnitudes
+are not.
 
 ## Commands
 
 ```sh
 # Environment: miniforge. Dedicated envs exist for the whole matrix:
 #   esb311 (3.11.16)   esb312 (3.12.12, default)   esb313 (3.13.7)
-# All three carry pytest, numpy and pyserial. Run the matrix before a release:
+# All three carry pytest, numpy, pyserial, PySide6, pyqtgraph, pytest-qt and
+# scipy. Run the matrix before a release:
 #   for e in esb311 esb312 esb313; do
-#     ~/miniforge3/envs/$e/bin/python3 -m pytest -q; done
+#     QT_QPA_PLATFORM=offscreen ~/miniforge3/envs/$e/bin/python3 -m pytest -q; done
 
-pytest -q                              # full suite
+pytest -q                              # full suite (protocol + GUI; no instrument)
 pytest -q tests/test_vm.py             # one file
 pytest -q tests/test_vm.py::test_reset  # one test
-pytest -q -m "not hardware"            # skip hardware-in-the-loop tests (CI default)
 pytest -q -m hardware                  # only HIL tests; requires a BS10U attached
+pytest -q -m hardware --loopback-channel=B   # ... with the generator jumpered to B
+
+QT_QPA_PLATFORM=offscreen pytest -q -m gui   # widgets only, no display needed
+QT_QPA_PLATFORM=offscreen pytest -q -m "gui and hardware"
+
+bitscope-scope                         # run the GUI (needs the [gui] extra)
 
 ruff check .                           # lint
 ruff format .                          # format
@@ -94,6 +123,17 @@ ls /dev/cu.usbserial-*
   armhf, x86_64. Rosetta 2 cannot run the i386 macOS framework. Do not propose
   "just run the vendor library under emulation" on Apple Silicon; it is impossible,
   not merely slow.
+- **`stop_waveform` must halt the clock generator, not just clear the output
+  enable.** Clearing the enable alone leaves the buffer clocked out to the pin
+  at full amplitude. For years' worth of commits nothing noticed, because the
+  test asserted a flag the call under test had just written (JOURNAL C-17).
+- **Register state survives a host disconnect.** A generator left running keeps
+  running into the next session. Anything that *displays* device state must
+  write that state on open rather than infer it.
+- **Dual-channel capture needs a discarded warm-up capture** on entry, or the
+  two channels come back transposed about a quarter of the time (JOURNAL C-13).
+  `capture()` does this for you; the cost is one extra capture on the
+  transition.
 - The vendor **BitScope Library Software Licence V1.1** (`reference/`) is an Ms-PL
   reword that already permits source redistribution and derivative works. Vendoring
   `bitlib.h` for reference is compliant provided the verbatim licence travels with
@@ -122,13 +162,11 @@ anything out of it, and prefer citing it to quoting it. Nothing in `bitscope/`
 is derived from its text.
 
 The register map itself came from `jonathanhogg/scopething` (pure-Python asyncio,
-BSD-2-Clause) as **data**, with attribution (D-0002), and the archive has since
-confirmed it: all 70 registers the two have in common agree on address and
-width, with no exceptions. Two of ours are spelled differently
-(`PrimaryClockM`/`N` are the vendor's `vrMasterClockM`/`N`) and two remain
-unconfirmed (`EepromAddress`, `EepromData` — the `r`/`w` opcodes are documented,
-the registers are not). `tests/test_registers_match_vendor_docs.py` re-checks
-all of this on every run.
+BSD-2-Clause) as **data**, with attribution (D-0002). The archive has since
+confirmed it against the vendor, and
+`tests/test_registers_match_vendor_docs.py` re-checks that on every run --- the
+numbers, and which registers remain unconfirmed, are in `ARCHITECTURE.md` under
+"Register map". Do not restate them here; one copy that can go stale is enough.
 
 What the archive does **not** settle is semantics per model: like `bitlib.h`, it
 is family-wide, so per-model capability is still probed at runtime (D-0004).
@@ -157,6 +195,14 @@ for cross-checking a suspect *encoding* where the vendor page is terse.
   way.** Prose numpydoc types (`mapping`, `callable`, …) are listed explicitly in
   `nitpick_ignore` rather than suppressed by regex, so a genuinely broken
   cross-reference still fails the build.
+- **The GUI is an optional extra and must stay one** (D-0014). It lives in
+  `bitscope/gui/`, behind a `[gui]` extra; importing `bitscope` must not import
+  Qt, and three tests enforce that. Its threading contract, its panel contract
+  and two pyqtgraph traps that have already cost time are in `ARCHITECTURE.md`
+  under "The GUI layer" --- read that before adding a view or a panel.
+- **Control crosses the GUI thread boundary by signal, never by
+  `QMetaObject.invokeMethod`** (D-0016). The string form resolves at run time
+  and fails silently; see JOURNAL C-14.
 - `.claude/PLAN.md` holds the phased plan and each phase's exit criteria.
 
 ## Finishing a phase
