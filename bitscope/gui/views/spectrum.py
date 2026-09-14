@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QWidget
 from bitscope.analysis import estimate_frequency, psd, spectrum
 from bitscope.gui.views.axes import DecadeLogAxis
 from bitscope.gui.views.base import CHANNEL_COLOURS, DEFAULT_REFRESH_HZ, ThrottledView
+from bitscope.gui.views.controls import FrequencyRange
 
 if TYPE_CHECKING:
     from bitscope.scope import TraceSet
@@ -55,6 +56,8 @@ class SpectrumView(ThrottledView):
         self.logarithmic = QCheckBox("Log frequency")
         self.logarithmic.setChecked(True)
         self.logarithmic.toggled.connect(self._apply_scale)
+        self.frequency_range = FrequencyRange()
+        self.frequency_range.changed.connect(self._apply_range)
         #: Reads the dominant frequency off the displayed spectrum.
         self.peak = QLabel("--")
 
@@ -64,6 +67,8 @@ class SpectrumView(ThrottledView):
         controls.addWidget(QLabel("Method"))
         controls.addWidget(self.method)
         controls.addWidget(self.logarithmic)
+        controls.addWidget(QLabel("Range"))
+        controls.addWidget(self.frequency_range)
         controls.addStretch(1)
         controls.addWidget(QLabel("Peak"))
         controls.addWidget(self.peak)
@@ -136,6 +141,8 @@ class SpectrumView(ThrottledView):
         frequencies, levels = frequencies[1:], levels[1:]
         self._curve.setPen(pg.mkPen(CHANNEL_COLOURS.get(name, "#888888"), width=1))
         self._curve.setData(frequencies, np.maximum(levels, FLOOR_DB))
+        self.frequency_range.limit(float(frequencies[-1]))
+        self._apply_range()
 
         self._dominant_hz = estimate_frequency(trace.volts, rate) or None
         self._place_marker()
@@ -160,6 +167,14 @@ class SpectrumView(ThrottledView):
         self._marker.setPos(position)
         self._marker.setVisible(True)
 
+    def _apply_range(self) -> None:
+        """Bound the frequency axis, in whichever coordinates the axis uses."""
+        low, high = self.frequency_range.range_hz
+        if self.logarithmic.isChecked():
+            low, high = float(np.log10(low)), float(np.log10(high))
+        self.plot.setXRange(low, high, padding=0)
+
     def _apply_scale(self) -> None:
         self.plot.setLogMode(x=self.logarithmic.isChecked(), y=False)
         self._place_marker()
+        self._apply_range()

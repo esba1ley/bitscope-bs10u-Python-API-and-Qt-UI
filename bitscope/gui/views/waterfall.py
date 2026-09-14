@@ -16,10 +16,20 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QSpinBox, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSpinBox,
+    QWidget,
+)
 
-from bitscope.analysis import WaterfallBuffer, spectrum
+from bitscope.analysis import WaterfallBuffer, log_resample, spectrum
+from bitscope.gui.views.axes import DecadeLogAxis
 from bitscope.gui.views.base import DEFAULT_REFRESH_HZ, ThrottledView
+from bitscope.gui.views.controls import FrequencyRange
 
 if TYPE_CHECKING:
     from bitscope.scope import TraceSet
@@ -30,19 +40,11 @@ DEFAULT_DEPTH = 200
 #: Displayed dynamic range, in dB relative to each capture's own peak.
 LEVEL_RANGE_DB = (-90.0, 0.0)
 
-#: Frequency spans offered, as ``(label, hertz)``. A tone at a few kilohertz
-#: in a 300 kHz Nyquist occupies one pixel column, so a full-span waterfall is
-#: usually the least useful view of it. ``None`` means the whole band.
-SPANS: tuple[tuple[str, float | None], ...] = (
-    ("Full", None),
-    ("100 kHz", 100e3),
-    ("50 kHz", 50e3),
-    ("20 kHz", 20e3),
-    ("10 kHz", 10e3),
-    ("5 kHz", 5e3),
-    ("2 kHz", 2e3),
-    ("1 kHz", 1e3),
-)
+#: Columns across the image when the frequency axis is logarithmic. The FFT's
+#: own bins are evenly spaced in frequency, so a log axis needs them resampled
+#: onto a log grid --- drawing linear columns against a log axis places every
+#: one of them wrongly. See :func:`~bitscope.analysis.log_resample`.
+LOG_COLUMNS = 700
 
 #: Zero-padding factors offered as "Detail". Padding interpolates between
 #: bins; it does not add resolution, which is fixed at 1/duration by the
@@ -70,7 +72,7 @@ class WaterfallView(ThrottledView):
         super().__init__(refresh_hz, parent)
 
         self._buffer: WaterfallBuffer | None = None
-        self._nyquist_hz: float | None = None
+        self._extent: tuple[float, float] = (0.0, 1.0)
 
         self.channel = QComboBox()
         self.channel.addItems(["A", "B"])
@@ -81,11 +83,11 @@ class WaterfallView(ThrottledView):
         self.depth.setValue(DEFAULT_DEPTH)
         self.depth.setSuffix(" rows")
         self.depth.valueChanged.connect(self.clear)
-        self.span = QComboBox()
-        for label, _hz in SPANS:
-            self.span.addItem(label)
-        self.span.setCurrentIndex(4)  # 10 kHz: the audio band and a bit over
-        self.span.currentIndexChanged.connect(self._apply_span)
+        self.logarithmic = QCheckBox("Log")
+        self.logarithmic.setChecked(True)
+        self.logarithmic.toggled.connect(self._on_scale_changed)
+        self.frequency_range = FrequencyRange()
+        self.frequency_range.changed.connect(self.clear)
         self.detail = QComboBox()
         for factor in DETAILS:
             self.detail.addItem(f"{factor}x")
@@ -106,8 +108,9 @@ class WaterfallView(ThrottledView):
         controls.addWidget(self.channel)
         controls.addWidget(QLabel("Depth"))
         controls.addWidget(self.depth)
-        controls.addWidget(QLabel("Span"))
-        controls.addWidget(self.span)
+        controls.addWidget(self.logarithmic)
+        controls.addWidget(QLabel("Range"))
+        controls.addWidget(self.frequency_range)
         controls.addWidget(QLabel("Detail"))
         controls.addWidget(self.detail)
         controls.addWidget(QLabel("Colours"))
@@ -117,9 +120,12 @@ class WaterfallView(ThrottledView):
         bar = QWidget()
         bar.setLayout(controls)
 
-        self.plot = pg.PlotWidget()
+        # A DecadeLogAxis rather than pyqtgraph's log mode: the columns are
+        # resampled onto a log grid here, so the view's own coordinates are
+        # already log10 of frequency and must not be transformed again.
+        self.plot = pg.PlotWidget(axisItems={"bottom": DecadeLogAxis(orientation="bottom")})
         self.plot.setBackground(None)
-        self.plot.setLabel("bottom", "frequency", units="Hz")
+        self.plot.setLabel("bottom", "frequency (Hz)")
         self.plot.setLabel("left", "captures ago")
         self.plot.invertY(True)
         self.image = pg.ImageItem()
@@ -144,7 +150,6 @@ class WaterfallView(ThrottledView):
         """
         super().clear()
         self._buffer = None
-        self._nyquist_hz = None
         self.image.clear()
 
     def draw(self, traces: TraceSet) -> None:
@@ -157,15 +162,32 @@ class WaterfallView(ThrottledView):
         frequencies, levels = spectrum(
             trace.volts, trace.sample_rate_hz, pad=DETAILS[self.detail.currentIndex()]
         )
-        levels = levels[1:]  # drop bin zero, as the spectrum view does
+        frequencies, levels = frequencies[1:], levels[1:]  # drop bin zero
+        nyquist = float(frequencies[-1])
+        self.frequency_range.limit(nyquist)
+        low, high = self.frequency_range.range_hz
+        high = min(high, nyquist)
+        if high <= low:
+            return
 
-        # A change in sample count or rate changes the frequency axis, so the
-        # rows already stored describe different frequencies. Start over rather
-        # than stack incomparable rows.
-        if self._buffer is None or self._buffer.bins != len(levels):
-            self._buffer = WaterfallBuffer(depth=self.depth.value(), bins=len(levels))
-        self._nyquist_hz = float(frequencies[-1])
-        self._buffer.add(np.clip(levels, *LEVEL_RANGE_DB))
+        if self.logarithmic.isChecked():
+            # Resample onto log-spaced columns. Peak-hold where the grid is
+            # coarser than the bins, so a narrow line is not averaged away.
+            _grid, row = log_resample(frequencies, levels, low, high, columns=LOG_COLUMNS)
+            self._extent = (float(np.log10(low)), float(np.log10(high)))
+        else:
+            inside = (frequencies >= low) & (frequencies <= high)
+            row = levels[inside]
+            self._extent = (low, high)
+        if row.size == 0:
+            return
+
+        # Any change in the grid's length means the stored rows describe
+        # different frequencies, so start over rather than stack incomparable
+        # rows.
+        if self._buffer is None or self._buffer.bins != len(row):
+            self._buffer = WaterfallBuffer(depth=self.depth.value(), bins=len(row))
+        self._buffer.add(np.clip(row, *LEVEL_RANGE_DB))
 
         # The buffer is always `depth` rows with the newest last and unfilled
         # rows as -inf at the top. Flip it so the newest is row zero, which is
@@ -174,22 +196,17 @@ class WaterfallView(ThrottledView):
         image = np.flipud(self._buffer.image)
         image = np.nan_to_num(image, neginf=LEVEL_RANGE_DB[0])
         self.image.setImage(image.T, autoLevels=False, levels=LEVEL_RANGE_DB)
-        # Map image pixels onto real axes: frequency across, history down. The
-        # rectangle spans the whole buffer, not just the filled part; the view
-        # range below is what hides the rest.
-        self.image.setRect(pg.QtCore.QRectF(0.0, 0.0, self._nyquist_hz, float(image.shape[0])))
-        self._apply_span()
+        left, right = self._extent
+        self.image.setRect(pg.QtCore.QRectF(left, 0.0, right - left, float(image.shape[0])))
+        self.plot.setXRange(left, right, padding=0)
         self.plot.setYRange(0.0, float(max(self._buffer.rows, 1)), padding=0)
 
     # -- internals ---------------------------------------------------------
 
-    def _apply_span(self) -> None:
-        """Show only the low end of the band, where the signal usually is."""
-        if self._nyquist_hz is None:
-            return
-        wanted = SPANS[self.span.currentIndex()][1]
-        top = self._nyquist_hz if wanted is None else min(wanted, self._nyquist_hz)
-        self.plot.setXRange(0.0, top, padding=0)
+    def _on_scale_changed(self) -> None:
+        """Switching between log and linear changes the grid, so start over."""
+        self.plot.getPlotItem().getAxis("bottom").set_logarithmic(self.logarithmic.isChecked())
+        self.clear()
 
     def _apply_colour_map(self) -> None:
         self.image.setColorMap(pg.colormap.get(self.colour_map.currentText()))

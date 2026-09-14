@@ -62,9 +62,26 @@ end has an offset, so bin zero towers over everything.
 
 **Waterfall** stacks one spectrum per capture, newest at the top, and shows what
 a single spectrum cannot: whether a peak is steady, drifting or intermittent.
-Two of its controls matter more than they look. **Span** limits the frequency
-axis, because a few-kilohertz tone inside a 300 kHz Nyquist is one pixel wide at
-full span. **Detail** zero-pads the transform, which interpolates between bins.
+Its frequency axis is logarithmic by default, like the spectrum's. **Detail**
+zero-pads the transform, which interpolates between bins.
+
+Both frequency displays take an explicit **Range**, a low and a high in hertz,
+rather than always showing the whole band --- a few-kilohertz tone inside a
+300 kHz Nyquist is one pixel wide at full span. The spin boxes step
+adaptively, because a fixed step across five decades is an endurance test
+rather than a control.
+
+.. note::
+
+   The waterfall's columns are **resampled** onto a log grid rather than simply
+   drawn against a log axis. An image's columns are uniform by construction, so
+   putting linearly spaced FFT bins under a logarithmic axis would misplace
+   every one of them --- plausibly, and wrongly. See :doc:`analysis`.
+
+   One welcome consequence: the log grid is defined by the selected range
+   rather than by the transform's length, so changing the timebase no longer
+   throws the history away. On the linear scale it still must, because there
+   the columns *are* the FFT's own bins.
 
 .. note::
 

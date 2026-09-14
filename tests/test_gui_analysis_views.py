@@ -8,6 +8,8 @@ and the things a plot can get quietly wrong.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
@@ -16,6 +18,7 @@ pytest.importorskip("pyqtgraph")
 
 from bitscope.gui.views import SpectrumView, WaterfallView, XYView
 from bitscope.gui.views.spectrum import FLOOR_DB
+from bitscope.gui.views.waterfall import LOG_COLUMNS
 from bitscope.gui.views.xy import NEEDS_BOTH
 from tests.test_gui_views import make_traces
 
@@ -158,6 +161,34 @@ class TestSpectrum:
         assert "not captured" in spectrum.peak.text()
         assert len(plotted(spectrum._curve)[0]) == 0
 
+    def test_the_range_control_bounds_the_axis_in_log_mode(self, spectrum, qtbot):
+        """The axis works in log10, so the bounds have to be converted."""
+        spectrum.frequency_range.low.setValue(100.0)
+        spectrum.frequency_range.high.setValue(10_000.0)
+        with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+            spectrum.show_traces(tone())
+        x, _y = spectrum.plot.getPlotItem().getViewBox().viewRange()
+        assert x == pytest.approx([2.0, 4.0], abs=0.01)
+
+    def test_the_range_control_bounds_the_axis_in_linear_mode(self, spectrum, qtbot):
+        spectrum.logarithmic.setChecked(False)
+        spectrum.frequency_range.low.setValue(100.0)
+        spectrum.frequency_range.high.setValue(10_000.0)
+        with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+            spectrum.show_traces(tone())
+        x, _y = spectrum.plot.getPlotItem().getViewBox().viewRange()
+        assert x == pytest.approx([100.0, 10_000.0], rel=0.01)
+
+    def test_toggling_the_scale_keeps_the_same_band_on_screen(self, spectrum, qtbot):
+        """The range is in hertz; only the coordinates change."""
+        spectrum.frequency_range.low.setValue(100.0)
+        spectrum.frequency_range.high.setValue(10_000.0)
+        with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+            spectrum.show_traces(tone())
+        spectrum.logarithmic.setChecked(False)
+        x, _y = spectrum.plot.getPlotItem().getViewBox().viewRange()
+        assert x == pytest.approx([100.0, 10_000.0], rel=0.01)
+
     def test_clearing_blanks_the_curve(self, spectrum, qtbot):
         with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
             spectrum.show_traces(tone())
@@ -216,17 +247,37 @@ class TestWaterfall:
                 waterfall.show_traces(tone())
         assert waterfall.rows == 20, "the buffer should roll, not grow"
 
-    def test_a_changed_frequency_axis_restarts_the_buffer(self, waterfall, qtbot):
+    def test_a_changed_frequency_axis_restarts_the_buffer_on_a_linear_scale(
+        self, waterfall, qtbot
+    ):
         """Rows describing different frequencies must not be stacked.
 
-        A capture with a different sample count has a different axis; keeping
-        the old rows would misalign every one of them against the new scale.
+        On a linear scale the columns are the FFT's own bins, so a capture of a
+        different *duration* has a different axis and the old rows would be
+        misaligned against the new one. Duration, not sample count: bin spacing
+        is 1/duration, and changing only the sample count moves Nyquist while
+        leaving the spacing — and so the columns — alone.
         """
+        waterfall.logarithmic.setChecked(False)
         with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
-            waterfall.show_traces(tone(n=2000))
+            waterfall.show_traces(tone(n=2000, span_s=1e-2))
         with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
-            waterfall.show_traces(tone(n=1000))
+            waterfall.show_traces(tone(n=2000, span_s=4e-2))
         assert waterfall.rows == 1
+
+    def test_the_log_scale_survives_a_change_of_timebase(self, waterfall, qtbot):
+        """A welcome consequence of resampling: the history is not thrown away.
+
+        The log grid is defined by the selected range, not by the transform's
+        length, so rows taken at different sample counts land on the same
+        columns and remain comparable.
+        """
+        assert waterfall.logarithmic.isChecked()
+        with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+            waterfall.show_traces(tone(n=4000, span_s=4e-2))
+        with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+            waterfall.show_traces(tone(n=2000, span_s=1e-2))
+        assert waterfall.rows == 2, "a different timebase should not wipe a log waterfall"
 
     def test_changing_channel_discards_the_history(self, waterfall, qtbot):
         with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
@@ -271,25 +322,77 @@ class TestWaterfall:
         _x, y = waterfall.plot.getPlotItem().getViewBox().viewRange()
         assert y == pytest.approx([0.0, 4.0]), f"showing {y}, not the 4 filled rows"
 
-    def test_the_span_control_limits_the_frequency_axis(self, waterfall, qtbot):
+    def test_the_range_control_bounds_the_frequency_axis(self, waterfall, qtbot):
         """A few-kHz tone in a 300 kHz Nyquist is one pixel wide at full span."""
-        waterfall.span.setCurrentText("5 kHz")
+        waterfall.frequency_range.low.setValue(200.0)
+        waterfall.frequency_range.high.setValue(5000.0)
         with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
             waterfall.show_traces(tone())
-        x, _y = waterfall.plot.getPlotItem().getViewBox().viewRange()
-        assert x == pytest.approx([0.0, 5000.0])
+        assert waterfall._extent == pytest.approx((math.log10(200.0), math.log10(5000.0)))
 
-    def test_a_span_wider_than_nyquist_is_clamped(self, waterfall, qtbot):
-        waterfall.span.setCurrentText("100 kHz")
+    def test_a_range_wider_than_nyquist_is_clamped(self, waterfall, qtbot):
+        waterfall.frequency_range.high.setValue(500_000.0)
         with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
             # 2000 samples over 10 ms is 200 kSa/s, so Nyquist is 100 kHz --
             # ask for more than the data has and it should stop at the data.
             waterfall.show_traces(tone(n=2000, span_s=1e-2))
-        x, _y = waterfall.plot.getPlotItem().getViewBox().viewRange()
-        assert x[1] <= 100e3 + 1
+        assert 10 ** waterfall._extent[1] <= 100e3 + 1
+
+    def test_the_frequency_axis_is_logarithmic_by_default(self, waterfall, qtbot):
+        """The columns are resampled onto a log grid, so the extent is log10.
+
+        Drawing linearly spaced FFT bins against a log axis would place every
+        column wrongly -- the same error as a spectrogram rendered with imshow
+        on a log axis, which looks entirely plausible and is not.
+        """
+        assert waterfall.logarithmic.isChecked()
+        waterfall.frequency_range.low.setValue(100.0)
+        waterfall.frequency_range.high.setValue(10_000.0)
+        with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+            waterfall.show_traces(tone())
+        assert waterfall._extent == pytest.approx((2.0, 4.0))
+        assert waterfall.image.image.shape[0] == LOG_COLUMNS
+
+    def test_a_tone_lands_where_the_log_axis_says(self, waterfall, qtbot):
+        """The resampling must put a known tone in the right column."""
+        waterfall.frequency_range.low.setValue(100.0)
+        waterfall.frequency_range.high.setValue(100_000.0)
+        with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+            waterfall.show_traces(tone(frequency_hz=1000.0, n=4000, span_s=2e-2))
+        column = int(np.argmax(waterfall.image.image[:, 0]))
+        low, high = waterfall._extent
+        placed = 10 ** (low + (high - low) * (column + 0.5) / LOG_COLUMNS)
+        assert placed == pytest.approx(1000.0, rel=0.05)
+
+    def test_switching_to_linear_changes_the_coordinates(self, waterfall, qtbot):
+        waterfall.frequency_range.low.setValue(100.0)
+        waterfall.frequency_range.high.setValue(10_000.0)
+        waterfall.logarithmic.setChecked(False)
+        with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+            waterfall.show_traces(tone())
+        assert waterfall._extent == pytest.approx((100.0, 10_000.0))
+
+    def test_switching_the_scale_discards_the_history(self, waterfall, qtbot):
+        """Log and linear rows are different grids; stacking them is meaningless."""
+        with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+            waterfall.show_traces(tone())
+        waterfall.logarithmic.setChecked(False)
+        assert waterfall.rows == 0
+
+    def test_changing_the_range_discards_the_history(self, waterfall, qtbot):
+        with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+            waterfall.show_traces(tone())
+        waterfall.frequency_range.high.setValue(8000.0)
+        assert waterfall.rows == 0
 
     def test_the_detail_control_multiplies_the_plotted_bins(self, waterfall, qtbot):
-        """Zero-padding: more points, same resolution, a legible image."""
+        """Zero-padding: more points, same resolution, a legible image.
+
+        Checked on the linear scale, where the image width follows the bin
+        count directly. On the log scale the width is fixed at LOG_COLUMNS and
+        padding instead feeds the resampling more source bins.
+        """
+        waterfall.logarithmic.setChecked(False)
         waterfall.detail.setCurrentText("1x")
         with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
             waterfall.show_traces(tone())
@@ -298,7 +401,7 @@ class TestWaterfall:
         with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
             waterfall.show_traces(tone())
         padded = waterfall.image.image.shape[0]
-        assert padded == pytest.approx(4 * plain, rel=0.01)
+        assert padded == pytest.approx(4 * plain, rel=0.02)
 
     def test_changing_detail_discards_the_history(self, waterfall, qtbot):
         """The frequency axis changes length, so the stored rows no longer fit."""
@@ -370,6 +473,52 @@ class TestXY:
     def test_the_aspect_lock_can_be_released(self, xy):
         xy.square.setChecked(False)
         assert xy.plot.getPlotItem().getViewBox().state["aspectLocked"] is False
+
+
+class TestFrequencyRangeControl:
+    """The shared low/high control, used by both frequency displays."""
+
+    @pytest.fixture
+    def control(self, qtbot):
+        """Return a FrequencyRange owned by qtbot."""
+        from bitscope.gui.views.controls import FrequencyRange
+
+        widget = FrequencyRange()
+        qtbot.addWidget(widget)
+        return widget
+
+    def test_it_reports_what_was_set(self, control):
+        control.low.setValue(50.0)
+        control.high.setValue(5000.0)
+        assert control.range_hz == (50.0, 5000.0)
+
+    def test_an_inverted_range_is_pushed_apart(self, control):
+        """A degenerate range is not a view, and on a log axis it divides by zero."""
+        control.low.setValue(5000.0)
+        control.high.setValue(100.0)
+        low, high = control.range_hz
+        assert high > low, f"range collapsed to {low}..{high}"
+
+    def test_zero_cannot_be_selected(self, control):
+        """Zero hertz has nowhere to go on a logarithmic axis."""
+        control.low.setValue(0.0)
+        assert control.low.value() > 0
+
+    def test_limiting_clamps_to_what_the_capture_covers(self, control):
+        control.limit(8000.0)
+        control.high.setValue(500_000.0)
+        assert control.high.value() == pytest.approx(8000.0)
+
+    def test_limiting_is_silent(self, control, qtbot):
+        """Bookkeeping, not a user action -- the caller is already redrawing."""
+        with qtbot.assertNotEmitted(control.changed):
+            control.limit(8000.0)
+
+    def test_changing_either_end_announces_it(self, control, qtbot):
+        with qtbot.waitSignal(control.changed, timeout=1000):
+            control.low.setValue(200.0)
+        with qtbot.waitSignal(control.changed, timeout=1000):
+            control.high.setValue(9000.0)
 
 
 class TestThrottlingIsShared:

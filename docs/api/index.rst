@@ -15,6 +15,8 @@ and is deliberately not importable from the driver.
    analysis.psd
    analysis.PersistenceAccumulator
    analysis.WaterfallBuffer
+   analysis.detrend
+   analysis.log_resample
    scope.Trace
    scope.TraceSet
 

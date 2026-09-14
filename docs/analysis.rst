@@ -105,6 +105,29 @@ however finely the space between bins is drawn, and there is a test asserting
 exactly that. What it buys is a legible curve instead of a blocky one, which is
 what a spectrum analyser's display has always done.
 
+Putting a spectrum on a logarithmic axis
+----------------------------------------
+
+An FFT produces bins evenly spaced in frequency. Drawing those columns against
+a logarithmic axis without resampling places every one of them wrongly --- the
+same error as rendering a spectrogram with ``imshow`` on a log axis, which looks
+entirely plausible and is not. A *line* plot is safe, because each point carries
+its own x; an **image** is not, because its columns are uniform by construction.
+
+:func:`~bitscope.analysis.log_resample` therefore resamples a linear spectrum
+onto log-spaced columns, which is what the waterfall draws. Two regimes meet in
+one grid:
+
+- **Low** in the band the grid is finer than the bins, so cells fall between
+  bins and are filled by interpolation.
+- **High** in the band many bins fall in one cell, so the cell takes their
+  **maximum** rather than their mean.
+
+The maximum matters. Averaging would bury a narrow line among its quiet
+neighbours, which is the one thing a spectrum display must not do; taking the
+peak is what a spectrum analyser's peak-hold detector does. Measured: a −20 dB
+tone at 50 kHz, where roughly forty bins share a cell, survives at −20 dB.
+
 Frequency and shape
 -------------------
 

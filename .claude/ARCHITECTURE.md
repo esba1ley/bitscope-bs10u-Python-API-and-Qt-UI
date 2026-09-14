@@ -808,3 +808,23 @@ the span. `spectrum(pad=N)` zero-pads to interpolate between bins for a legible
 display; it cannot separate two tones closer than one bin, and a test asserts
 that it does not appear to.
 
+### A logarithmic waterfall needs resampled columns
+
+The spectrum view is a *line* plot, so a log axis is free: each point carries
+its own x. The waterfall is an **image**, whose columns are uniform by
+construction, so linearly spaced FFT bins drawn against a log axis land in the
+wrong places --- plausibly, which is what makes it dangerous. The columns are
+therefore resampled onto a log grid by `analysis.log_resample`, with
+**peak-hold** where the grid is coarser than the bins (a -20 dB tone sharing a
+cell with forty quiet neighbours survives at -20 dB; averaging would bury it)
+and interpolation where it is finer.
+
+A consequence worth knowing: the log grid is defined by the selected frequency
+range rather than by the transform's length, so a change of timebase leaves the
+history comparable and the waterfall keeps it. On the linear scale the columns
+*are* the FFT's bins, so a change of duration --- not of sample count, since bin
+spacing is 1/duration --- still invalidates them.
+
+Both frequency displays share `views/controls.FrequencyRange`, whose spin boxes
+step adaptively because a fixed step across five decades is unusable.
+

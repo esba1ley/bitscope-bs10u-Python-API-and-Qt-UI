@@ -18,6 +18,7 @@ from bitscope.analysis import (
     estimate_frequency,
     fit_sinusoid,
     harmonics,
+    log_resample,
     psd,
     spectrum,
     window_of,
@@ -34,6 +35,67 @@ def sine(frequency=TONE, amplitude=1.65, offset=1.65, n=4000, rate=RATE, phase=0
 
 
 # -- windows --------------------------------------------------------------
+
+
+class TestLogResample:
+    """Putting linear FFT bins onto a logarithmic grid."""
+
+    @staticmethod
+    def _spectrum(frequency=1000.0, extra=None):
+        t = np.arange(6000) / 300_000.0
+        values = np.sin(2 * np.pi * frequency * t)
+        if extra:
+            values = values + 0.1 * np.sin(2 * np.pi * extra * t)
+        return spectrum(values, 300_000.0)
+
+    def test_the_grid_is_logarithmically_spaced(self):
+        frequencies, levels = self._spectrum()
+        grid, _row = log_resample(frequencies, levels, 20.0, 20_000.0, columns=100)
+        ratios = grid[1:] / grid[:-1]
+        assert np.allclose(ratios, ratios[0]), "a log grid has a constant ratio"
+
+    def test_the_output_is_the_width_asked_for(self):
+        frequencies, levels = self._spectrum()
+        grid, row = log_resample(frequencies, levels, 20.0, 20_000.0, columns=321)
+        assert len(grid) == len(row) == 321
+
+    def test_a_tone_lands_in_the_right_cell(self):
+        frequencies, levels = self._spectrum(frequency=1000.0)
+        grid, row = log_resample(frequencies, levels, 20.0, 100_000.0, columns=400)
+        assert grid[row.argmax()] == pytest.approx(1000.0, rel=0.02)
+
+    def test_peak_hold_keeps_a_narrow_line_where_the_grid_is_coarse(self):
+        """Averaging would bury it, which is the one thing a spectrum must not do.
+
+        High in the band many bins fall in one cell. A -20 dB tone there has to
+        survive at -20 dB, not be diluted by its quiet neighbours.
+        """
+        frequencies, levels = self._spectrum(frequency=1000.0, extra=50_000.0)
+        grid, row = log_resample(frequencies, levels, 20.0, 140_000.0, columns=400)
+        near = (grid > 45_000) & (grid < 55_000)
+        assert row[near].max() == pytest.approx(-20.0, abs=1.0)
+
+    def test_cells_between_bins_are_interpolated_not_left_empty(self):
+        """Low in the band the grid is finer than the bins."""
+        frequencies, levels = self._spectrum()
+        _grid, row = log_resample(frequencies, levels, 20.0, 20_000.0, columns=2000)
+        assert np.isfinite(row).all(), "an unfilled cell would render as a hole"
+
+    def test_an_inverted_or_zero_range_is_refused(self):
+        frequencies, levels = self._spectrum()
+        with pytest.raises(ValueError, match="need 0 < low_hz < high_hz"):
+            log_resample(frequencies, levels, 0.0, 1000.0)
+        with pytest.raises(ValueError, match="need 0 < low_hz < high_hz"):
+            log_resample(frequencies, levels, 5000.0, 1000.0)
+
+    def test_mismatched_inputs_are_refused(self):
+        with pytest.raises(ValueError, match="frequencies and"):
+            log_resample([1.0, 2.0, 3.0], [1.0, 2.0], 1.0, 10.0)
+
+    def test_a_zero_width_output_is_refused(self):
+        frequencies, levels = self._spectrum()
+        with pytest.raises(ValueError, match="columns must be at least 1"):
+            log_resample(frequencies, levels, 20.0, 20_000.0, columns=0)
 
 
 class TestZeroPadding:

@@ -22,6 +22,14 @@ bitscope.gui.views
    :members:
    :show-inheritance:
 
+.. automodule:: bitscope.gui.views.axes
+   :members:
+   :show-inheritance:
+
+.. automodule:: bitscope.gui.views.controls
+   :members:
+   :show-inheritance:
+
 .. automodule:: bitscope.gui.views.scope
    :members:
    :show-inheritance:

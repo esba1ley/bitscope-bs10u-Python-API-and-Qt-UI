@@ -100,6 +100,74 @@ def detrend(samples, method: str = "constant") -> np.ndarray:
     raise ValueError(f"unknown detrend {method!r}; expected one of {DETRENDS}")
 
 
+def log_resample(frequencies, levels, low_hz: float, high_hz: float, columns: int = 512):
+    r"""Resample a linear spectrum onto a logarithmically spaced grid.
+
+    An FFT produces bins evenly spaced in frequency. Drawing those columns
+    against a logarithmic axis without resampling places every one of them
+    wrongly --- the same error as rendering a spectrogram with ``imshow`` on a
+    log axis, which looks entirely plausible and is not. A rolling display that
+    wants a log frequency axis therefore has to be given log-spaced columns.
+
+    Two regimes meet in one grid, and each needs different treatment:
+
+    **Below** the crossover the log grid is finer than the bins, so cells fall
+    between bins and are filled by interpolation. **Above** it the grid is
+    coarser and many bins fall in one cell, so the cell takes their **maximum**
+    rather than their mean. Averaging would bury a narrow peak among its
+    neighbours, which is exactly the thing a spectrum display exists to show;
+    taking the maximum is what a spectrum analyser's peak-hold detector does.
+
+    Parameters
+    ----------
+    frequencies : array_like
+        Bin frequencies, ascending, as returned by :func:`spectrum`.
+    levels : array_like
+        One value per bin, typically in dB.
+    low_hz, high_hz : float
+        Range to cover. Both must be positive --- zero has no place on a
+        logarithmic axis --- and *low_hz* must be below *high_hz*.
+    columns : int
+        Output width.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        ``(grid_hz, resampled)``, both of length *columns*. ``grid_hz`` holds
+        the geometric centres of the cells.
+
+    Raises
+    ------
+    ValueError
+        If the range is not positive and increasing, or *columns* is below one.
+    """
+    bins = np.asarray(frequencies, dtype=float)
+    values = np.asarray(levels, dtype=float)
+    if bins.size != values.size:
+        raise ValueError(f"got {bins.size} frequencies and {values.size} levels")
+    if not 0 < low_hz < high_hz:
+        raise ValueError(f"need 0 < low_hz < high_hz, got {low_hz}..{high_hz}")
+    if columns < 1:
+        raise ValueError(f"columns must be at least 1, got {columns}")
+
+    edges = np.geomspace(low_hz, high_hz, columns + 1)
+    centres = np.sqrt(edges[:-1] * edges[1:])
+    out = np.full(columns, -np.inf)
+
+    # Peak-hold: every bin lands in exactly one cell, and the cell keeps the
+    # largest thing that landed in it.
+    inside = (bins >= edges[0]) & (bins <= edges[-1])
+    if inside.any():
+        cell = np.clip(np.searchsorted(edges, bins[inside], side="right") - 1, 0, columns - 1)
+        np.maximum.at(out, cell, values[inside])
+
+    # Cells no bin reached are between bins, so interpolate them.
+    empty = np.isneginf(out)
+    if empty.any():
+        out[empty] = np.interp(centres[empty], bins, values)
+    return centres, out
+
+
 def window_of(name: str, length: int) -> np.ndarray:
     """Return a window of the given name and length.
 
