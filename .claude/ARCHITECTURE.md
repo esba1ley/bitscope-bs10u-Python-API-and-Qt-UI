@@ -789,3 +789,22 @@ anything positioned by raw frequency must be converted first. And
 unfilled rows as `-inf` at the top, so a view that wants newest-first must flip
 it and size its rectangle by `depth`, not by the filled row count.
 
+### Frequency analysis: baseline and resolution
+
+Every frequency-domain function removes the record's mean by default
+(`baseline="constant"`); `psd` does it per Welch segment. Measured on a real
+capture, omitting it puts DC at 0 dB and the first bin at -6 dB, against -94 and
+-91 dB with it --- the bias is not merely a spike in bin zero, it leaks through
+the window into the neighbouring bins.
+
+`baseline="linear"` is available and is usually **wrong** for this instrument.
+A straight line fitted to a sinusoid has a non-zero slope because it is fitting
+the waveform rather than a trend; subtracting it injects a ramp. On a coherently
+sampled 1 kHz sine the first five bins went from -147 dB to -61 dB. It wins only
+when a baseline genuinely wanders.
+
+Resolution is **1/duration** and nothing else changes it. The sample count sets
+the span. `spectrum(pad=N)` zero-pads to interpolate between bins for a legible
+display; it cannot separate two tones closer than one bin, and a test asserts
+that it does not appear to.
+

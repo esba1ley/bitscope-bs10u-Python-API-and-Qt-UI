@@ -44,6 +44,67 @@ readable where a single FFT is too ragged to judge.
    resolution --- which is why its higher harmonics merge into the skirt of the
    fundamental. Neither is better; they answer different questions.
 
+Removing the baseline
+---------------------
+
+Every frequency-domain function here removes the record's **mean** before
+transforming, and does so by default. A bias is not a signal, but an FFT cannot
+tell the difference: multiplied by the analysis window it becomes energy spread
+across the low-frequency bins, not just bin zero, so dropping the DC bin
+afterwards removes the spike and leaves the skirt.
+
+On this instrument the effect is large. The generator is unipolar and the front
+end has an offset, so a capture sits around 1.65 V. Measured on a real capture:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 20 20
+
+   * - ``baseline``
+     - DC bin
+     - First bin
+   * - ``"none"``
+     - 0.0 dB
+     - −6.0 dB
+   * - ``"constant"`` (default)
+     - −94 dB
+     - −91 dB
+
+:func:`~bitscope.analysis.psd` removes the mean from **each Welch segment**
+rather than once over the record, which is what makes it robust to a baseline
+that wanders slowly compared with a segment.
+
+.. warning::
+
+   ``baseline="linear"`` --- what MATLAB's ``detrend`` does by default --- is
+   usually the *wrong* choice here, and the penalty is large. A straight line
+   fitted to a sinusoid generally has a non-zero slope, because it is fitting
+   the waveform rather than a trend. Subtracting it injects a ramp that was
+   never there, and a ramp is broadband low-frequency energy.
+
+   Measured on a coherently sampled 1 kHz sine, the fitted slope came to
+   −79 mV across the record and the first five bins went from **−147 dB** with
+   ``"constant"`` to **−61 dB** with ``"linear"``. The damage is worst exactly
+   where the result was otherwise best.
+
+   It is offered because it genuinely wins when the baseline wanders --- a
+   thermal drift across a long capture. For anything periodic, leave it alone.
+
+Resolution, and what cannot buy it
+----------------------------------
+
+Frequency resolution is **1/duration**. It depends on how long the capture
+lasts and on nothing else --- not on the sample count, which sets the span
+instead. A 5 ms window gives 200 Hz bins whatever the sample rate; to resolve
+finer, capture for longer.
+
+:func:`~bitscope.analysis.spectrum` takes a ``pad`` factor that zero-pads the
+record, giving that many times as many points. It **interpolates between bins
+and adds no resolution**: two tones closer together than one bin stay one peak
+however finely the space between bins is drawn, and there is a test asserting
+exactly that. What it buys is a legible curve instead of a blocky one, which is
+what a spectrum analyser's display has always done.
+
 Frequency and shape
 -------------------
 

@@ -14,6 +14,7 @@ from bitscope.analysis import (
     WINDOWS,
     PersistenceAccumulator,
     WaterfallBuffer,
+    detrend,
     estimate_frequency,
     fit_sinusoid,
     harmonics,
@@ -33,6 +34,143 @@ def sine(frequency=TONE, amplitude=1.65, offset=1.65, n=4000, rate=RATE, phase=0
 
 
 # -- windows --------------------------------------------------------------
+
+
+class TestZeroPadding:
+    """Padding interpolates between bins; it does not create resolution."""
+
+    def test_padding_multiplies_the_number_of_points(self):
+        _t, values = sine()
+        plain, _ = spectrum(values, RATE)
+        padded, _ = spectrum(values, RATE, pad=4)
+        assert len(padded) == pytest.approx(4 * len(plain), rel=0.01)
+
+    def test_padding_preserves_the_amplitude(self):
+        """An interpolated display must not change what it displays."""
+        _t, values = sine(amplitude=1.0, offset=0.0)
+        _f, plain = spectrum(values, RATE, reference=1.0)
+        _f, padded = spectrum(values, RATE, reference=1.0, pad=4)
+        assert padded.max() == pytest.approx(plain.max(), abs=0.1)
+
+    def test_padding_preserves_the_peak_frequency(self):
+        _t, values = sine(frequency=3000.0)
+        frequencies, levels = spectrum(values, RATE, pad=8)
+        assert frequencies[levels.argmax()] == pytest.approx(3000.0, rel=0.01)
+
+    def test_padding_does_not_separate_two_close_tones(self):
+        """The honest limit: resolution is 1/duration whatever the padding.
+
+        Two tones closer together than one bin stay one peak no matter how
+        finely the space between bins is interpolated.
+        """
+        t = np.arange(4000) / RATE
+        spacing = RATE / 4000  # exactly one bin apart is resolvable; a third is not
+        close = np.sin(2 * np.pi * 5000.0 * t) + np.sin(2 * np.pi * (5000.0 + spacing / 3) * t)
+        frequencies, levels = spectrum(close, RATE, pad=8)
+        near = (frequencies > 4000) & (frequencies < 6000)
+        peaks = sum(
+            1
+            for i in range(1, near.sum() - 1)
+            if levels[near][i] > levels[near][i - 1]
+            and levels[near][i] > levels[near][i + 1]
+            and levels[near][i] > -20
+        )
+        assert peaks == 1, f"padding appeared to resolve {peaks} peaks; it cannot"
+
+    def test_a_pad_below_one_is_refused(self):
+        _t, values = sine()
+        with pytest.raises(ValueError, match="pad must be at least 1"):
+            spectrum(values, RATE, pad=0)
+
+
+class TestDetrend:
+    """Baseline removal, and why the default is what it is."""
+
+    def test_constant_removes_the_mean(self):
+        values = np.array([1.0, 2.0, 3.0, 4.0]) + 100.0
+        assert detrend(values, "constant").mean() == pytest.approx(0.0)
+
+    def test_linear_removes_a_ramp(self):
+        ramp = np.linspace(0.0, 10.0, 100)
+        assert np.allclose(detrend(ramp, "linear"), 0.0, atol=1e-9)
+
+    def test_constant_does_not_remove_a_ramp(self):
+        ramp = np.linspace(0.0, 10.0, 100)
+        assert np.ptp(detrend(ramp, "constant")) == pytest.approx(10.0)
+
+    def test_none_leaves_the_record_alone(self):
+        values = np.array([1.0, 2.0, 3.0]) + 50.0
+        assert np.allclose(detrend(values, "none"), values)
+
+    def test_an_unknown_method_is_refused_by_name(self):
+        with pytest.raises(ValueError, match="unknown detrend"):
+            detrend([1.0, 2.0], "quadratic")
+
+    def test_the_default_is_mean_removal(self):
+        values = np.array([1.0, 2.0, 3.0]) + 7.0
+        assert np.allclose(detrend(values), detrend(values, "constant"))
+
+    def test_removing_the_bias_is_what_keeps_dc_out_of_the_way(self):
+        """Without it a 1.65 V offset puts DC at 0 dB and its neighbour at -6."""
+        _t, values = sine(offset=1.65, amplitude=1.65)
+        _f, kept = spectrum(values, RATE, baseline="none")
+        _f, removed = spectrum(values, RATE, baseline="constant")
+        assert kept[0] == pytest.approx(0.0, abs=0.1), "DC should dominate untreated"
+        assert removed[0] < -40, f"DC still at {removed[0]:.1f} dB after detrending"
+
+    def test_linear_detrending_is_wrong_for_an_oscillating_signal(self):
+        """Measured, and the reason "constant" is the default rather than MATLAB's.
+
+        A straight line fitted to a sinusoid generally has a non-zero slope ---
+        it is fitting the waveform, not a trend --- so subtracting it injects a
+        ramp that was never there, and a ramp is broadband low-frequency
+        energy. The damage is worst exactly where the result was best: on a
+        coherently sampled tone, whose floor is otherwise excellent.
+        """
+        _t, values = sine(offset=1.65, amplitude=1.65)  # exactly 40 cycles
+        _f, constant = spectrum(values, RATE, baseline="constant")
+        _f, linear = spectrum(values, RATE, baseline="linear")
+        assert linear[1:6].mean() > constant[1:6].mean() + 40, (
+            f"constant {constant[1:6].mean():.0f} dB, linear {linear[1:6].mean():.0f} dB; "
+            "linear should visibly wreck the low-frequency floor here"
+        )
+
+    def test_a_line_fitted_to_a_sinusoid_has_a_slope_at_all(self):
+        """The premise of the warning above, stated as its own fact."""
+        _t, values = sine(offset=1.65, amplitude=1.65)
+        index = np.arange(len(values), dtype=float)
+        slope, _intercept = np.polyfit(index, values, 1)
+        assert abs(slope * len(values)) > 0.01, "expected a spurious fitted trend"
+
+    def test_linear_detrending_wins_when_the_drift_is_real(self):
+        """Which is why it is offered at all."""
+        _t, values = sine(offset=1.65, amplitude=1.65)
+        drifting = values + np.linspace(0.0, 0.3, len(values))
+        _f, constant = spectrum(drifting, RATE, baseline="constant")
+        _f, linear = spectrum(drifting, RATE, baseline="linear")
+        assert linear[1:6].mean() < constant[1:6].mean()
+
+
+@pytest.mark.parametrize("function", ["spectrum", "psd", "estimate_frequency"])
+def test_every_frequency_function_removes_the_bias_by_default(function):
+    """A bias must not reach any transform; the default says so for all of them."""
+    import inspect
+
+    from bitscope import analysis
+
+    assert (
+        inspect.signature(getattr(analysis, function)).parameters["baseline"].default
+        == "constant"
+    )
+
+
+def test_psd_detrends_each_segment_not_the_record():
+    """Welch's robustness to a wandering baseline depends on it being per segment."""
+    t, values = sine(n=8192)
+    wandering = values + 0.5 * np.sin(2 * np.pi * 3.0 * t)  # slow, sub-segment
+    _f, flat = psd(values, RATE, segment=1024)
+    _f, drifting = psd(wandering, RATE, segment=1024)
+    assert drifting[1:6].mean() == pytest.approx(flat[1:6].mean(), abs=15)
 
 
 @pytest.mark.parametrize("name", WINDOWS)

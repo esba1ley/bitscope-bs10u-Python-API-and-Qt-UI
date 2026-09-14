@@ -52,10 +52,30 @@ offered rather than one being chosen, because they answer different questions
 --- see :doc:`analysis`. DC is dropped: the generator is unipolar and the front
 end has an offset, so bin zero towers over everything.
 
+.. figure:: _static/gui_m4_spectrum.png
+   :alt: The spectrum dock showing a 3 kHz tone and its harmonics
+   :width: 100%
+
+   The spectrum, with the log frequency axis labelled only at powers of ten and
+   the peak marker on the fundamental. The intermediate ticks are still drawn,
+   unlabelled --- they are what makes a log axis read as logarithmic.
+
 **Waterfall** stacks one spectrum per capture, newest at the top, and shows what
 a single spectrum cannot: whether a peak is steady, drifting or intermittent.
-The span control matters more than it looks --- a few-kilohertz tone inside a
-300 kHz Nyquist is one pixel wide at full span.
+Two of its controls matter more than they look. **Span** limits the frequency
+axis, because a few-kilohertz tone inside a 300 kHz Nyquist is one pixel wide at
+full span. **Detail** zero-pads the transform, which interpolates between bins.
+
+.. note::
+
+   Detail does not add resolution. Frequency resolution is **1/duration** ---
+   a 5 ms window gives 200 Hz bins, so a 10 kHz span holds only 50 real bins
+   however many samples are taken. To resolve finer, lengthen the capture
+   window; Detail only stops the result looking blocky.
+
+   There is a trade-off in the timebase, and it is unavoidable rather than a
+   shortcoming: a long window gives a fine spectrum and an unreadably dense
+   time-domain trace, and a short one does the reverse.
 
 **X/Y** plots channel A against channel B with time eliminated, which makes the
 *relationship* between them visible: a straight line means they are in phase, an

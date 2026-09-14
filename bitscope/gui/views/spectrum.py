@@ -20,6 +20,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QWidget
 
 from bitscope.analysis import estimate_frequency, psd, spectrum
+from bitscope.gui.views.axes import DecadeLogAxis
 from bitscope.gui.views.base import CHANNEL_COLOURS, DEFAULT_REFRESH_HZ, ThrottledView
 
 if TYPE_CHECKING:
@@ -69,7 +70,7 @@ class SpectrumView(ThrottledView):
         bar = QWidget()
         bar.setLayout(controls)
 
-        self.plot = pg.PlotWidget()
+        self.plot = pg.PlotWidget(axisItems={"bottom": DecadeLogAxis(orientation="bottom")})
         self.plot.setBackground(None)
         self.plot.showGrid(x=True, y=True, alpha=0.3)
         self.plot.setLabel("left", "dB relative to peak")
@@ -129,8 +130,9 @@ class SpectrumView(ThrottledView):
         else:
             frequencies, levels = spectrum(trace.volts, rate)
 
-        # Drop DC. The generator is unipolar and the front end has an offset,
-        # so bin zero towers over everything and a log axis cannot place it.
+        # Drop bin zero. The transform already removes the mean, so DC is no
+        # longer the towering spike it would otherwise be -- but zero hertz
+        # still has nowhere to go on a logarithmic axis.
         frequencies, levels = frequencies[1:], levels[1:]
         self._curve.setPen(pg.mkPen(CHANNEL_COLOURS.get(name, "#888888"), width=1))
         self._curve.setData(frequencies, np.maximum(levels, FLOOR_DB))

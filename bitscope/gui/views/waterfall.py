@@ -44,6 +44,12 @@ SPANS: tuple[tuple[str, float | None], ...] = (
     ("1 kHz", 1e3),
 )
 
+#: Zero-padding factors offered as "Detail". Padding interpolates between
+#: bins; it does not add resolution, which is fixed at 1/duration by the
+#: capture window. At a 5 ms window a 10 kHz span holds only 50 real bins, so
+#: without this the image is visibly blocky.
+DETAILS = (1, 2, 4, 8)
+
 #: Colour maps offered. ``inferno`` and ``magma`` are perceptually uniform, so
 #: equal steps in level look like equal steps in brightness --- which a
 #: rainbow map emphatically does not deliver.
@@ -80,6 +86,15 @@ class WaterfallView(ThrottledView):
             self.span.addItem(label)
         self.span.setCurrentIndex(4)  # 10 kHz: the audio band and a bit over
         self.span.currentIndexChanged.connect(self._apply_span)
+        self.detail = QComboBox()
+        for factor in DETAILS:
+            self.detail.addItem(f"{factor}x")
+        self.detail.setCurrentIndex(2)  # 4x: smooth without being slow
+        self.detail.setToolTip(
+            "Interpolate between frequency bins. Real resolution comes from a "
+            "longer capture window, not from this."
+        )
+        self.detail.currentIndexChanged.connect(self.clear)
         self.colour_map = QComboBox()
         self.colour_map.addItems(COLOUR_MAPS)
         self.colour_map.currentTextChanged.connect(self._apply_colour_map)
@@ -93,6 +108,8 @@ class WaterfallView(ThrottledView):
         controls.addWidget(self.depth)
         controls.addWidget(QLabel("Span"))
         controls.addWidget(self.span)
+        controls.addWidget(QLabel("Detail"))
+        controls.addWidget(self.detail)
         controls.addWidget(QLabel("Colours"))
         controls.addWidget(self.colour_map)
         controls.addStretch(1)
@@ -137,8 +154,10 @@ class WaterfallView(ThrottledView):
             return
 
         trace = traces[name]
-        frequencies, levels = spectrum(trace.volts, trace.sample_rate_hz)
-        levels = levels[1:]  # drop DC, as the spectrum view does
+        frequencies, levels = spectrum(
+            trace.volts, trace.sample_rate_hz, pad=DETAILS[self.detail.currentIndex()]
+        )
+        levels = levels[1:]  # drop bin zero, as the spectrum view does
 
         # A change in sample count or rate changes the frequency axis, so the
         # rows already stored describe different frequencies. Start over rather

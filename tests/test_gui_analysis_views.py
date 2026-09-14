@@ -166,6 +166,40 @@ class TestSpectrum:
         assert spectrum.peak.text() == "--"
 
 
+class TestDecadeAxis:
+    """Only powers of ten are labelled on the log frequency axis."""
+
+    @staticmethod
+    def _axis(spectrum):
+        return spectrum.plot.getPlotItem().getAxis("bottom")
+
+    def test_only_decades_carry_labels(self, spectrum):
+        axis = self._axis(spectrum)
+        (major_spacing, decades), (minor_spacing, minors) = axis.tickValues(2.0, 5.0, 600)
+        assert decades == [2.0, 3.0, 4.0, 5.0]
+        assert axis.tickStrings(decades, 1, major_spacing) == [
+            "10\u00b2",
+            "10\u00b3",
+            "10\u2074",
+            "10\u2075",
+        ]
+        assert set(axis.tickStrings(minors, 1, minor_spacing)) == {""}
+
+    def test_the_intermediate_ticks_are_still_drawn(self, spectrum):
+        """Unlabelled, but present --- they are what makes a log axis legible."""
+        _major, (_spacing, minors) = self._axis(spectrum).tickValues(2.0, 3.0, 600)
+        assert len(minors) == 8, "expected 2..9 between each pair of decades"
+
+    def test_a_negative_exponent_is_rendered(self, spectrum):
+        axis = self._axis(spectrum)
+        assert axis.tickStrings([-1.0], 1, 1.0) == ["10\u207b\u00b9"]
+
+    def test_the_spectrum_uses_it(self, spectrum):
+        from bitscope.gui.views.axes import DecadeLogAxis
+
+        assert isinstance(self._axis(spectrum), DecadeLogAxis)
+
+
 class TestWaterfall:
     """Spectra stacked over time."""
 
@@ -253,6 +287,25 @@ class TestWaterfall:
             waterfall.show_traces(tone(n=2000, span_s=1e-2))
         x, _y = waterfall.plot.getPlotItem().getViewBox().viewRange()
         assert x[1] <= 100e3 + 1
+
+    def test_the_detail_control_multiplies_the_plotted_bins(self, waterfall, qtbot):
+        """Zero-padding: more points, same resolution, a legible image."""
+        waterfall.detail.setCurrentText("1x")
+        with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+            waterfall.show_traces(tone())
+        plain = waterfall.image.image.shape[0]
+        waterfall.detail.setCurrentText("4x")
+        with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+            waterfall.show_traces(tone())
+        padded = waterfall.image.image.shape[0]
+        assert padded == pytest.approx(4 * plain, rel=0.01)
+
+    def test_changing_detail_discards_the_history(self, waterfall, qtbot):
+        """The frequency axis changes length, so the stored rows no longer fit."""
+        with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+            waterfall.show_traces(tone())
+        waterfall.detail.setCurrentText("8x")
+        assert waterfall.rows == 0
 
     def test_clearing_empties_it(self, waterfall, qtbot):
         with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
