@@ -16,6 +16,7 @@ from bitscope.analysis import (
     WaterfallBuffer,
     detrend,
     estimate_frequency,
+    estimate_frequency_crossings,
     fit_sinusoid,
     harmonics,
     log_resample,
@@ -32,6 +33,18 @@ def sine(frequency=TONE, amplitude=1.65, offset=1.65, n=4000, rate=RATE, phase=0
     """Build a clean sinusoid with known parameters."""
     t = np.arange(n) / rate
     return t, offset + amplitude * np.sin(2 * np.pi * frequency * t + phase)
+
+
+def square(frequency=TONE, amplitude=2.5, offset=2.5, n=4000, rate=RATE, phase=0.0):
+    """Build a clean square wave with known parameters.
+
+    Deliberately ideal-edged, which is what the instrument actually sees: a
+    100 MHz front end sampled at a few hundred kSa/s puts the whole transition
+    between two samples.
+    """
+    t = np.arange(n) / rate
+    wave = np.where(np.sin(2 * np.pi * frequency * t + phase) >= 0.0, 1.0, -1.0)
+    return t, offset + amplitude * wave
 
 
 # -- windows --------------------------------------------------------------
@@ -359,6 +372,65 @@ def test_silence_yields_no_frequency_rather_than_nonsense():
 
 def test_a_record_too_short_yields_no_frequency():
     assert estimate_frequency([1.0, 2.0], RATE) == 0.0
+
+
+# -- frequency estimation from zero crossings -----------------------------
+
+BIN_SPACING = RATE / 4000  # 25 Hz
+
+
+def test_the_fft_estimator_is_biased_by_where_a_tone_sits_within_a_bin():
+    """Why a second estimator has to exist.
+
+    Parabolic interpolation of an FFT peak is not merely imprecise, it is
+    *biased*, and the bias depends on the fractional bin position. Repeating
+    the capture cannot average it away, so it lands whole in any constant
+    derived from it.
+    """
+    centred = 40 * BIN_SPACING
+    off_centre = 40.3 * BIN_SPACING
+    _, on_bin = sine(frequency=centred)
+    _, off_bin = sine(frequency=off_centre)
+    assert abs(estimate_frequency(on_bin, RATE) / centred - 1) < 10e-6
+    assert abs(estimate_frequency(off_bin, RATE) / off_centre - 1) > 100e-6
+
+
+@pytest.mark.parametrize("fraction", [0.0, 0.1, 0.3, 0.5, 0.7, 0.9])
+def test_crossings_estimate_a_sine_anywhere_within_a_bin(fraction):
+    """The property the FFT estimator lacks: no dependence on bin position."""
+    frequency = (40 + fraction) * BIN_SPACING
+    _, values = sine(frequency=frequency)
+    assert estimate_frequency_crossings(values, RATE) == pytest.approx(frequency, rel=50e-6)
+
+
+@pytest.mark.parametrize("fraction", [0.0, 0.3, 0.7])
+def test_crossings_estimate_an_ideal_square_wave(fraction):
+    """Looser than the sine, because an ideal edge carries no slope to interpolate.
+
+    The crossing instant is only known to within the sample interval, so
+    accuracy comes from fitting many crossings rather than from any one.
+    """
+    frequency = (40 + fraction) * BIN_SPACING
+    _, values = square(frequency=frequency)
+    assert estimate_frequency_crossings(values, RATE) == pytest.approx(frequency, rel=200e-6)
+
+
+def test_crossings_ignore_a_dc_offset():
+    _, values = square(frequency=1007.5, offset=10.0)
+    assert estimate_frequency_crossings(values, RATE) == pytest.approx(1007.5, rel=200e-6)
+
+
+def test_a_record_without_crossings_yields_no_frequency():
+    assert estimate_frequency_crossings(np.full(1000, 2.5), RATE) == 0.0
+
+
+def test_a_record_with_only_one_crossing_yields_no_frequency():
+    _, values = square(frequency=10.0)  # a 100 ms period inside a 40 ms record
+    assert estimate_frequency_crossings(values, RATE) == 0.0
+
+
+def test_a_record_too_short_yields_no_crossing_frequency():
+    assert estimate_frequency_crossings([1.0, 2.0], RATE) == 0.0
 
 
 # -- sinusoid fitting -----------------------------------------------------

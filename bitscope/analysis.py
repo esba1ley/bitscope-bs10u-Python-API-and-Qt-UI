@@ -378,6 +378,67 @@ def estimate_frequency(
     return float((peak + offset) * sample_rate / len(centred))
 
 
+def estimate_frequency_crossings(samples, sample_rate: float) -> float:
+    """Estimate frequency from level crossings rather than from a spectral peak.
+
+    :func:`estimate_frequency` interpolates a parabola through an FFT peak,
+    which is *biased* by where the tone falls within a bin --- by up to a few
+    hundred ppm, in a direction that repeating the capture cannot average away
+    because it is not scatter. That is invisible in a live readout and fatal in
+    a calibration constant derived from it.
+
+    This estimator never forms a bin. It locates each rising crossing of the
+    record's mid-level to sub-sample resolution by linear interpolation, then
+    takes the period from a least-squares line through the crossing times
+    against their ordinal. Fitting every crossing rather than differencing the
+    first and last is what makes it usable on a square wave: an ideal edge
+    carries no slope to interpolate, so each crossing is known only to within a
+    sample, and only averaging recovers the accuracy. A constant interpolation
+    offset --- which a square wave at an exact submultiple of the sample rate
+    produces --- cancels out of a slope entirely.
+
+    Prefer this for a clean periodic single-frequency signal, which is what a
+    calibration reference is. Prefer :func:`estimate_frequency` for a noisy or
+    multi-tone record, where a spectral peak is the more robust idea.
+
+    Parameters
+    ----------
+    samples : array_like
+        Time-domain samples.
+    sample_rate : float
+        Samples per second.
+
+    Returns
+    -------
+    float
+        Frequency in hertz, or ``0.0`` if the record holds fewer than two
+        rising crossings to measure between.
+    """
+    values = np.asarray(samples, dtype=float)
+    if values.size < 4:
+        return 0.0
+
+    # Percentiles rather than min/max, so one noise excursion cannot shift the
+    # level that every crossing is then measured against.
+    low, high = np.percentile(values, (5.0, 95.0))
+    centred = values - 0.5 * (low + high)
+
+    rising = np.flatnonzero((centred[:-1] < 0.0) & (centred[1:] >= 0.0))
+    if rising.size < 2:
+        return 0.0
+
+    before = centred[rising]
+    # Strictly positive: the pair straddles the level by construction.
+    step = centred[rising + 1] - before
+    crossings = (rising - before / step) / sample_rate
+
+    ordinal = np.arange(crossings.size, dtype=float)
+    period = float(np.polyfit(ordinal, crossings, 1)[0])
+    if period <= 0.0:
+        return 0.0
+    return 1.0 / period
+
+
 def fit_sinusoid(samples, sample_rate: float, frequency: float):
     """Least-squares fit of a sinusoid of known frequency.
 

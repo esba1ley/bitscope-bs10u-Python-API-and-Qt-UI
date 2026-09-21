@@ -16,6 +16,13 @@ Time
     Every second traces back to an inherited 40 MHz primary clock. Apply a
     frequency you trust, measure it, and correct in the same way.
 
+    "A frequency you trust" is the whole difficulty. A stock Arduino crystal
+    is not one: the board used for this measurement ran **+615 ppm** fast,
+    which is an order of magnitude larger than the error being looked for.
+    Calibrate the source against the host's NTP-disciplined clock first ---
+    note that on macOS that means ``time.time()``, since ``time.monotonic()``
+    is ``mach_absolute_time()`` and carries no NTP correction at all.
+
 Usage::
 
     # Voltage: tie a known DC source to the channel, measure it with a DMM.
@@ -37,6 +44,7 @@ import sys
 import numpy as np
 
 from bitscope import Scope
+from bitscope.analysis import estimate_frequency_crossings
 
 
 def measure_dc(scope, channel, settle=3):
@@ -53,19 +61,26 @@ def measure_dc(scope, channel, settle=3):
     return float(np.mean(readings)), float(np.std(readings))
 
 
-def measure_frequency(scope, channel):
-    """Return the frequency the driver currently reports on a channel."""
-    trace = scope.capture(channels=(channel,), duration_s=20e-3, samples=4000, timeout_s=0.05)[
-        channel
-    ]
-    y = trace.volts - trace.volts.mean()
-    spectrum = np.abs(np.fft.rfft(y * np.hanning(len(y))))
-    peak = int(np.argmax(spectrum[1:]) + 1)
-    # Parabolic interpolation of the peak for sub-bin resolution.
-    if 1 <= peak < len(spectrum) - 1:
-        a, b, c = spectrum[peak - 1 : peak + 2]
-        peak = peak + 0.5 * (a - c) / (a - 2 * b + c)
-    return float(peak * trace.sample_rate_hz / len(y))
+def measure_frequency(scope, channel, repeats=15):
+    """Return the frequency the driver reports on a channel, and its spread.
+
+    Uses :func:`~bitscope.analysis.estimate_frequency_crossings` rather than an
+    FFT peak. A parabola through a spectral peak is biased by where the tone
+    falls within a bin, by up to a few hundred ppm, and that bias would land
+    whole in the constant this script exists to produce. Crossings have no bin
+    to be biased by; what is left is scatter, which is why this averages.
+    """
+    readings = []
+    for _ in range(repeats):
+        trace = scope.capture(
+            channels=(channel,), duration_s=20e-3, samples=4000, timeout_s=0.05
+        )[channel]
+        estimate = estimate_frequency_crossings(trace.volts, trace.sample_rate_hz)
+        if estimate > 0.0:
+            readings.append(estimate)
+    if not readings:
+        return 0.0, 0.0
+    return float(np.mean(readings)), float(np.std(readings))
 
 
 def main(argv=None):
@@ -95,11 +110,10 @@ def main(argv=None):
                     f"(+/- {spread:.4f})   k = {applied / reported:.5f}"
                 )
             else:
-                reported = measure_frequency(scope, args.channel)
-                spread = 0.0
+                reported, spread = measure_frequency(scope, args.channel)
                 print(
-                    f"  applied {applied:9.2f} Hz  reported {reported:9.2f} Hz  "
-                    f"k = {applied / reported:.5f}"
+                    f"  applied {applied:9.3f} Hz  reported {reported:9.3f} Hz "
+                    f"(+/- {spread:.3f})  k = {applied / reported:.6f}"
                 )
             if reported == 0:
                 print("    reported zero; check the connection")
