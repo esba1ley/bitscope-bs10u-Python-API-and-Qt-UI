@@ -169,8 +169,13 @@ def test_capture_triggers_rather_than_timing_out(device, loopback, loopback_chan
 
 
 def test_the_trigger_lands_where_it_was_asked_to(device, loopback, loopback_channel):
+    """The reported index must match the requested position to within a sample.
+
+    The tolerance used to be sixteen samples, which hid an eight-sample error
+    in the reported index --- see JOURNAL C-24.
+    """
     result = _grab(device, loopback_channel, trigger_position=0.25)
-    assert result.trigger_index == pytest.approx(0.25 * len(result), abs=16)
+    assert result.trigger_index == pytest.approx(0.25 * len(result), abs=1)
 
 
 def test_a_signal_is_actually_present(device, loopback, loopback_channel):
@@ -617,6 +622,57 @@ def test_the_scope_reports_time_traceable_but_not_voltage(scope, loopback_channe
         scope.stop_generator()
     assert trace.seconds_are_absolute is True
     assert trace.volts_are_absolute is False
+
+
+def test_the_time_axis_zero_lands_on_the_triggering_edge(scope, loopback_channel):
+    """t=0 must be where the signal actually crosses the trigger level.
+
+    It was eight samples early, because the reported trigger index was
+    ``trace_intro`` and excluded the edge filter the device counts before
+    declaring a trigger. Nothing caught it: the tests compared the *reported*
+    index against the *requested* position with a tolerance wider than the
+    error, and never once looked at the waveform. JOURNAL C-24.
+
+    **A square wave is essential here, not incidental.** The first version of
+    this test used a sine and failed at +18.7 samples with the fix in place. A
+    slow sine crosses the trigger level at about 0.02 V per sample, so the
+    comparator threshold sitting ~0.36 V from the ADC's idea of the same
+    voltage --- which it does, while ``volts_are_absolute`` is ``False`` ---
+    turns into tens of samples of apparent timing error. A square edge is
+    vertical and immune to it. JOURNAL C-25.
+    """
+    import numpy as np
+
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    level = 1.65
+    scope.generate(1000.0, waveform=Waveform.SQUARE)
+    try:
+        trace = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=4e-3,
+            samples=2000,
+            volts=(-1.0, 4.5),
+            trigger_level_v=level,
+            trigger_position=0.25,
+            timeout_s=0.3,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert trace.cause is TraceStatus.Done, "no trigger; is the AWG jumpered?"
+    y, t = trace.volts, trace.seconds
+    side = np.sign(y - level)
+    rising = np.where((side[:-1] < 0) & (side[1:] >= 0))[0]
+    assert len(rising), "no rising crossing of the trigger level in the record"
+    frac = (level - y[rising]) / (y[rising + 1] - y[rising])
+    times = t[rising] + frac * (t[rising + 1] - t[rising])
+    nearest = times[np.argmin(np.abs(times))] * trace.sample_rate_hz
+    assert abs(nearest) < 3.0, (
+        f"the triggering edge sits {nearest:+.1f} samples from t=0; only the "
+        "analog trigger delay of a sample or two should separate them"
+    )
 
 
 def test_stopping_the_generator_silences_the_pin(device, loopback_channel):

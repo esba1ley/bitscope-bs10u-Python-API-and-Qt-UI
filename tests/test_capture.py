@@ -68,7 +68,33 @@ def test_pre_and_post_trigger_counts_span_the_capture():
     plan = plan_capture(MODEL, period_s=1e-3, nsamples=1000, trigger_position=0.25)
     total = plan.trace_intro + plan.trigger_intro + plan.trigger_outro + plan.trace_outro
     assert total == plan.nsamples
-    assert plan.trace_intro == pytest.approx(plan.nsamples * 0.25, abs=plan.trigger_intro + 1)
+
+
+def test_the_trigger_sample_is_the_edge_not_the_start_of_the_record():
+    """``trace_intro`` is not the trigger point, and reporting it as one was a bug.
+
+    The record tiles as intro / edge filter / outro filter / outro, so the edge
+    that caused the trigger sits at ``trace_intro + trigger_intro``.
+    :func:`plan_capture` shortens ``trace_intro`` by exactly ``trigger_intro``
+    so that the edge lands where the caller asked --- which means ``trace_intro``
+    alone is early by the filter length, every time. See JOURNAL C-24.
+    """
+    plan = plan_capture(MODEL, period_s=1e-3, nsamples=1000, trigger_position=0.25)
+    assert plan.trigger_intro > 0, "no edge filter here would make this prove nothing"
+    assert plan.trigger_sample == plan.trace_intro + plan.trigger_intro
+
+
+@pytest.mark.parametrize("position", [0.1, 0.25, 0.5, 0.75])
+def test_the_trigger_sample_lands_within_a_sample_of_the_asked_position(position):
+    """Tight deliberately: a tolerance of +/- trigger_intro is what hid the bug."""
+    plan = plan_capture(MODEL, period_s=1e-3, nsamples=1000, trigger_position=position)
+    assert plan.trigger_sample == pytest.approx(plan.nsamples * position, abs=1)
+
+
+def test_a_level_trigger_has_no_edge_filter_to_account_for():
+    plan = plan_capture(MODEL, period_s=1e-3, nsamples=1000, edge_triggered=False)
+    assert plan.trigger_intro == 0
+    assert plan.trigger_sample == plan.trace_intro
 
 
 @pytest.mark.parametrize("position", [0.0, 0.25, 0.5, 0.75, 1.0])

@@ -205,6 +205,24 @@ class CapturePlan:
     trigger_intro: int
     trigger_outro: int
 
+    @property
+    def trigger_sample(self) -> int:
+        """Index, within the captured record, of the edge that caused the trigger.
+
+        **Not** ``trace_intro``. The record tiles as ``trace_intro``, the edge
+        filter ``trigger_intro``, the filter ``trigger_outro``, then
+        ``trace_outro``; the device declares its trigger only once the edge
+        filter has run, so the edge itself sits at
+        ``trace_intro + trigger_intro``. :func:`plan_capture` shortens
+        ``trace_intro`` by exactly ``trigger_intro`` so that the edge lands at
+        the position the caller asked for, which means ``trace_intro`` on its
+        own is always early by the filter length.
+
+        Reporting ``trace_intro`` as the trigger index put every trace's
+        ``t = 0`` eight samples before the edge. See JOURNAL C-24.
+        """
+        return self.trace_intro + self.trigger_intro
+
     def sample_period_s(self, primary_clock_rate_hz: float) -> float:
         """Seconds per sample, given a primary clock rate.
 
@@ -229,6 +247,9 @@ class Capture:
     sample_width : int
         Bytes per raw sample, 1 or 2.
     trigger_index : int or None
+        Index of the triggering edge, or ``None`` if the capture timed out.
+        See :attr:`CapturePlan.trigger_sample` --- it is deliberately not
+        ``trace_intro``.
         Index of the trigger point, or ``None`` if the trace did not trigger.
     clock_ticks, clock_scale : int
         Exact device timebase settings, repeated here for convenience.
@@ -698,7 +719,7 @@ def _capture_once(
             plan=plan,
             sample_width=plan.mode.sample_width,
             trigger_index=(
-                plan.trace_intro // len(requested) if cause is TraceStatus.Done else None
+                plan.trigger_sample // len(requested) if cause is TraceStatus.Done else None
             ),
             clock_ticks=plan.clock_ticks,
             clock_scale=plan.clock_scale,
