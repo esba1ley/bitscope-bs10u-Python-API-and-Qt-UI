@@ -42,7 +42,17 @@ def test_untrusted_constants_explain_themselves():
 def test_require_refuses_an_inherited_value():
     model = identify("BS001003")
     with pytest.raises(ValueError, match="inherited-unverified"):
-        model.require("primary_clock_rate_hz")
+        model.require("awg_wavetable_size")
+
+
+def test_the_primary_clock_rate_is_measured_not_inherited():
+    """Settled on the bench against an NTP-traceable reference, 2026-09-20.
+
+    It was upstream's BS05 figure until then, and the whole time axis rests on
+    it. See ARCHITECTURE.md, "Primary clock".
+    """
+    model = identify("BS001003")
+    assert model.require("primary_clock_rate_hz") == pytest.approx(40.0027e6, rel=1e-4)
 
 
 def test_require_refuses_an_unknown_value():

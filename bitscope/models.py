@@ -28,7 +28,13 @@ class Provenance(Enum):
     """How a constant's value was established."""
 
     MEASURED = "measured"
-    """Read directly off this unit's registers."""
+    """Established by direct measurement on this unit.
+
+    Usually a register read. Also covers a quantity measured against an
+    external reference, which is the only way to reach anything no register
+    reports --- the primary clock rate, for instance. The note says which, and
+    carries the uncertainty where an external reference was involved.
+    """
 
     DERIVED = "derived"
     """Computed or inferred from measured values. The inference is in the note."""
@@ -182,11 +188,15 @@ def _bs001003() -> DeviceModel:
             "pll_prescale_n": Constant(3, measured, f"PrimaryClockN, {power_on}"),
             "pll_multiplier_m": Constant(40, measured, f"PrimaryClockM, {power_on}"),
             "primary_clock_rate_hz": Constant(
-                40e6,
-                inherited,
-                "upstream's BS05 figure. The PLL prescale and multiplier are measured, "
-                "but the oscillator input frequency is not, so this cannot yet be "
-                "derived. Verify against a known-frequency signal in Phase 3",
+                40_002_700,
+                measured,
+                "measured 2026-09-20 against a 10 kHz square wave from an Arduino "
+                "crystal, itself transferred from the host's NTP-disciplined clock. "
+                "+67 ppm from the 40 MHz inherited from upstream, which it confirms "
+                "rather than overturns; combined uncertainty ~25 ppm (+/- 1000 Hz), "
+                "dominated by the reference crystal's thermal drift. Rounded to the "
+                "hundred: the measurement does not support more figures. See "
+                "ARCHITECTURE.md, 'Primary clock'",
             ),
             "zero_volt_counts": Constant(
                 22490,

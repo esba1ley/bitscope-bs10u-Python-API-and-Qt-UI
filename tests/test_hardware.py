@@ -222,11 +222,14 @@ def test_the_captured_frequency_matches_what_was_programmed(device, loopback, lo
     assert measured == pytest.approx(loopback.actual_frequency_hz, rel=0.02)
 
 
-def test_the_sample_rate_is_reported_as_unverified(device, loopback, loopback_channel):
-    """It is derived from an inherited clock rate and must say so."""
+def test_the_sample_rate_is_reported_as_verified(device, loopback, loopback_channel):
+    """The clock rate was measured against an external reference on 2026-09-20.
+
+    Before that it was inherited from a BS05 and the capture had to say so.
+    """
     result = _grab(device, loopback_channel)
-    assert result.sample_rate_is_verified is False
-    assert any("inherited" in note for note in result.notes)
+    assert result.sample_rate_is_verified is True
+    assert not any("inherited" in note for note in result.notes)
 
 
 def test_repeat_captures_agree(device, loopback, loopback_channel):
@@ -600,15 +603,20 @@ def test_a_narrower_window_gives_the_same_volts(scope, loopback_channel):
     assert narrow.mean_v == pytest.approx(wide.mean_v, abs=0.2)
 
 
-def test_the_scope_reports_both_axes_as_untraceable(scope, loopback_channel):
-    """Neither the voltage scale nor the clock rate is calibrated yet."""
+def test_the_scope_reports_time_traceable_but_not_voltage(scope, loopback_channel):
+    """The clock is measured; the voltage scale still rests on an assumed 3.3 V.
+
+    These two flags are deliberately independent, so closing one calibration
+    does not quietly imply the other. Voltage closes with one DMM reading ---
+    see PLAN.md, Phase 4.
+    """
     scope.generate(1000.0)
     try:
         trace = scope.capture(channels=(loopback_channel,), duration_s=4e-3)[loopback_channel]
     finally:
         scope.stop_generator()
+    assert trace.seconds_are_absolute is True
     assert trace.volts_are_absolute is False
-    assert trace.seconds_are_absolute is False
 
 
 def test_stopping_the_generator_silences_the_pin(device, loopback_channel):
