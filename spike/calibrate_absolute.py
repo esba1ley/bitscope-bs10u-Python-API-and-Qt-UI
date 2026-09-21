@@ -47,14 +47,29 @@ from bitscope import Scope
 from bitscope.analysis import estimate_frequency_crossings
 
 
-def measure_dc(scope, channel, settle=3):
-    """Return the mean voltage the driver currently reports on a channel."""
+def measure_dc(scope, channel, applied, settle=5):
+    """Return the mean voltage the driver currently reports on a channel.
+
+    **The window matters, and the default one is the wrong place to measure.**
+    Leaving it unset selects the widest window, whose bottom sits at
+    ``converter_lo_min`` --- inside the knee where the converter saturates and
+    the model is a straight-line approximation to a curve. Measured against a
+    3.3 V rail, the widest window reads 3.131 V where every window clear of the
+    knee agrees on 3.288--3.299 V. Calibrating there would have folded a 5 %
+    modelling error into the constant it was trying to establish.
+
+    So the window is chosen around the applied voltage instead, which keeps
+    ``ConverterLo`` well above the knee and also spends more of the converter's
+    range on the signal.
+    """
+    window = (min(-0.5, applied - 1.0), applied + 1.0)
     readings = []
     for _ in range(settle):
         trace = scope.capture(
             channels=(channel,),
             duration_s=4e-3,
             samples=1000,
+            volts=window,
             timeout_s=0.05,
         )[channel]
         readings.append(trace.mean_v)
@@ -104,7 +119,7 @@ def main(argv=None):
         factors = []
         for applied in args.applied:
             if args.mode == "voltage":
-                reported, spread = measure_dc(scope, args.channel)
+                reported, spread = measure_dc(scope, args.channel, applied)
                 print(
                     f"  applied {applied:9.4f} V   reported {reported:9.4f} V "
                     f"(+/- {spread:.4f})   k = {applied / reported:.5f}"
@@ -133,12 +148,24 @@ def main(argv=None):
 
     print("\n--- paste into bitscope/models.py ---\n")
     if args.mode == "voltage":
+        # Every PROVISIONAL voltage constant inherits the same assumed scale,
+        # so every one of them moves. Listing only the three the converter
+        # model reads would leave the other two stale and disagreeing with it.
         for name in ("converter_scale_v", "converter_offset_v", "converter_bottom_limit_v"):
-            print(
-                f'  "{name}": {model[name] * k:.4f}   '
-                f"(was {model[name]:.4f}, provenance MEASURED)"
-            )
-        print("\n  Provenance.PROVISIONAL -> measured on all three, and")
+            print(f'  "{name}": {model[name] * k:.4f}   (was {model[name]:.4f})')
+        # counts_per_volt is a reciprocal: if each count is worth k times more
+        # volts, a volt is worth 1/k times as many counts. It scales the other
+        # way, and multiplying it here would double the error rather than fix it.
+        print(
+            f'  "counts_per_volt": {model["counts_per_volt"] / k:.1f}   '
+            f"(was {model['counts_per_volt']:.1f}, note the reciprocal)"
+        )
+        low_v, high_v = model["converter_window_v"]
+        print(
+            f'  "converter_window_v": ({low_v * k:.4f}, {high_v * k:.4f})   '
+            f"(was ({low_v:.2f}, {high_v:.2f}))"
+        )
+        print("\n  Provenance.PROVISIONAL -> measured on all five, and")
         print("  ConverterCalibration.is_absolute then reports True.")
     else:
         rate = model["primary_clock_rate_hz"]
