@@ -351,8 +351,13 @@ class Scope:
         for name in captured.channels:
             raw = captured[name]
             counts = np.asarray(raw.samples, dtype=np.int64)
+            # full_scale must come from the capture: the fast modes return one
+            # byte per sample, so it is 255 rather than 65535 (JOURNAL C-27).
             values = np.asarray(
-                cal.counts_to_volts(counts, converter_lo, converter_hi), dtype=float
+                cal.counts_to_volts(
+                    counts, converter_lo, converter_hi, full_scale=raw.full_scale
+                ),
+                dtype=float,
             )
             index = np.arange(len(counts), dtype=float)
             origin = raw.trigger_index if raw.trigger_index is not None else 0

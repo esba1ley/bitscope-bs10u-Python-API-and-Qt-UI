@@ -119,6 +119,36 @@ def test_counts_and_volts_round_trip():
     assert CAL.volts_to_counts(volts, lo, hi) == pytest.approx(counts, abs=1e-6)
 
 
+def test_eight_bit_counts_use_an_eight_bit_full_scale():
+    """Fast capture modes return one byte per sample, not two.
+
+    ``counts_to_volts`` divided by a fixed 16-bit full scale regardless, so
+    every capture at 2 MSa/s or above --- where the planner switches to a
+    1-byte mode --- came back compressed 256x toward the window bottom and
+    looked flat. Measured on the bench: a 5.02 V square read 0.019 V
+    peak-to-peak. JOURNAL C-27.
+    """
+    lo, hi = CAL.settings_for(0.0, 3.3)
+    volts = CAL.counts_to_volts([0, 255], lo, hi, full_scale=255)
+    assert volts[0] == pytest.approx(0.0, abs=1e-6)
+    assert volts[1] == pytest.approx(3.3, abs=1e-6)
+
+
+def test_eight_bit_counts_round_trip():
+    lo, hi = CAL.settings_for(-1.0, 4.0)
+    counts = [0, 35, 128, 217, 255]
+    volts = CAL.counts_to_volts(counts, lo, hi, full_scale=255)
+    assert CAL.volts_to_counts(volts, lo, hi, full_scale=255) == pytest.approx(counts, abs=1e-6)
+
+
+def test_the_full_scale_defaults_to_sixteen_bit():
+    """The 2-byte modes are the common case and must be unaffected."""
+    lo, hi = CAL.settings_for(0.0, 3.3)
+    assert CAL.counts_to_volts([FULL_SCALE_COUNTS], lo, hi) == pytest.approx(
+        CAL.counts_to_volts([FULL_SCALE_COUNTS], lo, hi, full_scale=FULL_SCALE_COUNTS)
+    )
+
+
 def test_conversion_is_monotonic():
     lo, hi = CAL.settings_for(0.0, 3.3)
     volts = CAL.counts_to_volts(range(0, 65536, 4096), lo, hi)

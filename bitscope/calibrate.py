@@ -139,7 +139,13 @@ class ConverterCalibration:
             lo = self.lo_min
         return lo, hi
 
-    def counts_to_volts(self, counts, converter_lo: float, converter_hi: float) -> list[float]:
+    def counts_to_volts(
+        self,
+        counts,
+        converter_lo: float,
+        converter_hi: float,
+        full_scale: int = FULL_SCALE_COUNTS,
+    ) -> list[float]:
         """Convert raw sample counts to volts for a given converter setting.
 
         Parameters
@@ -148,6 +154,13 @@ class ConverterCalibration:
             Raw counts as returned by :class:`~bitscope.capture.Capture`.
         converter_lo, converter_hi : float
             The setting the capture was taken with.
+        full_scale : int
+            Count corresponding to the top of the window. **Pass
+            :attr:`~bitscope.capture.Capture.full_scale`**: the fast capture
+            modes return one byte per sample, not two, so this is 255 rather
+            than 65535 at every rate from 2 MSa/s upward. Defaulting it to
+            16 bits regardless made those captures come back compressed 256x
+            toward the window bottom and look flat. See JOURNAL C-27.
 
         Returns
         -------
@@ -156,15 +169,24 @@ class ConverterCalibration:
         """
         bottom, top = self.window(converter_lo, converter_hi)
         span = top - bottom
-        return [bottom + (count / FULL_SCALE_COUNTS) * span for count in counts]
+        return [bottom + (count / full_scale) * span for count in counts]
 
-    def volts_to_counts(self, volts, converter_lo: float, converter_hi: float) -> list[float]:
-        """Convert volts to the raw counts they would produce."""
+    def volts_to_counts(
+        self,
+        volts,
+        converter_lo: float,
+        converter_hi: float,
+        full_scale: int = FULL_SCALE_COUNTS,
+    ) -> list[float]:
+        """Convert volts to the raw counts they would produce.
+
+        ``full_scale`` matches :meth:`counts_to_volts`.
+        """
         bottom, top = self.window(converter_lo, converter_hi)
         span = top - bottom
         if span == 0:
             raise CalibrationError("degenerate window")
-        return [(value - bottom) / span * FULL_SCALE_COUNTS for value in volts]
+        return [(value - bottom) / span * full_scale for value in volts]
 
     @property
     def resolution_v(self) -> float:

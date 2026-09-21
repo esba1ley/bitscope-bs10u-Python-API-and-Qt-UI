@@ -709,6 +709,46 @@ def test_the_trigger_fires_at_the_voltage_it_was_asked_for(scope, loopback_chann
     assert trace.volts[trace.trigger_index] == pytest.approx(level, abs=0.15)
 
 
+@pytest.mark.parametrize("duration_s,samples", [(2e-3, 4000), (1e-3, 4000), (5e-4, 4000)])
+def test_fast_capture_modes_report_the_same_amplitude_as_slow_ones(
+    scope, loopback_channel, duration_s, samples
+):
+    """A 1-byte capture mode must not come back 256x too small.
+
+    At 2 MSa/s and above the planner switches to a 1-byte mode, and
+    ``counts_to_volts`` was dividing by a 16-bit full scale regardless. The
+    counts were always correct; only the conversion was wrong, which is why
+    this is checked in volts against a 2-byte capture of the same signal.
+    JOURNAL C-27.
+    """
+    from bitscope.generator import Waveform
+
+    scope.generate(2000.0, waveform=Waveform.SQUARE)
+    try:
+        slow = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=4e-3,
+            samples=2000,
+            volts=(-1.0, 4.5),
+            timeout_s=0.3,
+        )[loopback_channel]
+        fast = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=duration_s,
+            samples=samples,
+            volts=(-1.0, 4.5),
+            timeout_s=0.3,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert slow.peak_to_peak_v > 1.0, "no signal on the slow capture; is the AWG jumpered?"
+    assert fast.peak_to_peak_v == pytest.approx(slow.peak_to_peak_v, rel=0.25), (
+        f"fast mode reports {fast.peak_to_peak_v:.3f} V p-p against "
+        f"{slow.peak_to_peak_v:.3f} V for the same signal"
+    )
+
+
 def test_stopping_the_generator_silences_the_pin(device, loopback_channel):
     """Measure the pin, do not trust the flag.
 
