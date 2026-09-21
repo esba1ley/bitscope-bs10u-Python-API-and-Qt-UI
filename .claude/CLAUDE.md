@@ -43,11 +43,14 @@ progress. `PLAN.md` is the authority --- read the milestone table there rather
 than trusting a summary here, which is exactly the drift this file has already
 suffered from once.
 
-Two things block tagging v1.0, both single measurements the bench owner has to
-make: the **absolute voltage scale** and the **primary clock rate**. Until they
-land, `Trace.volts_are_absolute` and `seconds_are_absolute` stay `False` and the
-GUI says so on its axes. Ratios and shapes are trustworthy; absolute magnitudes
-are not.
+**One** thing now blocks tagging v1.0: the **absolute voltage scale**, a single
+measurement the bench owner has to make against a known DC source. Until it
+lands `Trace.volts_are_absolute` stays `False` and the GUI says so on its axis.
+
+The **primary clock rate** was the other, and it was measured on 2026-09-20 ---
+40,002,700 Hz +/- 1000 Hz, confirming the inherited 40 MHz to +67 ppm --- so
+`seconds_are_absolute` now reports `True`. Shapes and ratios are trustworthy on
+both axes; absolute *voltages* are not.
 
 ## Commands
 
@@ -134,6 +137,28 @@ ls /dev/cu.usbserial-*
   two channels come back transposed about a quarter of the time (JOURNAL C-13).
   `capture()` does this for you; the cost is one extra capture on the
   transition.
+- **Only one process may talk to the instrument at a time.** macOS lets a second
+  process open `/dev/cu.*` happily, and the two then interleave reads of the same
+  byte stream. The symptom is `ReplyTimeoutError: wanted 2 replies, got 1`, which
+  points nowhere near the cause. Close the GUI before running hardware tests; `!`
+  recovers the link afterwards.
+- **The fast capture modes return one byte per sample.** `Macro`/`MacroChop` are
+  2-byte; `Analog`, `AnalogFast` and `AnalogShot` are 1-byte, and the planner
+  switches at 2 MSa/s. Anything converting counts must pass `Capture.full_scale`
+  rather than assume 65535 --- not doing so made every capture above 1 MSa/s read
+  flat (JOURNAL C-27). The usable rate range is 20 MSa/s.
+- **A frequency reference is not trustworthy because it is crystal-derived.**
+  The Arduino used to measure the primary clock ran **+635 ppm** fast; taken at
+  its nominal value it would have put the clock 615 ppm wrong and marked it
+  `MEASURED`. Transfer the host clock onto any reference first --- and on macOS
+  that means `time.time()`, since `time.monotonic()` is `mach_absolute_time()`
+  and carries no NTP correction. JOURNAL C-20 and C-21; method in ARCHITECTURE
+  under "Primary clock, measured".
+- **Do not estimate a calibration frequency from an FFT peak.** Parabolic
+  interpolation of the peak is biased by where the tone sits within a bin, by up
+  to 264 ppm, and repetition cannot average a bias away. Use
+  `estimate_frequency_crossings`; `estimate_frequency` remains correct for the
+  GUI readout (D-0019).
 - The vendor **BitScope Library Software Licence V1.1** (`reference/`) is an Ms-PL
   reword that already permits source redistribution and derivative works. Vendoring
   `bitlib.h` for reference is compliant provided the verbatim licence travels with

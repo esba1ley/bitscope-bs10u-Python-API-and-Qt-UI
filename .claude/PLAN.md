@@ -184,15 +184,22 @@ not the wavetable quantisation that was the obvious suspect, which would have
 contributed ~17 counts RMS broadband against the 69 counts at 2f measured. The
 random floor is ~25 counts RMS.
 
-**Exit criterion 2 was unachievable as written, and is not met.** It said the
+**Exit criterion 2 was unachievable as written, and was not met in Phase 3.** It said the
 sample rate could be verified against the internal waveform generator, "which
 needs no external gear". That is wrong in principle: the generator derives its
 output frequency from the same primary clock as the sampler, so the measurement
 is self-referential — the observed samples-per-cycle equals the programmed ratio
 however wrong the absolute clock rate is. The 0.001 % agreement obtained is a
-consistency check only. `primary_clock_rate_hz` stays inherited-unverified and
-`Capture.sample_rate_is_verified` reports `False`. Settling it needs a frequency
-reference external to the device — an Arduino or Pi crystal will do.
+consistency check only. `primary_clock_rate_hz` stayed inherited-unverified and
+`Capture.sample_rate_is_verified` reported `False`. Settling it needs a frequency
+reference external to the device.
+
+**Met 2026-09-20**, against an Arduino's crystal-derived 10 kHz square wave:
+**40,002,700 Hz ± 1000 Hz**, confirming the inherited 40 MHz to +67 ppm.
+`Capture.sample_rate_is_verified` and `Trace.seconds_are_absolute` now report
+`True`. Detail and the uncertainty budget in ARCHITECTURE, "Primary clock,
+measured"; the two traps that nearly corrupted it are there too, and in
+JOURNAL C-20 and C-21.
 
 **A calibration datum for Phase 4.** A 0–3.3 V input spans 14960 of 65535
 counts, about 22.8 % of the converter range, implying a full-scale input near
@@ -319,13 +326,14 @@ actually show. Note that `numpy` is now a hard import dependency of the package
 root via `scope.py`, so even the protocol-only tests need it --- relevant when
 setting up any further environment.
 
-**Criterion 3 not met, and deliberately so (D-0013).** `v1.0.0` is not tagged. Two axes
-remain self-consistent but untraceable --- `volts_are_absolute` and
-`seconds_are_absolute` both report `False` --- and tagging a 1.0 whose voltage
-and time axes are both explicitly uncalibrated would overstate what the release
-provides. Both close with one measurement each; see Phase 4 and Phase 3.
-`spike/calibrate_absolute.py` runs either one and prints the corrected
-constants --- the models are fitted, only a scalar is missing in each case.
+**Criterion 3 not met, and deliberately so (D-0013).** `v1.0.0` is not tagged.
+As of 2026-09-20 **one** axis remains self-consistent but untraceable:
+`volts_are_absolute` still reports `False`, while `seconds_are_absolute` now
+reports `True`. Tagging a 1.0 whose voltage axis is explicitly uncalibrated
+would still overstate what the release provides. It closes with one
+measurement; see Phase 4. `spike/calibrate_absolute.py voltage` runs it and
+prints the corrected constants --- the model is fitted, only a scalar is
+missing.
 
 ### The bench session, when the gear is out
 
@@ -334,11 +342,15 @@ constants --- the models are fitted, only a scalar is missing in each case.
    Several voltages across the range give a better estimate than one.
    Paste the three corrected constants into `bitscope/models.py` and change
    their provenance from `PROVISIONAL` to `MEASURED`.
-2. **Time.** Feed in a square wave of known frequency --- an Arduino's
-   crystal-derived output is ample --- then
-   `python3 spike/calibrate_absolute.py time --applied <frequency>`.
-   Update `primary_clock_rate_hz` and change `INHERITED` to `MEASURED`.
-3. Re-run the matrix, rebuild the docs, and tag `v1.0.0`.
+2. ~~**Time.**~~ **Done 2026-09-20.** The advice this step used to give was
+   wrong and is worth keeping visible: it said an Arduino's crystal-derived
+   output "is ample". It is not. The board used here ran **+635 ppm** fast ---
+   ten times the effect being measured --- so its output must itself be
+   calibrated against the host's NTP-disciplined clock first, and on macOS that
+   means `time.time()`, not `time.monotonic()`. The estimator matters equally:
+   see D-0019.
+3. Re-run the matrix, rebuild the docs, and tag `v1.0.0`. **Blocked on step 1
+   only.**
 
 While the gear is out, this is also the session that unblocks all eight logic
 channels (Phase 6), since the external source removes the constraint that L4 is

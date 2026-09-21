@@ -407,9 +407,273 @@ the project would have found performance work in the history with no recorded
 reason for it. Phase 7 and D-0014 now exist in the repo. Planning that lives
 outside the artefact is planning that will be lost.
 
+## 2026-09-20 — The primary clock, measured at last
+
+**The task.** Close one of the two measurements blocking v1.0, using an OSEPP
+Uno clone as the external frequency reference Phase 3 said was needed. The
+voltage half was deliberately left for another session: no meter was available.
+
+**The result.** `primary_clock_rate_hz` = **40,002,700 Hz ± 1000 Hz**, which
+*confirms* the 40 MHz inherited from a BS05 to within 67 ppm rather than
+overturning it. `Trace.seconds_are_absolute` now reports `True`. The budget and
+the reference chain are in ARCHITECTURE under "Primary clock, measured".
+
+**What actually made it work was distrusting every link.** The naive procedure
+— flash a sketch that says 10 kHz, capture it, divide — would have produced
+39,978,478 Hz and stamped it `MEASURED`. Three separate things had to be
+measured rather than assumed, and each was worth more than the nominal figure
+it replaced:
+
+- The reference crystal was **+635 ppm** off its nominal 16 MHz. Transferring
+  the host clock onto it over 300 s cost five unattended minutes and removed
+  the single largest error in the chain.
+- The host clock itself needed checking, and the obvious choice was the wrong
+  one (C-21).
+- The *estimator* was biased (C-20). This is the one that would have survived
+  every plausible review: the code was reasonable, the output looked sane, and
+  repeating the capture made it look more precise while leaving it just as wrong.
+
+**The method that paid off: test the instrument's instrument.** Before trusting
+any frequency estimator on hardware, both were run against synthetic signals of
+*known* frequency swept across a full FFT bin. That is what exposed the 264 ppm
+bias, and it took about a minute. The first attempt at this test was itself
+wrong — five of its six frequencies happened to sit exactly on bin centres,
+which is the easy case and showed near-zero error for everything. Choosing test
+points that span the failure mode is the whole art; a sweep that only visits
+benign inputs is a green light that means nothing.
+
+**A second finding, from being asked to look.** With the square wave still
+wired, the GUI's `t = 0` was noticed not to line up with the signal's crossing
+of the trigger level. It reproduced at the driver level, so the GUI was only
+reporting what `Scope.capture` told it: every triggered capture had been eight
+samples early since Phase 3 (C-24). Fixing it well took two more steps: the
+first hardware test written to prove the fix was measuring the wrong quantity
+(C-25), and correcting *that* exposed a second and worse defect --- the trigger
+level was referred to the wrong range, so most requested levels never triggered
+at all (C-26). One reported symptom, three corrections.
+
+A fourth correction fell out of the same sweep and was chased the next day:
+everything above 1 MSa/s had been coming back flat, because the fast capture
+modes return one byte per sample and the volts conversion assumed two (C-27).
+That one restored 2--20 MSa/s, half the instrument's rate range.
+
+**A bench gotcha worth more than it looks.** Mid-session the link began raising
+`ReplyTimeoutError: wanted 2 replies, got 1`, which reads like a device or
+framing fault. The cause was the GUI running against the same instrument: macOS
+lets a second process open `/dev/cu.*` and the two then interleave reads of one
+byte stream. `!` recovered it on the first try. Nothing in the error points at
+the real cause, so it is recorded in `CLAUDE.md`.
+
+**Discipline that cost five minutes and saved a wrong number.** A wiring fault
+was found partway through a 300-second reference run. The data up to that point
+looked usable. It was discarded and the run restarted, because the board had
+been operating below spec for part of it. A guard against mid-run board resets
+was added to the script at the same time, since that failure would have
+corrupted the fit silently rather than loudly.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-27 · Everything above 1 MSa/s came back flat
+
+Noticed as an aside while sweeping sample rates for C-24, and nearly left as
+"something odd at high rates". A 5.02 V square wave read **0.019 V
+peak-to-peak** at 2 MSa/s and above.
+
+**Root cause.** The planner switches to a 1-byte capture mode at 2 MSa/s, so
+counts arrive on a 0--255 scale. `counts_to_volts` divided by a fixed 16-bit
+full scale regardless, compressing every fast capture 256x toward the window
+bottom. Half the instrument's usable rate range --- everything from 2 to
+20 MSa/s --- produced a flat line, and had done since Phase 4.
+
+**The diagnostic that mattered took one command: look at the counts, not the
+volts.** Raw counts at 8 MSa/s ran 35..217 of 255, and in a (-1, 6) V window
+0 V should land at 36 and 4.89 V at 215. The capture was perfect. That ruled
+out the dump path, the mode selection, the trigger and the device itself in a
+single step, and left exactly one suspect. `Capture` carries both the raw counts
+and the converted volts precisely so this comparison is one line --- Phase 3's
+decision to stop at raw counts paid for itself here, three phases later.
+
+**The information was already in the codebase, unconnected.**
+`Capture.full_scale` computes `(1 << 8 * sample_width) - 1` correctly, and has
+since Phase 3. `counts_to_volts` sat in a different module with no width
+parameter, and its one call site passed nothing. Two correct pieces with no edge
+between them --- which is not a defect either of them can be blamed for, and is
+why it survived review.
+
+**Why no test caught it.** The calibration tests all used 16-bit counts, because
+`FULL_SCALE_COUNTS` was the obvious constant to reach for when writing them.
+*Tests written against a module-level constant test the constant, not the range
+of inputs the function actually sees.* The hardware tests captured at default
+rates, which are 2-byte modes, so neither tier ever ran a 1-byte capture through
+the volts path.
+
+### C-26 · The trigger level was a fraction of the wrong thing
+
+Found by a test that failed for the right reason after being fixed for the
+wrong one (C-25). `Scope.capture` normalised `trigger_level_v` against the
+**selected capture window**; the hardware comparator reads `TriggerLevel` as a
+fraction of the **converter's full range**. Different denominators, so the
+trigger fired at the wrong voltage in every window but one.
+
+The user-visible symptom was not a wrong number. It was **silence**: with a
+`(-1, 4.5)` window, any requested level outside roughly 1.27–2.25 V put the
+threshold outside the signal entirely, the capture never triggered, and it fell
+back to its timeout. In the GUI that looks like "the trigger doesn't work
+sometimes", which is the hardest kind of bug to report and the easiest to blame
+on the instrument.
+
+**The fix was one line, and the right function already existed.**
+`ConverterCalibration.volts_to_register` is exactly the inverse of the map the
+comparator applies, and was already used for `ConverterLo`/`ConverterHi` — the
+same conversion, four lines away, done correctly. The comment above the wrong
+line confidently stated the wrong model: *"The comparator threshold is a
+fraction of the selected window."* A comment asserting a hardware behaviour
+nobody measured is worse than no comment; it stops the next reader looking.
+
+**Confirmed by prediction, not by patching.** Before changing anything, the
+suspected model was used to *predict* the measured thresholds — all four points
+to within 0.03 V. Fixing a bug you can only describe is a guess; fixing one you
+can predict is a diagnosis.
+
+### C-25 · A test for timing that actually measured voltage
+
+The hardware test written to catch C-24 used the generator's **sine**, and
+failed at +18.7 samples with the fix demonstrably in place.
+
+A slow sine crosses the trigger level at about 0.02 V per sample, so any
+disagreement between the comparator threshold and the ADC's idea of the same
+voltage becomes tens of samples of apparent *timing* error. The test could not
+distinguish "the trigger index is wrong" from "the trigger level is wrong". A
+square edge is vertical and immune: switching waveform dropped the measurement
+from +17.5 to +0.44 samples with no code change at all.
+
+The lesson is about sensitivity, not about sine waves. *A test is only a test of
+the quantity it is most sensitive to.* Choose the stimulus that makes the
+quantity you care about dominate — here a vertical edge for timing — and be
+suspicious when a test's result depends strongly on something it is not about.
+
+The sine was not useless, though: its sensitivity to level is exactly what made
+it a good probe once pointed at the right question, and it is what exposed C-26.
+The wrong tool for the measurement was the right tool for the next one.
+
+### C-24 · `t = 0` was eight samples before the trigger, since Phase 3
+
+Reported from the GUI: the trigger marker did not line up with where the signal
+crossed the trigger level. It reproduced against `Scope.capture` directly, so
+the GUI was innocent --- it had been drawing exactly what the driver reported.
+
+**Root cause.** A capture tiles as `trace_intro`, the edge filter
+`trigger_intro`, the filter `trigger_outro`, then `trace_outro`. The device
+declares its trigger only once the edge filter has run, so the causing edge sits
+at `trace_intro + trigger_intro`. `plan_capture` already knew this --- it
+shortens `trace_intro` by exactly `trigger_intro` so the edge lands where the
+caller asked --- but `_capture_once` reported `trace_intro` as the trigger
+index. The two lines are 300 apart in the same file and disagree; the planner
+was right and the reporter was wrong. Fixed by `CapturePlan.trigger_sample`,
+so the relationship is stated once, named, and testable without an instrument.
+
+**Why nothing caught it for three phases.** Both relevant tests were padded with
+a tolerance wider than the error, around exactly the quantity that was wrong:
+
+- `test_the_trigger_lands_where_it_was_asked_to` asserted the reported index
+  against the requested position with `abs=16`. The error was 8.
+- `test_pre_and_post_trigger_counts_span_the_capture` asserted `trace_intro`
+  against the requested position with `abs=trigger_intro + 1`, which is
+  literally "within one of the thing we got wrong".
+
+Neither ever looked at the *waveform*. A test that compares a reported number
+against the number that was requested is checking arithmetic against itself;
+only the signal knows where the trigger really was. The new hardware test
+measures the crossing.
+
+**The technique that isolated it.** `trigger_intro` is 8 normally and 4 with
+`hair_trigger`. Forcing each and re-measuring moved the offset by exactly 4.00
+samples and left the residual identical at +1.72. That one experiment separated
+a software index error from an analog propagation delay without needing a model
+of either --- *vary the suspected cause and see if the symptom tracks it*, which
+beats reasoning about magnitudes.
+
+**What was left alone.** The residual ~1.7 µs is constant in time rather than
+in samples, so it is analog delay, not an index bug. It is documented in
+ARCHITECTURE and deliberately not compensated: it has not been separated from
+its causes, and inventing a correction for an unexplained offset is how a fudge
+factor enters a codebase.
+
+### C-23 · A new test silently disabled an existing one
+
+A test added for the new crossing estimator was named
+`test_a_record_too_short_yields_no_frequency` — the name an existing test for
+the FFT estimator already had. Python rebinds rather than complains, so the
+older test stopped running and the suite still reported all green, with a count
+one higher than the number of tests actually executing.
+
+Caught by `ruff` (F811, redefinition), not by pytest, and not by reading the
+diff. *A passing suite is not evidence that every test in it ran.* The visible
+symptom afterwards was the opposite of alarming: fixing it made the count go
+**up** by one.
+
+### C-22 · A 26 % scale error diagnosed from a browned-out board
+
+Channel A showed a 5 V logic high reading 3.89 V. That is the exact signature
+of a correct zero with a wrong scale — `zero_volt_counts` is measured and solid
+while `counts_per_volt` is provisional — so it was reported as preliminary
+evidence that the BS10's analog scale differs from the BS05's by 26 %, far more
+than the ~1 % the constants' notes imply.
+
+It was a wiring fault. The 3.3 V rail had been jumpered to ground, and since
+both boards already share ground through the host's USB, that was a dead short
+across the Arduino's LDO. The supply sagged, and with it the logic high. Rewired,
+the same channel read 4.94 V and the provisional constants were vindicated.
+
+The inference was mechanically correct and the conclusion was wrong, because it
+rested on an unexamined assumption — that the *source* was behaving. The
+correct reading of the evidence was available at the time and was ignored: the
+**other** channel was flat, which is not a scale error at all. One channel
+anomalous is a device question; two channels anomalous at once is a wiring
+question. Check the thing you are measuring *with* before concluding anything
+about the thing you are measuring.
+
+### C-21 · "`time.monotonic()` is NTP-disciplined" — not on macOS
+
+The host-clock transfer calibration was written and described as using the
+host's NTP-disciplined clock, via `time.monotonic()`. On macOS `time.monotonic()`
+is `mach_absolute_time()`: a free-running counter off the Mac's own crystal with
+**no** NTP correction ever applied. NTP slews `CLOCK_REALTIME` — `time.time()`.
+
+Caught by asking what the claim actually rested on, after the number had already
+been produced and reported. Measured afterwards, the two clocks differed by only
++4.2 ppm here, so the reported figure barely moved — but that was luck. Nothing
+bounds a free-running crystal's error, and the whole point of the exercise was
+to stop relying on unbounded assumptions.
+
+The script now logs both clocks per mark and reports their disagreement, which
+turns an assumption into a measurement.
+
+### C-20 · The calibration spike's frequency estimator was biased, not noisy
+
+`spike/calibrate_absolute.py` estimated frequency by interpolating a parabola
+through an FFT peak. Swept against synthetic signals of known frequency across a
+full bin, that estimator is wrong by up to **264 ppm**, depending on where the
+tone lands within a bin. On the bench it disagreed with a crossing-based
+estimate by 141 ppm on identical records.
+
+The trap is that it is a **bias, not scatter**. Repeating the capture tightens
+the standard error and leaves the error untouched, so the usual instinct —
+average more — makes the number look better and no more correct. The script
+existed specifically to produce a constant good to tens of ppm; the estimator
+alone would have dominated that budget, invisibly.
+
+Fixed by `estimate_frequency_crossings` in `bitscope/analysis.py` (D-0019),
+which is flat to ≤ 15 ppm. `estimate_frequency` is deliberately unchanged: for
+the GUI's live readout on a noisy record a spectral peak is the better idea, and
+the bias is irrelevant to a display reading a few significant figures.
+
+A second lesson sits inside the fix. The first replacement differenced the first
+and last crossing, which is the obvious implementation; fitting *every* crossing
+instead cut per-capture scatter threefold, because an ideal square edge carries
+no slope to interpolate and one crossing is only ever known to within a sample.
 
 ### End-of-day documentation audit, 2026-09-13
 

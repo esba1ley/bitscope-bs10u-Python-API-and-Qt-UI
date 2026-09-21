@@ -26,7 +26,9 @@ is in ``.claude/PLAN.md``.
    * - 3
      - Triggered analog capture
      - **Complete** on both channels. The sample-rate criterion was
-       unachievable as written --- see below.
+       unachievable as written --- it needed a reference external to the
+       device, which the built-in generator cannot be. Settled on the bench
+       2026-09-20.
    * - 4
      - Calibration to volts
      - **Partial.** The converter model is settled; the absolute scale is not.
@@ -54,23 +56,36 @@ stale by the next commit.
 Why v1.0 is not tagged
 ----------------------
 
-Two axes are **self-consistent but not traceable**, and the driver says so
+One axis remains **self-consistent but not traceable**, and the driver says so
 rather than letting a caller assume otherwise:
 
 - ``Trace.volts_are_absolute`` is ``False`` --- the converter scale rests on a
   generator amplitude assumed to be exactly 3.3 V.
-- ``Trace.seconds_are_absolute`` is ``False`` --- the primary clock rate is
-  inherited from a BS05, not measured on this unit.
 
-Ratios, shapes and comparative measurements are trustworthy. Absolute
-magnitudes are not. Each closes with a single measurement against a reference,
-and ``spike/calibrate_absolute.py`` reduces each to one command. Tagging a 1.0
-whose volts and seconds are both uncalibrated would overstate the release.
+``Trace.seconds_are_absolute`` is now ``True``. The primary clock rate was
+measured on this unit on 2026-09-20 against an NTP-traceable reference, which
+confirmed the inherited 40 MHz to within 67 ppm.
+
+Ratios and shapes are trustworthy on both axes, and time is now trustworthy in
+absolute terms as well. Absolute voltages are not. That closes with a single
+reading from a known DC source, and ``spike/calibrate_absolute.py`` reduces it
+to one command. Tagging a 1.0 whose voltage axis is uncalibrated would
+overstate the release.
 
 Settled
 -------
 
 Questions that were open and are now answered:
+
+**The primary clock rate.** Measured at **40.0027 MHz +/- 0.0010 MHz** on
+2026-09-20, confirming rather than overturning the 40 MHz inherited from a
+BS05: the difference is +67 ppm against a combined uncertainty of about
+25 ppm. The built-in generator cannot settle this, since it runs from the same
+clock and the measurement is therefore self-referential. An Arduino's
+crystal-derived 10 kHz square wave served as the reference, itself first
+calibrated against the host's NTP-disciplined clock --- necessary, not
+fastidious, because the stock board ran **635 ppm fast**, ten times the effect
+being looked for. See :doc:`calibration`.
 
 **How the analog range is implemented.** There are no discrete ranges.
 ``ConverterLo`` and ``ConverterHi`` each select one end of a continuous window
@@ -119,13 +134,6 @@ Still open
    and are marked ``PROVISIONAL``. Upstream's BS05 figures differ by about 1 %,
    which is *inside* that uncertainty --- so the data is consistent with the two
    sharing an analog scale and cannot establish a difference either way.
-
-.. todo::
-
-   **The primary clock rate.** Inherited from a BS05 at 40 MHz. It cannot be
-   checked against the built-in generator, which runs from the same clock, so a
-   loopback measurement is self-referential. Needs an external frequency
-   reference.
 
 .. todo::
 

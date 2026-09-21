@@ -224,8 +224,9 @@ transcripts in `tests/fixtures/`.
   - `TraceIntro` = **12288** — exactly 12 x 1024, the documented capture buffer
     size. Likely the buffer length in samples rather than an arbitrary default.
   - `PrimaryClockN` = **3**, `PrimaryClockM` = **40** — the PLL prescale and
-    multiplier. Directly relevant to establishing the primary clock rate in
-    Phase 2 rather than inheriting the BS05's assumed 40 MHz.
+    multiplier. These alone cannot give the primary clock rate: the oscillator
+    *input* frequency is not readable anywhere, so the rate had to be measured
+    against an external reference. See "Primary clock, measured" below.
   - `ConverterLo` = **0.0758**, `ConverterHi` = **0.9242** — upstream clamps a
     BS05 to `analog_lo_min` 0.07 and `analog_hi_max` 0.88. Ours power up
     *outside* that upper bound, which is the first concrete hint that the BS10's
@@ -274,8 +275,164 @@ With the waveform generator looped back to channel A:
   about 17 counts RMS. Whether the distortion arises in the generator output
   stage, the channel A input, or loading between them cannot be separated
   without an external reference.
-- **The sample rate remains unverified.** The generator runs from the same
-  primary clock as the sampler, so loopback cannot measure absolute time.
+- **The sample rate cannot be verified this way.** The generator runs from the
+  same primary clock as the sampler, so loopback cannot measure absolute time —
+  the observed samples-per-cycle is the programmed ratio however wrong the clock
+  is. Settled separately against an external reference; see "Primary clock,
+  measured" below.
+
+### Primary clock, measured (2026-09-20)
+
+**40,002,700 Hz ± 1000 Hz** (~25 ppm). This *confirms* the 40 MHz inherited
+from upstream's BS05 rather than overturning it: the difference is +67 ppm, or
+about 2.7σ. Provenance `MEASURED`, so `Trace.seconds_are_absolute` and
+`Capture.sample_rate_is_verified` both report `True`.
+
+**Why an external reference was unavoidable.** See the Phase 3 note above: the
+generator shares the sampler's clock, so loopback is self-referential. Phase 3's
+0.001 % agreement was a consistency check and never evidence about absolute time.
+
+**The reference chain — every link measured, none assumed.**
+
+| Link | Value | How established |
+|---|---|---|
+| BitScope reports D9 as | 10,005.677 Hz ± 0.306 (15 captures) | `estimate_frequency_crossings` |
+| D9 actually is | 10,006.351 Hz ± 0.007 | 296 one-second marks fitted against the host wall clock over 300 s |
+| reference crystal error | **+635 ppm** from its nominal 16 MHz | the same fit |
+| host clock error | +4.2 ppm, monotonic against NTP | both host clocks logged per mark |
+
+The source was an OSEPP Uno (16 MHz crystal, not a resonator) with Timer1 in
+CTC mode toggling OC1A. The edge is produced by timer hardware, so neither the
+ISR nor serial traffic can jitter it.
+
+**Uncertainty budget.**
+
+| Source | ppm |
+|---|---|
+| reference crystal, run-to-run thermal drift | 16 |
+| host wall clock against true time | ~10 |
+| BitScope measurement, 15 captures | 8 |
+| crossing-estimator residual bias | ≤ 15 |
+| **combined (RSS)** | **~25** |
+
+Dominated by the reference crystal, so improving this needs a better reference
+— a TCXO or a GPS-disciplined source — not more captures.
+
+**Two traps, both of which nearly reached the constant.**
+
+- *Trusting the sketch's nominal frequency.* "The sketch says 10 kHz" was wrong
+  by 635 ppm, an order of magnitude larger than the effect being measured. Taken
+  at face value it would have written **39,978,478 Hz** and marked it `MEASURED`.
+  The transfer step against the host clock is what makes the number defensible.
+- *Trusting `time.monotonic()` as the host reference.* On macOS it is
+  `mach_absolute_time()`, a free-running counter with **no** NTP correction;
+  `time.time()` is the disciplined one. Measured here as only +4.2 ppm apart, but
+  that was luck, not design — it is not bounded by anything.
+
+**The frequency estimator matters as much as the reference.** Interpolating a
+parabola through an FFT peak — what `estimate_frequency` does, and what this
+project's calibration spike originally did — is *biased* by where the tone falls
+within a bin, by up to 264 ppm measured across a full bin, in a direction no
+amount of repetition averages away. `estimate_frequency_crossings` fits every
+rising crossing instead and is flat to ≤ 15 ppm. On the bench the two disagreed
+by 141 ppm on the same records. See D-0019.
+
+### Trigger timing, measured (2026-09-20)
+
+**Where the trigger actually is in the record.** A capture tiles as four
+consecutive windows that sum to `nsamples`:
+
+```
+  |<-- trace_intro -->|<- trigger_intro ->|<- trigger_outro ->|<-- trace_outro -->|
+                                          ^
+                                          the edge that caused the trigger
+```
+
+The device declares its trigger only after the edge filter `trigger_intro` has
+run, so the edge sits at **`trace_intro + trigger_intro`**, not at
+`trace_intro`. `plan_capture` shortens `trace_intro` by exactly `trigger_intro`
+so the edge lands at the position the caller asked for — which means
+`trace_intro` alone is always early by the filter length. Exposed as
+`CapturePlan.trigger_sample`.
+
+**Residual analog delay: ~1.7 µs.** With the index corrected, the signal still
+crosses the trigger level slightly *after* `t = 0`. Measured against a 10 kHz
+square wave on channel A, across trigger positions 0.10–0.75:
+
+| Rate | Residual, samples | Residual, µs |
+|---|---|---|
+| 200 kSa/s | +0.18 … +0.52 | +0.9 … +2.6 |
+| 1 MSa/s | +1.35 … +1.85 | +1.3 … +1.9 |
+
+Constant in **time**, not in samples, so it is propagation delay in the analog
+and comparator path rather than an index error — sub-sample below about
+500 kSa/s and never more than about two samples. Not corrected for, because it
+has not been separated from its causes; `analog_filter` is enabled by default
+and is the first suspect, untested as yet.
+
+**How the index error was isolated.** `trigger_intro` is 8 normally and 4 with
+`hair_trigger`. Forcing each and re-measuring moved the offset by exactly 4.00
+samples while leaving the residual identical at +1.72 — which separates the
+index error from the analog delay without needing to model either.
+
+### Trigger level, measured (2026-09-20)
+
+**`TriggerLevel` is a fraction of the converter's full range, not of the
+selected window.** The register is `U0.16` and the hardware comparator passes
+it through the *same* affine map as `ConverterLo`/`ConverterHi` — so the
+correct conversion is `ConverterCalibration.volts_to_register`, and a window
+normalisation `(v - bottom) / (top - bottom)` is simply the wrong denominator.
+
+Measured on a 0–3.3 V triangle inside a `(-1.0, 4.5)` window. The "before"
+column is what the driver did until this was found:
+
+| Asked | Fired at, before | Fired at, after | Triggered at all, before |
+|---|---|---|---|
+| 0.40 V | — | 0.390 V | never |
+| 0.80 V | — | 0.780 V | never |
+| 1.20 V | — | 1.175 V | never |
+| 1.60 V | 1.126 V | 1.590 V | yes |
+| 2.00 V | ~2.4 V | 1.991 V | yes |
+| 2.40 V | — | 2.392 V | never |
+| 2.80 V | — | 2.789 V | never |
+
+Only asked-levels in roughly **1.27–2.25 V** landed anywhere inside the signal;
+everything else put the threshold outside it, and the capture fell back to its
+timeout with no indication that the level was at fault. After the fix every
+level fires 5/5 with an error of **≤ 25 mV**, consistently about −15 mV — the
+analog delay along the ramp plus comparator offset.
+
+The bug was confirmed before it was fixed by *predicting* it: modelling the
+threshold as `register_to_volts((asked - bottom) / (top - bottom))` reproduced
+all four measurable points to within 0.03 V. See JOURNAL C-26.
+
+### Sample width and the volts conversion (2026-09-20)
+
+**The fast capture modes return one byte per sample, not two.** `Macro` and
+`MacroChop` are 2-byte modes; `Analog`, `AnalogFast` and `AnalogShot` are
+1-byte. The planner switches at **2 MSa/s**, so every rate at or above that
+yields counts on a 0–255 scale rather than 0–65535.
+
+`ConverterCalibration.counts_to_volts` divided by a fixed 16-bit full scale
+regardless, so every fast capture came back compressed 256x toward the window
+bottom. Measured on a 5.02 V square wave, a 1-byte capture read **0.019 V
+peak-to-peak**. The counts were never wrong — only the conversion.
+
+Amplitude of the same signal, before and after passing `Capture.full_scale`
+through:
+
+| Rate | Mode | Width | p-p before | p-p after |
+|---|---|---|---|---|
+| 1 MSa/s | Macro | 2 | 5.05 V | 5.05 V |
+| 2 MSa/s | Analog | 1 | 0.019 V | 4.97 V |
+| 4 MSa/s | AnalogFast | 1 | 0.019 V | 5.02 V |
+| 8 MSa/s | AnalogShot | 1 | 0.019 V | 5.02 V |
+| 13.3 MSa/s | AnalogShot | 1 | — | 4.97 V |
+| 20 MSa/s | AnalogShot | 1 | — | 5.00 V |
+
+**The usable rate range is therefore 20 MSa/s, not 1.** Half the rated 40 MSa/s
+maximum was returning a flat line. Resolution at 8 bits is 27 mV per count on a
+7 V window, which is visible in the rails above. See JOURNAL C-27.
 
 ### Channel selection, measured
 
@@ -455,6 +612,14 @@ so this is specific to AnalogShot at high frequency --- plausibly acquisition
 aperture, but not established. The first sweep let the planner choose freely and
 drifted through four modes, which inflated the apparent rolloff at 100 kHz from
 3.2 dB to 5.3 dB. **Any sweep must pin the mode.**
+
+> **Re-measure this.** These figures predate C-27, which had every 1-byte mode
+> --- `AnalogShot` included --- converting to volts against a 16-bit full scale.
+> The ratio here is 1.28x rather than the 256x that bug produces, so the sweep
+> evidently worked in normalised units and is probably unaffected; "probably" is
+> not a standard this file should keep. The comparison is between a 2-byte and a
+> 1-byte mode, which is exactly what C-27 corrupted, so it deserves redoing now
+> that the conversion is right.
 
 ### Multi-tone spectral behaviour
 
