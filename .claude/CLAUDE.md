@@ -43,14 +43,17 @@ progress. `PLAN.md` is the authority --- read the milestone table there rather
 than trusting a summary here, which is exactly the drift this file has already
 suffered from once.
 
-**One** thing now blocks tagging v1.0: the **absolute voltage scale**, a single
-measurement the bench owner has to make against a known DC source. Until it
-lands `Trace.volts_are_absolute` stays `False` and the GUI says so on its axis.
+**Both axes are now anchored outside the instrument** (2026-09-20), so
+`volts_are_absolute` and `seconds_are_absolute` both report `True`. Read those
+flags as "referred to an external reference", **never** as "accurate":
 
-The **primary clock rate** was the other, and it was measured on 2026-09-20 ---
-40,002,700 Hz +/- 1000 Hz, confirming the inherited 40 MHz to +67 ppm --- so
-`seconds_are_absolute` now reports `True`. Shapes and ratios are trustworthy on
-both axes; absolute *voltages* are not.
+- time, +/- 25 ppm, against a crystal transferred from the host's NTP clock;
+- volts, **+/- 2%**, against an Arduino's nominal 3.3 V regulator rail.
+
+Tagging v1.0 is therefore no longer blocked on a measurement --- it is a
+judgement about whether a 2% voltage axis is what a 1.0 should ship. One reading
+from a trusted meter would settle it and needs no new model. That call is the
+bench owner's; do not make it here.
 
 ## Commands
 
@@ -147,6 +150,11 @@ ls /dev/cu.usbserial-*
   switches at 2 MSa/s. Anything converting counts must pass `Capture.full_scale`
   rather than assume 65535 --- not doing so made every capture above 1 MSa/s read
   flat (JOURNAL C-27). The usable rate range is 20 MSa/s.
+- **Never calibrate at the widest input window.** Omitting `volts=` selects it,
+  and its bottom sits in the converter's saturation knee where the model is a
+  straight line through a curve. Reading one 3.3 V rail: every window clear of
+  the knee agrees within 0.3%, the widest reads 0.16 V low. The convenient
+  default is the least accurate one (JOURNAL C-28).
 - **A frequency reference is not trustworthy because it is crystal-derived.**
   The Arduino used to measure the primary clock ran **+635 ppm** fast; taken at
   its nominal value it would have put the clock 615 ppm wrong and marked it

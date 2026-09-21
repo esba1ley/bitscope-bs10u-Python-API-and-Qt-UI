@@ -759,6 +759,122 @@ is ~0.08 V at the knee and under 0.03 V elsewhere. Upstream's `analog_lo_min` of
 0.07 sits inside our fully-pinned region. At the top, `ConverterHi` of 0.95 works
 cleanly where upstream clamps a BS05 at 0.88.
 
+**The knee costs more than 0.08 V in practice, and it is easy to land in by
+accident.** Reading one steady 3.3 V rail through a range of windows:
+
+| `ConverterLo` | Window | Reported |
+|---|---|---|
+| 0.4116 | (0.0, 4.0) | 3.2989 V |
+| 0.3575 | (-1.0, 4.5) | 3.2951 V |
+| 0.2493 | (-3.0, 8.0) | 3.2939 V |
+| 0.1412 | (-5.0, 9.5) | 3.2267 V |
+| 0.1293 | widest | **3.1306 V** |
+
+Windows clear of the knee agree within 0.3 %; the widest window reads 0.16 V
+low, or 5 %. **The widest window is the least accurate place to measure**, which
+is exactly where a caller lands by omitting `volts=`. That is how the
+calibration spike came to take its reference reading in the worst spot
+available — see JOURNAL C-28.
+
+### Absolute voltage scale, measured (2026-09-20)
+
+The converter scale is no longer referred to the AWG's own assumed amplitude —
+which was circular, the generator being the thing under measurement — but to an
+external regulated rail. `ConverterCalibration.is_absolute` reports `True`.
+
+| Constant | Was | Now |
+|---|---|---|
+| `converter_scale_v` | 18.490 | **18.5108** |
+| `converter_offset_v` | -7.610 | **-7.6186** |
+| `converter_bottom_limit_v` | -5.22 | **-5.2259** |
+| `counts_per_volt` | 4538.2 | **4533.1** |
+| `converter_window_v` | (-4.95, 9.49) | **(-4.9556, 9.5007)** |
+
+`counts_per_volt` is a reciprocal and scales as `1/k` where the volts-valued
+constants scale as `k`. Scaling it the same way would have doubled the error
+instead of removing it.
+
+**Uncertainty ~2 %, and it is entirely the reference's.** The rail is an
+Arduino's 3.3 V regulator output: nominal, not calibrated. The correction came
+to only **+0.11 %**, so the previously assumed scale was already well inside the
+reference's own tolerance. This anchors the scale externally; it does not sharpen
+it. A meter reading replaces the 2 % with the meter's accuracy and needs no new
+model — only a different number for `k`.
+
+**Two candidate references disagreed, and the disagreement identified the bad
+one.** The same board offers a 3.3 V regulator rail and a nominally 5 V logic
+high:
+
+| Reference | Reported | Implied `k` |
+|---|---|---|
+| ground, 0 V | +0.0049 V | — offset confirmed |
+| 3.3 V regulator rail | 3.2930 V | 1.00211 |
+| "5.0 V" logic high | 4.8873 V | 1.02307 |
+
+A 2.09 % disagreement. Since the converter is linear to 1.1 %, three known
+points must be collinear — and they are not: ground→rail gives a slope of
+0.99641 against rail→logic-high at 0.93777. Ground is certain and the regulator
+is actively regulated, so the pair is trusted and the odd one out is the logic
+high, whose true level the pair puts at **4.905 V** rather than 5.000 V. That is
+what an AVR output high sitting at USB-derived V_CC looks like. Anchoring on the
+nominal 5 V instead would have skewed every reported voltage by ~2 %; see
+D-0021.
+
+**Confirmed directly afterwards by measuring the 5 V rail itself.** Channel B
+was moved from the regulator to the board's 5 V pin, leaving the logic high on
+channel A:
+
+| | Reading | Noise (sd) |
+|---|---|---|
+| 5 V rail | 4.8151 V | 18 mV |
+| logic high | 4.8217 V | 18 mV |
+| difference | **-6.7 mV** | |
+
+The logic high tracks the rail to within 7 mV, so `V_OH ≈ V_CC` into a
+high-impedance input and the "5 V logic high" was never an independent
+reference — only a readout of that rail. Three further facts fall out:
+
+- **The rail is not 5 V.** For it to be, `k` would need a further **+3.84 %**,
+  which would put the 3.3 V regulator at 3.427 V — roughly 4 % out of spec. A
+  USB rail at 4.82 V is ordinary once cable drop, the polyfuse and the
+  power-select MOSFET are counted.
+- **It is 90x noisier than the regulator**, 18 mV against 0.2 mV.
+- **It drifts.** The logic high read 4.893, then 4.882, then 4.822 V over one
+  session — 71 mV, 1.5 %. Across the first two the regulator agreed with itself
+  to 3 mV, which is what attributes the drift to the *board's* rail rather than
+  to the instrument: a gain drift here would have moved both.
+
+**A limitation this exposes.** That attribution holds only because the regulator
+happened to be connected at the time. Nothing internal lets this driver detect
+gain drift in the BitScope itself. Measuring both rails *simultaneously* —
+regulator on one channel, 5 V on the other — makes any instrument drift
+common-mode and the 5 V / 3.3 V ratio independent of it.
+
+**Channel A and channel B match to 0.08 %.** Measured by substitution: the same
+regulator on channel A read 3.3090 V and on channel B 3.3064 V, giving
+`gA/gB = 1.00080`. The full swap formula,
+`sqrt((mA·mA')/(mB·mB'))`, gives 1.00098 — the 183 ppm disagreement is the 5 V
+rail having moved between the two halves, which is why the direct comparison of
+one steady source across both channels is the better estimator here. Applying a
+single `ConverterCalibration` to both channels is therefore justified to well
+inside the reference's own uncertainty.
+
+This supersedes nothing but sharpens the earlier "behaves indistinguishably"
+note below, which compared *AC amplitude* of a generator signal and could not
+have resolved a sub-percent DC gain difference either way.
+
+**The regulator itself drifts ~0.35 % over half an hour.** Same source, same
+channel B: 3.2950 V at calibration, 3.3064 V thirty minutes later, +11.4 mV.
+Its *short-term* noise over those same runs is 0.2–0.8 mV, so quietness and
+stability are not the same property and one cannot be inferred from the other.
+The ~2 % quoted for the scale still dominates this, but the reference is not a
+fixed point: a calibration taken from it carries the moment it was taken. A
+meter reading would remove both the tolerance and the drift at once.
+
+**Verified after correction**, same rail, windows clear of the knee: 3.2939 to
+3.2990 V against a 3.300 V reference — within 6 mV, 0.2 %. Ground reads
++0.005 V. The 0-to-logic-high square then measures 0.005 to 4.882 V.
+
 **The absolute scale is still open.** 18.490 V per unit and -7.610 V are
 referred to an assumed 3.3 V generator amplitude. Upstream's BS05 figures
 (18.333, -7.517) differ by 0.9 % and 1.2 %, inside that uncertainty --- so the

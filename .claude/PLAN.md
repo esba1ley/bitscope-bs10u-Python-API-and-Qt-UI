@@ -271,9 +271,15 @@ elsewhere. Upstream's `analog_lo_min` of 0.07 sits inside our fully-pinned
 region. At the top, `ConverterHi` of 0.95 works cleanly where upstream clamps a
 BS05 at 0.88.
 
-**To close criterion 3:** a known DC source. One multimeter reading converts
-every `PROVISIONAL` constant above into a `MEASURED` one, since the model
-structure is already fixed --- only a single scale factor is missing.
+**Criterion 3 met 2026-09-20, to about 2 %.** The scale is referred to an
+Arduino's 3.3 V regulator rail instead of the AWG's assumed amplitude; all five
+`PROVISIONAL` constants are now `MEASURED` and
+`ConverterCalibration.is_absolute` reports `True`. The correction was only
++0.11 %, so the assumed value was already inside the reference's own tolerance
+--- this is an *anchor*, not a precision calibration. The 2 % is entirely the
+rail's, and one meter reading replaces it with the meter's accuracy; the model
+is fitted and only `k` moves. Numbers and the rejected 5 V reference in
+ARCHITECTURE, "Absolute voltage scale"; the choice is D-0021.
 
 ---
 
@@ -326,14 +332,13 @@ actually show. Note that `numpy` is now a hard import dependency of the package
 root via `scope.py`, so even the protocol-only tests need it --- relevant when
 setting up any further environment.
 
-**Criterion 3 not met, and deliberately so (D-0013).** `v1.0.0` is not tagged.
-As of 2026-09-20 **one** axis remains self-consistent but untraceable:
-`volts_are_absolute` still reports `False`, while `seconds_are_absolute` now
-reports `True`. Tagging a 1.0 whose voltage axis is explicitly uncalibrated
-would still overstate what the release provides. It closes with one
-measurement; see Phase 4. `spike/calibrate_absolute.py voltage` runs it and
-prints the corrected constants --- the model is fitted, only a scalar is
-missing.
+**Criterion 3 still not met, but no longer blocked (D-0013).** `v1.0.0` is not
+tagged. As of 2026-09-20 **both** axes are referred to references outside the
+instrument: `seconds_are_absolute` and `volts_are_absolute` both report `True`,
+at ~25 ppm and ~2 % respectively. What remains is a judgement rather than a
+missing measurement --- whether a voltage axis anchored to a nominal regulator
+rail is what a 1.0 should ship. One meter reading would settle it. That is the
+bench owner's call, not a criterion this plan can mark met on its own.
 
 ### The bench session, when the gear is out
 

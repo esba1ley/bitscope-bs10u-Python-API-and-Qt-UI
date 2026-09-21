@@ -56,26 +56,46 @@ stale by the next commit.
 Why v1.0 is not tagged
 ----------------------
 
-One axis remains **self-consistent but not traceable**, and the driver says so
-rather than letting a caller assume otherwise:
+Both axes are now referred to references outside the instrument, and both flags
+report ``True``:
 
-- ``Trace.volts_are_absolute`` is ``False`` --- the converter scale rests on a
-  generator amplitude assumed to be exactly 3.3 V.
+- ``Trace.seconds_are_absolute`` --- the primary clock rate was measured on this
+  unit on 2026-09-20 against an NTP-traceable reference, confirming the
+  inherited 40 MHz to within **67 ppm**, with a combined uncertainty of about
+  25 ppm.
+- ``Trace.volts_are_absolute`` --- the converter scale was referred the same day
+  to an external 3.3 V regulator rail, replacing the AWG amplitude previously
+  assumed, which was circular. Uncertainty about **2 %**, entirely the rail's
+  own tolerance.
 
-``Trace.seconds_are_absolute`` is now ``True``. The primary clock rate was
-measured on this unit on 2026-09-20 against an NTP-traceable reference, which
-confirmed the inherited 40 MHz to within 67 ppm.
+**Read these flags as "anchored outside the instrument", never as "accurate".**
+Each constant's note carries its own uncertainty, and 2 % is a long way from a
+calibrated instrument.
 
-Ratios and shapes are trustworthy on both axes, and time is now trustworthy in
-absolute terms as well. Absolute voltages are not. That closes with a single
-reading from a known DC source, and ``spike/calibrate_absolute.py`` reduces it
-to one command. Tagging a 1.0 whose voltage axis is uncalibrated would
-overstate the release.
+What remains before tagging is therefore a judgement, not a missing
+measurement: whether a voltage axis anchored to a nominal regulator rail is
+what a 1.0 should ship. One reading from a trusted meter would settle it, and
+would need no new model --- ``spike/calibrate_absolute.py voltage`` reduces it
+to one command and only a scale factor moves.
 
 Settled
 -------
 
 Questions that were open and are now answered:
+
+**The absolute voltage scale.** Referred on 2026-09-20 to an external 3.3 V
+regulator rail rather than to the waveform generator's own assumed amplitude,
+which was circular --- the generator being the thing measured. All five
+converter constants are now ``MEASURED``. The correction was only **+0.11 %**,
+so the assumed scale had been well inside the reference's tolerance all along.
+Accuracy is about 2 %, which is the rail's, not the instrument's.
+
+Two candidate references on the same board disagreed by 2.09 %, and the
+disagreement settled which to trust: the converter is linear to 1.1 %, so three
+known points must be collinear, and ground plus the regulated rail plus a
+nominal 5 V logic high are not. The logic high is the odd one out --- its true
+level is 4.905 V, which is what an AVR output sitting at USB-derived V_CC
+actually is. See :doc:`calibration`.
 
 **The primary clock rate.** Measured at **40.0027 MHz +/- 0.0010 MHz** on
 2026-09-20, confirming rather than overturning the 40 MHz inherited from a
@@ -126,14 +146,6 @@ suite, so the archive and the driver cannot drift apart. The archive is
 
 Still open
 ----------
-
-.. todo::
-
-   **The absolute voltage scale.** ``converter_scale_v`` and
-   ``converter_offset_v`` are referred to an assumed 3.3 V generator amplitude
-   and are marked ``PROVISIONAL``. Upstream's BS05 figures differ by about 1 %,
-   which is *inside* that uncertainty --- so the data is consistent with the two
-   sharing an analog scale and cannot establish a difference either way.
 
 .. todo::
 

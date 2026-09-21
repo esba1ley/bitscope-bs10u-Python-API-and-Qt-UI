@@ -457,6 +457,25 @@ everything above 1 MSa/s had been coming back flat, because the fast capture
 modes return one byte per sample and the volts conversion assumed two (C-27).
 That one restored 2--20 MSa/s, half the instrument's rate range.
 
+**The voltage scale, closed the same day.** Both v1.0 blockers are now referred
+to external references. The voltage one is the weaker of the two --- an
+Arduino's 3.3 V regulator rail, good to about 2 %, which is the rail's tolerance
+and not something this driver can improve. The correction came to +0.11 %, so
+the previously assumed scale had been well inside that all along; what changed
+is that it is no longer *circular*, having been referred to the waveform
+generator's own unverified amplitude while the generator was the thing being
+measured.
+
+The interesting part was that the board offered **two** references which
+disagreed by 2.09 %, and the request was to use both. A nominal 5 V logic high
+and a regulated 3.3 V rail cannot both be right. Linearity decided it without
+needing a meter: the converter is linear to 1.1 %, so three known points must be
+collinear, and ground plus rail plus a true 5.000 V are not. The logic high is
+the odd one out at an actual 4.905 V --- an AVR output at USB-derived V_CC,
+which is not 5 V and was never going to be. D-0021. A nominal rating is not a
+measurement, and the only reason this was catchable is that a *third* point,
+ground, was free.
+
 **A bench gotcha worth more than it looks.** Mid-session the link began raising
 `ReplyTimeoutError: wanted 2 replies, got 1`, which reads like a device or
 framing fault. The cause was the GUI running against the same instrument: macOS
@@ -474,6 +493,58 @@ corrupted the fit silently rather than loudly.
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-29 · Short-term quiet mistaken for long-term stable
+
+The 3.3 V regulator read 3.2950 V on channel B at calibration and 3.3090 V on
+channel A half an hour later. Two explanations fitted: a 0.3 % gain difference
+between the channels, or the regulator having drifted.
+
+Drift was argued *against*, on the grounds that the regulator's measured noise
+was 0.22 mV and a 0.27 % move therefore looked implausible for it. That is a
+non-sequitur. Short-term noise bounds how much a source jitters between
+consecutive readings; it says nothing whatever about where it sits half an hour
+later. The two are different properties of a supply and the datasheet lists them
+separately for that reason.
+
+A substitution measurement settled it in a minute: the same regulator on each
+channel in turn gives `gA/gB = 1.00080`, so the channels match to 0.08 %, and
+the regulator had in fact drifted +11.4 mV. Exactly the explanation that had
+been reasoned away.
+
+Two things worth keeping. **Substitution beats reasoning about magnitudes** ---
+the same trick as the `hair_trigger` experiment in C-24: change one thing, see
+what moves, and stop arguing about whether a number is plausible. And *a
+reference that is quiet is not thereby accurate*, which matters here because the
+voltage scale is anchored to this rail: the calibration carries the moment it
+was taken, not just the rail's tolerance.
+
+### C-28 · The calibration spike measured in the worst place available
+
+`measure_dc` captured without passing `volts=`, which selects the **widest**
+window --- whose bottom sits at `converter_lo_min`, inside the knee where the
+converter saturates and the model is a straight line drawn through a curve. The
+spike existed to establish the voltage scale, and it was taking its reference
+reading in the one region the model is known to fit worst.
+
+Caught by a disagreement that should not have existed: a careful by-hand
+measurement of the same 3.3 V rail read 3.2930 V, the spike read 3.1347 V. Same
+instrument, same input, same minute --- 4.8 % apart. Converted volts are meant
+to be window-independent, so one of the two had to be wrong about something.
+
+Sweeping the window settled it, and the answer was reassuring rather than
+alarming: every window clear of the knee agrees within 0.3 %, and only the two
+nearest the clamp fall away, the widest by 0.16 V. Not a new defect --- the
+documented knee, behaving as documented, being sampled at exactly the wrong
+point by a default nobody had thought about.
+
+Two things worth keeping. **A default that is convenient is not a default that
+is correct**: `volts=` unset means "widest", which reads as "most general" and
+is in fact "least accurate". And *the discrepancy was only visible because the
+same quantity was measured two ways.* Had the spike been the only measurement it
+would have returned k = 1.05272 with no sign of trouble, and a 5 % modelling
+error would have been folded permanently into the constant it was establishing.
+The by-hand cross-check was not diligence, it was the whole safeguard.
 
 ### C-27 · Everything above 1 MSa/s came back flat
 
