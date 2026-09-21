@@ -319,8 +319,14 @@ class Scope:
 
         if trigger_level_v is None:
             trigger_level_v = (bottom + top) / 2
-        # The comparator threshold is a fraction of the selected window.
-        level = (trigger_level_v - bottom) / (top - bottom)
+        # The comparator takes a fraction of the converter's *full* range --
+        # the same affine map ConverterLo/ConverterHi pass through -- not a
+        # fraction of the selected window. Normalising against the window made
+        # the trigger fire at the wrong voltage and, near the window's edges,
+        # never fire at all: the capture fell back to its timeout in silence.
+        # See JOURNAL C-26. TriggerLevel is U0.16, so the result must be in
+        # [0, 1); a level the converter cannot reach clamps rather than wraps.
+        level = cal.volts_to_register(trigger_level_v)
         level = min(max(level, 0.0), 1.0)
 
         captured = capture(

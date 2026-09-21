@@ -675,6 +675,40 @@ def test_the_time_axis_zero_lands_on_the_triggering_edge(scope, loopback_channel
     )
 
 
+@pytest.mark.parametrize("level", [0.5, 1.2, 2.0, 2.8])
+def test_the_trigger_fires_at_the_voltage_it_was_asked_for(scope, loopback_channel, level):
+    """A linear ramp makes the threshold directly readable at ``t = 0``.
+
+    The level used to be normalised against the requested capture window rather
+    than the converter's full range. Inside a (-1, 4.5) window that made asking
+    for 1.60 V fire at 1.13 V and asking for 2.20 V fire at 3.13 V, while any
+    level outside roughly 1.27--2.25 V never fired at all --- the capture fell
+    back to its timeout with nothing to say about it. JOURNAL C-26.
+    """
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    scope.generate(500.0, waveform=Waveform.TRIANGLE)
+    try:
+        trace = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=4e-3,
+            samples=2000,
+            volts=(-1.0, 4.5),
+            trigger_level_v=level,
+            trigger_position=0.25,
+            timeout_s=0.3,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert trace.cause is TraceStatus.Done, (
+        f"no trigger at {level} V on a 0-3.3 V ramp: the threshold is landing "
+        "outside the signal entirely"
+    )
+    assert trace.volts[trace.trigger_index] == pytest.approx(level, abs=0.15)
+
+
 def test_stopping_the_generator_silences_the_pin(device, loopback_channel):
     """Measure the pin, do not trust the flag.
 

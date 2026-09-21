@@ -145,3 +145,61 @@ def test_the_widest_window_is_the_default_capture_range():
     cal = scope.calibration
     assert (bottom, top) == cal.window(cal.lo_min, cal.hi_max)
     assert top > bottom
+
+
+# -- trigger level --------------------------------------------------------
+
+
+class _CaptureReachedError(Exception):
+    """Raised by the spy below to end the call once the level is captured."""
+
+
+def _spying_scope(monkeypatch):
+    """Build a Scope whose capture() records its arguments instead of running."""
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    seen: dict = {}
+
+    def spy(_vm, **kwargs):
+        seen.update(kwargs)
+        raise _CaptureReachedError
+
+    monkeypatch.setattr("bitscope.scope.capture", spy)
+    return scope, seen
+
+
+@pytest.mark.parametrize("asked", [0.5, 1.6, 2.2, 3.0])
+def test_the_trigger_level_is_referred_to_the_converter_not_the_window(monkeypatch, asked):
+    """The comparator takes a fraction of the converter's *full* range.
+
+    It was normalised against the requested capture window instead. Measured on
+    the bench with a 0--3.3 V triangle inside a (-1, 4.5) window: asking for
+    1.60 V triggered at 1.13 V, asking for 2.20 V triggered at 3.13 V, and any
+    level outside roughly 1.27--2.25 V never triggered at all --- the capture
+    silently fell back to its timeout. See JOURNAL C-26.
+    """
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A",), volts=(-1.0, 4.5), trigger_level_v=asked)
+    assert seen["trigger_level"] == pytest.approx(scope.calibration.volts_to_register(asked))
+
+
+def test_the_default_trigger_level_sits_mid_window(monkeypatch):
+    """Defaulting to the middle of the window is right; converting it is the fix."""
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A",), volts=(-1.0, 4.5))
+    cal = scope.calibration
+    assert seen["trigger_level"] == pytest.approx(cal.volts_to_register(1.75))
+
+
+@pytest.mark.parametrize("asked", [-40.0, 40.0])
+def test_an_unreachable_trigger_level_is_clamped_to_the_register_range(monkeypatch, asked):
+    """``TriggerLevel`` is ``U0.16``; a value outside [0, 1) cannot be encoded."""
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A",), volts=(-1.0, 4.5), trigger_level_v=asked)
+    assert 0.0 <= seen["trigger_level"] <= 1.0
