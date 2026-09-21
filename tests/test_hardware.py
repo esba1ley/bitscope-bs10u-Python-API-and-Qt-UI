@@ -531,11 +531,17 @@ def test_the_converter_clamp_is_where_it_was_measured(device, loopback, loopback
     assert max(spans) - min(spans) < 0.02 * max(spans), spans
 
 
-def test_the_calibration_reports_itself_as_not_absolute(device):
-    """Anything converting to volts must be able to say the scale is unverified."""
+def test_the_calibration_reports_itself_as_absolute(device):
+    """The scale was referred to an external 3.3 V rail on 2026-09-20.
+
+    It rested on the AWG's own assumed amplitude before that, which was
+    circular: the generator was the thing being measured. The flag says the
+    scale is anchored outside the instrument, not that it is highly accurate
+    --- the reference rail contributes about 2%.
+    """
     from bitscope.calibrate import calibration_for
 
-    assert calibration_for(device.model()).is_absolute is False
+    assert calibration_for(device.model()).is_absolute is True
 
 
 # -- Phase 5: the instrument API ------------------------------------------
@@ -608,12 +614,14 @@ def test_a_narrower_window_gives_the_same_volts(scope, loopback_channel):
     assert narrow.mean_v == pytest.approx(wide.mean_v, abs=0.2)
 
 
-def test_the_scope_reports_time_traceable_but_not_voltage(scope, loopback_channel):
-    """The clock is measured; the voltage scale still rests on an assumed 3.3 V.
+def test_the_scope_reports_both_axes_as_traceable(scope, loopback_channel):
+    """Both calibrations were closed on 2026-09-20, against separate references.
 
-    These two flags are deliberately independent, so closing one calibration
-    does not quietly imply the other. Voltage closes with one DMM reading ---
-    see PLAN.md, Phase 4.
+    The flags stayed deliberately independent throughout, so closing one never
+    implied the other: time was settled against a transferred crystal hours
+    before voltage was settled against a regulator rail. Neither flag claims
+    accuracy --- each constant's note carries its own uncertainty, 25 ppm for
+    the clock and about 2% for the voltage scale.
     """
     scope.generate(1000.0)
     try:
@@ -621,7 +629,7 @@ def test_the_scope_reports_time_traceable_but_not_voltage(scope, loopback_channe
     finally:
         scope.stop_generator()
     assert trace.seconds_are_absolute is True
-    assert trace.volts_are_absolute is False
+    assert trace.volts_are_absolute is True
 
 
 def test_the_time_axis_zero_lands_on_the_triggering_edge(scope, loopback_channel):
@@ -635,11 +643,13 @@ def test_the_time_axis_zero_lands_on_the_triggering_edge(scope, loopback_channel
 
     **A square wave is essential here, not incidental.** The first version of
     this test used a sine and failed at +18.7 samples with the fix in place. A
-    slow sine crosses the trigger level at about 0.02 V per sample, so the
-    comparator threshold sitting ~0.36 V from the ADC's idea of the same
-    voltage --- which it does, while ``volts_are_absolute`` is ``False`` ---
-    turns into tens of samples of apparent timing error. A square edge is
-    vertical and immune to it. JOURNAL C-25.
+    slow sine crosses the trigger level at only about 0.02 V per sample, so any
+    disagreement between the comparator threshold and the ADC's reading of the
+    same voltage becomes tens of samples of apparent *timing* error --- it was
+    0.36 V at the time, which is what C-26 later turned out to be. C-26 is
+    fixed and the disagreement is now under 25 mV, so a sine would pass today;
+    the square stays because the test should not depend on that staying true.
+    JOURNAL C-25.
     """
     import numpy as np
 

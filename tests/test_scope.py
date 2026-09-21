@@ -121,7 +121,7 @@ def test_a_virtual_machine_can_be_injected():
     scope = Scope(vm=VirtualMachine(Transport(link)))
     assert scope.port == "<injected>"
     assert scope.revision == "BS001003"
-    assert scope.calibration.is_absolute is False
+    assert scope.calibration.is_absolute is True
     assert link.exhausted
 
 

@@ -167,9 +167,15 @@ def test_a_degenerate_window_is_refused():
         degenerate.volts_to_counts([1.0], 0.5, 0.5)
 
 
-def test_the_calibration_declares_that_it_is_not_absolute():
-    """It is self-consistent, but the scale rests on an assumed amplitude."""
-    assert CAL.is_absolute is False
+def test_the_calibration_declares_that_it_is_absolute():
+    """The scale rested on the AWG's own assumed amplitude, which was circular.
+
+    Referred to an external 3.3 V rail on 2026-09-20. ``is_absolute`` says the
+    scale is anchored to something outside the instrument; it does not claim
+    high accuracy, and the constant's note carries the ~2% that the reference
+    itself contributes.
+    """
+    assert CAL.is_absolute is True
 
 
 def test_an_unknown_model_names_what_is_missing():
