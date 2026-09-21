@@ -5,6 +5,27 @@
 the other", raised after a substitution measurement found the two channels'
 gains differing by 0.08 %.
 
+## Diagram
+
+`2026-09-20-per-channel-calibration.puml`, rendered beside it as `.svg`. Today
+and the proposal side by side, with the register-level reason the converter
+stays shared.
+
+There is no Makefile here — `docs/uml/Makefile` renders the published set and
+this directory is transient. Render it the same way that one does, pinning
+Graphviz rather than trusting `PATH`, and check the result is a diagram rather
+than an error image:
+
+```sh
+GRAPHVIZ_DOT=/opt/local/bin/dot \
+  plantuml -graphvizdot /opt/local/bin/dot -tsvg 2026-09-20-per-channel-calibration.puml
+grep -q 'data-diagram-type=' 2026-09-20-per-channel-calibration.svg \
+  || echo "ERROR: error image, not a diagram"
+```
+
+The `@startuml` id must match the filename stem, or PlantUML names the output
+after the id and the guard checks a file that was never written.
+
 ## Problem
 
 Every volt this driver reports passes through a single `ConverterCalibration`
