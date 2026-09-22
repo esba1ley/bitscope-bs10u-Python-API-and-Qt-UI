@@ -251,8 +251,12 @@ def _bs001003() -> DeviceModel:
             "converter_window_v": Constant(
                 (-4.9556, 9.5007),
                 measured,
-                "follows from the per-channel zero counts and counts_per_volt. Same "
-                "reference and uncertainty as converter_scale_v",
+                "derived from the retired zero_volt_counts (22490) and "
+                "counts_per_volt, and **not recomputed** when that constant was "
+                "split per channel on 2026-09-21 -- the per-channel zeros, 22496 "
+                "and 22464, bracket it. Nothing reads this at runtime; it is "
+                "informational. Same reference and uncertainty as "
+                "converter_scale_v",
             ),
             "converter_scale_v": Constant(
                 18.5108,

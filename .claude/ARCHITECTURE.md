@@ -928,6 +928,74 @@ data is *consistent* with the BS10 sharing the BS05 analog scale and cannot
 establish a difference either way. Both are `PROVISIONAL`; one known DC source
 closes it.
 
+### Per-channel calibration (2026-09-21)
+
+**The converter is shared; the correction is per channel.** `ConverterLo`
+(0x64) and `ConverterHi` (0x66) are single registers — one ADC window, chopped
+between channels — so a per-channel difference cannot live in
+`ConverterCalibration`. It lives in each channel's analog front end, ahead of
+the shared ADC, and is modelled by `ChannelCorrection` (gain, offset,
+`is_absolute`), identity until measured. See D-0022.
+
+```
+count ─► ConverterCalibration ─► converter volts ─► ChannelCorrection ─► input volts
+         (shared: scale, offset,                    (per channel: gain,
+          lo_min, hi_max, bottom_limit)              offset)
+```
+
+| Constant | Value | Provenance |
+|---|---|---|
+| `channel_a_gain` | 1.00080 | measured, by substitution |
+| `channel_b_gain` | 1.0 | derived — **by construction**, the anchor was taken on B |
+| `channel_a_offset_v` | -0.0049 | derived from `channel_a_zero_counts` |
+| `channel_b_offset_v` | +0.0063 | derived from `channel_b_zero_counts` |
+| `channel_a_zero_counts` | 22496 | measured, channel A tied to ground |
+| `channel_b_zero_counts` | 22464 | derived, inferred from a sine minimum |
+
+`zero_volt_counts` is retired: one constant whose own note carried two different
+measurements, 22496 on A and 22464 on B.
+
+**Two directions, deliberately opposite.** The capture window is the **union**
+over captured channels (unapply the request through each, take the lowest
+bottom and highest top) so no captured channel clips. `widest_window_v` is the
+**intersection** (highest bottom, lowest top) because it is a bound offered to a
+caller and must be achievable everywhere. Making them agree would be a defect,
+not a cleanup.
+
+**Verified on the instrument**, both inputs tied to ground: the two channels
+agree to **7.8 mV**, and each reads within 10.5 mV of zero. Guarded by two tests
+behind a `--both-grounded` flag, since they need wiring the rest of the tier
+does not.
+
+### A channel's zero is not a single number (2026-09-21)
+
+**The grounded reading moves with the capture window, and separately with the
+capture duration.** Both inputs tied to ground, five captures per point:
+
+| Window | CH A | CH B | A − B |
+|---|---|---|---|
+| (-1.0, 1.0) | +5.28 mV | +12.38 mV | -7.1 |
+| (-0.5, 1.0) | +2.81 | +9.73 | -6.9 |
+| (-1.0, 4.5) | +2.14 | +10.45 | -8.3 |
+| (0.0, 4.0) | -1.27 | +5.80 | -7.1 |
+| (-1.0, 6.0) | +1.46 | +6.67 | -5.2 |
+| (-3.0, 8.0) | -2.58 | -1.57 | -1.0 |
+
+It decomposes cleanly. **The channel-to-channel difference is roughly constant
+at ~7 mV**, which is a genuine per-channel property and is what a per-channel
+offset constant can correct. **The common-mode part swings ~8 mV with the
+window**, moving both channels together — that is the shared converter model,
+and no per-channel offset can touch it. Duration matters too: grounded A read
++2.7 mV at one duration and +5.3 mV at another, same window.
+
+**So an offset constant is meaningful only to about ±8 mV**, and only at the
+window and duration it was measured in. Newly measured values were therefore
+*not* adopted on 2026-09-21: writing them down would imply a precision the
+method does not have. The figures are also far below the **±2 %** — roughly
+±100 mV at 5 V — that the voltage reference itself contributes, so they change
+no measurement that can be trusted today. Closing this needs a better reference,
+not a better offset.
+
 ### Throughput, measured
 
 Established before designing the GUI, because the interaction model depends on

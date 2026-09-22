@@ -1,6 +1,6 @@
 # Per-channel calibration — design
 
-**Status:** proposed · 2026-09-20
+**Status:** **implemented 2026-09-21**, see D-0022 · proposed 2026-09-20
 **Supersedes nothing.** Implements the principle "never infer one channel from
 the other", raised after a substitution measurement found the two channels'
 gains differing by 0.08 %.

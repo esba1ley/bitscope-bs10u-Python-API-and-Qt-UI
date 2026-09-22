@@ -151,6 +151,16 @@ ls /dev/cu.usbserial-*
   switches at 2 MSa/s. Anything converting counts must pass `Capture.full_scale`
   rather than assume 65535 --- not doing so made every capture above 1 MSa/s read
   flat (JOURNAL C-27). The usable rate range is 20 MSa/s.
+- **The converter is shared; corrections are per channel.** `ConverterLo` and
+  `ConverterHi` are single registers -- one ADC window chopped between channels --
+  so per-channel differences live in `ChannelCorrection`, applied after
+  `ConverterCalibration`. Anything converting counts needs both. Window selection
+  takes the **union** over captured channels; `widest_window_v` takes the
+  **intersection**. Opposite on purpose (D-0022).
+- **A channel's zero is not a single number.** The grounded reading moves ~8 mV
+  with the capture window and again with the duration, so an offset constant is
+  meaningful only to about that, and only where it was measured. Far inside the
+  ~2% the voltage reference contributes; do not chase it.
 - **Shot modes sample the pre-trigger region at a fixed rate**, `primary_clock/8`
   (`/16` chopped), whatever rate is asked for; the post-trigger region runs at
   the requested rate. `Trace.seconds` is piecewise as a result, and anything
