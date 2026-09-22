@@ -101,7 +101,7 @@ def measure_frequency(scope, channel, repeats=15):
 def main(argv=None):
     """Measure a known reference and report the corrected constants."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("mode", choices=("voltage", "time"))
+    ap.add_argument("mode", choices=("voltage", "time", "channel"))
     ap.add_argument(
         "--applied",
         type=float,
@@ -111,11 +111,38 @@ def main(argv=None):
     )
     ap.add_argument("--channel", default="A", choices=("A", "B"))
     ap.add_argument("--port", default=None)
+    ap.add_argument(
+        "--zero",
+        action="store_true",
+        help="measure this channel's offset from a grounded input instead of its gain",
+    )
     args = ap.parse_args(argv)
 
     with Scope(args.port) if args.port else Scope.discover() as scope:
         model = scope.model
         print(f"{scope!r}\n")
+
+        if args.mode == "channel":
+            name = args.channel
+            if args.zero:
+                reported, spread = measure_dc(scope, name, 0.0)
+                print(f"\n  grounded {name}: {reported:+.4f} V (+/- {spread:.4f})")
+                print("\n--- paste into bitscope/models.py ---\n")
+                print(f'  "channel_{name.lower()}_offset_v": {-reported:.4f}')
+                return 0
+            applied = args.applied[0]
+            reported, spread = measure_dc(scope, name, applied)
+            correction = scope.correction(name)
+            # measure_dc reports through the *current* correction, so back it out
+            # before computing the new one, or each run compounds the last.
+            raw = correction.unapply(reported)
+            print(f"\n  applied {applied:.4f} V   raw {raw:.4f} V   (+/- {spread:.4f})")
+            print("\n--- paste into bitscope/models.py ---\n")
+            print(
+                f'  "channel_{name.lower()}_gain": {(applied - correction.offset_v) / raw:.5f}'
+            )
+            return 0
+
         factors = []
         for applied in args.applied:
             if args.mode == "voltage":
