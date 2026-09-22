@@ -440,12 +440,16 @@ class Scope:
         converter_lo, converter_hi = cal.settings_for(min(lows), max(highs))
         bottom, top = cal.window(converter_lo, converter_hi)
 
+        trigger_channel = (trigger or channels[0]).upper()
         if trigger_level_v is None:
-            # low_v/high_v, not bottom/top: those are converter volts (the
-            # union across captured channels) and would be unapplied a second
-            # time below. This stays the requested window's own midpoint, in
-            # the same input volts an explicit trigger_level_v would be.
-            trigger_level_v = (low_v + high_v) / 2
+            # bottom/top are the *achieved* converter-volts window -- pinned
+            # at the clamp if the request wasn't reachable, per settings_for's
+            # documented pinning behaviour -- not the requested low_v/high_v.
+            # Mapping it through the trigger channel's own correction keeps
+            # the default inside the achieved window, so it can never clamp
+            # at the register floor/ceiling below; the requested window can,
+            # on a pinning request. See JOURNAL C-26.
+            trigger_level_v = sum(self._corrections[trigger_channel].apply([bottom, top])) / 2
         # The comparator takes a fraction of the converter's *full* range --
         # the same affine map ConverterLo/ConverterHi pass through -- not a
         # fraction of the selected window. Normalising against the window made
@@ -457,7 +461,6 @@ class Scope:
         # level named in input volts travels back through that channel's
         # correction before becoming a register value. The trigger names one
         # channel, so there is nothing ambiguous here. See D-0022.
-        trigger_channel = (trigger or channels[0]).upper()
         level = cal.volts_to_register(
             self._corrections[trigger_channel].unapply(trigger_level_v)
         )

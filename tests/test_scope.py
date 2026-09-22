@@ -205,6 +205,36 @@ def test_the_default_trigger_level_sits_mid_window(monkeypatch):
     assert seen["trigger_level"] == pytest.approx(expected)
 
 
+def test_the_default_trigger_level_uses_the_achieved_window_on_a_pinning_request(monkeypatch):
+    """A pinned request's default sits at the *achieved* window's midpoint.
+
+    ``settings_for`` documents bottom-pinning as supported, not an error: a
+    requested window the device cannot reach shifts its bottom to the measured
+    clamp. Defaulting from the *requested* window's midpoint instead would not
+    just disagree with the achieved one -- for a request wide enough, it can
+    fall outside the achievable register range entirely and clamp at the
+    floor, which is exactly the silent-timeout failure mode JOURNAL C-26
+    documents (see the comment above ``TriggerLevel`` in ``scope.py``).
+    """
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A",), volts=(-10.0, 5.0))
+    cal = scope.calibration
+    correction = scope.correction("A")
+    converter_lo, converter_hi = cal.settings_for(
+        correction.unapply(-10.0), correction.unapply(5.0)
+    )
+    bottom, top = cal.window(converter_lo, converter_hi)
+    achieved_level = cal.volts_to_register(
+        correction.unapply(sum(correction.apply([bottom, top])) / 2)
+    )
+    assert seen["trigger_level"] == pytest.approx(achieved_level)
+    # The requested window's own midpoint is a different, wrong answer here --
+    # confirms this case actually distinguishes the two resolutions.
+    requested_level = cal.volts_to_register(correction.unapply((-10.0 + 5.0) / 2))
+    assert seen["trigger_level"] != pytest.approx(requested_level)
+
+
 @pytest.mark.parametrize("asked", [-40.0, 40.0])
 def test_an_unreachable_trigger_level_is_clamped_to_the_register_range(monkeypatch, asked):
     """``TriggerLevel`` is ``U0.16``; a value outside [0, 1) cannot be encoded."""
@@ -382,6 +412,28 @@ def test_a_dual_capture_applies_each_channels_correction_independently(monkeypat
     # Identical counts through the same converter window; only the channel's
     # own gain differs, which is what pins correction.apply(cal.counts_to_volts(...)).
     assert np.allclose(traces["A"].volts, 2.0 * traces["B"].volts)
+
+
+def test_a_dual_capture_reports_each_channels_window_in_its_own_volts(monkeypatch):
+    """``Trace.window_v`` is that channel's own input volts, not the shared window.
+
+    Reverting to ``window_v=(bottom, top)`` -- the raw converter-volts window --
+    would leave every other test in this suite green, since none of them reads
+    ``window_v`` off a real capture. Two channels with clearly different gains,
+    rather than the real model's 0.08 %, make a regression to the shared window
+    unmissable.
+    """
+    from bitscope.calibrate import ChannelCorrection
+
+    scope = _scope_with_fabricated_capture(monkeypatch)
+    scope._corrections["A"] = ChannelCorrection(gain=2.0, offset_v=0.0, is_absolute=True)
+    scope._corrections["B"] = ChannelCorrection(gain=1.0, offset_v=0.0, is_absolute=False)
+
+    traces = scope.capture(channels=("A", "B"), volts=(-1.0, 4.5))
+
+    bottom, top = traces["B"].window_v  # gain 1.0, offset 0.0: passes through unchanged
+    assert traces["A"].window_v == pytest.approx((2.0 * bottom, 2.0 * top))
+    assert traces["A"].window_v != pytest.approx(traces["B"].window_v)
 
 
 def test_the_trigger_level_is_corrected_for_the_triggering_channel(monkeypatch):
