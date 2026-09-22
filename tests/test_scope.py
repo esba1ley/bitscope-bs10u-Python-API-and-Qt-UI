@@ -403,3 +403,36 @@ def test_the_trigger_level_defaults_to_the_first_captured_channel(monkeypatch):
         scope.capture(channels=("A",), volts=(-1.0, 4.5), trigger_level_v=1.60)
     expected = scope.calibration.volts_to_register(scope.correction("A").unapply(1.60))
     assert seen["trigger_level"] == pytest.approx(expected)
+
+
+# -- window selection -------------------------------------------------------
+
+
+def test_the_window_covers_every_captured_channel(monkeypatch):
+    """The window must cover every channel being captured.
+
+    ``volts=`` is in input volts; ConverterLo/Hi are in converter volts, and
+    the channels map between them differently. Selecting for one channel could
+    clip the other, so the window is the union over those captured.
+    """
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A", "B"), volts=(-1.0, 4.5))
+    cal = scope.calibration
+    lows = [scope.correction(n).unapply(-1.0) for n in ("A", "B")]
+    highs = [scope.correction(n).unapply(4.5) for n in ("A", "B")]
+    expected_lo, expected_hi = cal.settings_for(min(lows), max(highs))
+    assert seen["converter_lo"] == pytest.approx(expected_lo)
+    assert seen["converter_hi"] == pytest.approx(expected_hi)
+
+
+def test_a_single_channel_window_uses_only_that_channel(monkeypatch):
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("B",), volts=(-1.0, 4.5))
+    cal = scope.calibration
+    expected_lo, expected_hi = cal.settings_for(
+        scope.correction("B").unapply(-1.0), scope.correction("B").unapply(4.5)
+    )
+    assert seen["converter_lo"] == pytest.approx(expected_lo)
+    assert seen["converter_hi"] == pytest.approx(expected_hi)

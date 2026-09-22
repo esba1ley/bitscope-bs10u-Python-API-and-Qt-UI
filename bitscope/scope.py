@@ -430,11 +430,22 @@ class Scope:
         """
         cal = self._calibration
         low_v, high_v = self.widest_window_v if volts is None else volts
-        converter_lo, converter_hi = cal.settings_for(low_v, high_v)
+        # volts= is in *input* volts and ConverterLo/Hi are in *converter*
+        # volts, and the channels map between them differently. Take the union
+        # over the captured channels so none of them clips; selecting for one
+        # would quietly clip the other. See D-0022.
+        names = [name.upper() for name in channels]
+        lows = [self._corrections[name].unapply(low_v) for name in names]
+        highs = [self._corrections[name].unapply(high_v) for name in names]
+        converter_lo, converter_hi = cal.settings_for(min(lows), max(highs))
         bottom, top = cal.window(converter_lo, converter_hi)
 
         if trigger_level_v is None:
-            trigger_level_v = (bottom + top) / 2
+            # low_v/high_v, not bottom/top: those are converter volts (the
+            # union across captured channels) and would be unapplied a second
+            # time below. This stays the requested window's own midpoint, in
+            # the same input volts an explicit trigger_level_v would be.
+            trigger_level_v = (low_v + high_v) / 2
         # The comparator takes a fraction of the converter's *full* range --
         # the same affine map ConverterLo/ConverterHi pass through -- not a
         # fraction of the selected window. Normalising against the window made
@@ -501,7 +512,7 @@ class Scope:
                 pre_trigger_sample_rate_hz=raw.pre_trigger_sample_rate_sa_per_s,
                 trigger_index=raw.trigger_index,
                 cause=raw.cause,
-                window_v=(bottom, top),
+                window_v=tuple(correction.apply([bottom, top])),
                 volts_are_absolute=cal.is_absolute and correction.is_absolute,
                 seconds_are_absolute=seconds_absolute,
             )
