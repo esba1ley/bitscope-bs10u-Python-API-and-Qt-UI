@@ -352,6 +352,48 @@ def test_an_unknown_channel_names_what_exists():
         scope.correction("C")
 
 
+def _plain_scope():
+    """Build a Scope over a fake link, with no capture monkeypatching."""
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    return Scope(vm=VirtualMachine(Transport(link)))
+
+
+@pytest.mark.parametrize("kwargs", [{"channels": ("C",)}, {"channels": ("A",), "trigger": "C"}])
+def test_a_channel_this_device_lacks_names_what_it_has(kwargs):
+    """Pins the error type, which per-channel correction moved (D-0022).
+
+    ``capture()`` used to reach :mod:`bitscope.capture` and be told
+    ``ValueError("channels must be from 'A', 'B'")``. The window and trigger
+    now go through each channel's correction first, so that check is no longer
+    what a bad name meets. The deliberate answer is **KeyError** at this layer:
+    ``Scope.correction`` and ``TraceSet.__getitem__`` already raise it for a
+    channel that is not there, and a channel name indexes a per-channel
+    mapping. ValueError stays for a channel that exists but is used wrongly ---
+    see the two tests below.
+    """
+    with pytest.raises(KeyError, match=r"no channel 'C'.*\['A', 'B'\]"):
+        _plain_scope().capture(**kwargs)
+
+
+def test_a_trigger_on_an_uncaptured_channel_still_explains_itself():
+    """'B' exists, so it is a misuse rather than a missing channel: ValueError."""
+    with pytest.raises(ValueError, match="not among captured channels"):
+        _plain_scope().capture(channels=("A",), trigger="B")
+
+
+def test_capturing_no_channels_says_so():
+    """The GUI relies on this: ChannelPanel refuses to turn the last channel off.
+
+    Taking the window union over no channels otherwise fails inside ``min()``,
+    which names neither the argument nor the caller's mistake.
+    """
+    with pytest.raises(ValueError, match="at least one channel"):
+        _plain_scope().capture(channels=())
+
+
 def _scope_with_fabricated_capture(monkeypatch, counts=(0, 64, 128, 255)):
     """Build a Scope whose ``capture()`` runs the real conversion path.
 
