@@ -198,13 +198,48 @@ def _bs001003() -> DeviceModel:
                 "hundred: the measurement does not support more figures. See "
                 "ARCHITECTURE.md, 'Primary clock'",
             ),
-            "zero_volt_counts": Constant(
-                22490,
+            "channel_a_gain": Constant(
+                1.00080,
                 measured,
-                "channel A tied to the adjacent ground pin reads 22496.7 +/- 3.3 counts "
-                "with the generator off and 22496.5 +/- 2.9 with it running; channel B's "
-                "sine minimum independently lands at 22464. Two routes to 0 V agreeing "
-                "within 20 counts of 65535. At the power-on converter window",
+                "channel A's gain relative to the shared converter scale, by "
+                "substitution 2026-09-20: the same 3.3 V regulator on each "
+                "channel in turn, 40 s apart against a rail drifting ~0.25 mV "
+                "in that span. Inherits the ~2% of converter_scale_v's "
+                "reference. See ARCHITECTURE, 'Absolute voltage scale'",
+            ),
+            "channel_b_gain": Constant(
+                1.0,
+                derived,
+                "1.0 **by construction, not by measurement**: the regulator "
+                "anchor was taken on channel B, so the shared converter scale "
+                "is already B's and its correction is definitionally identity. "
+                "A bench pass measuring both channels against one reference "
+                "would give both a non-trivial gain and privilege neither",
+            ),
+            "channel_a_zero_counts": Constant(
+                22496,
+                measured,
+                "channel A tied to its adjacent ground pin",
+            ),
+            "channel_b_zero_counts": Constant(
+                22464,
+                derived,
+                "inferred from a sine minimum, **not** a grounded input. "
+                "Re-measure in the next bench pass",
+            ),
+            "channel_a_offset_v": Constant(
+                -0.0049,
+                derived,
+                "from channel_a_zero_counts: a grounded channel A read "
+                "+0.0049 V, so the correction removes it. Taken at a different "
+                "moment and calibration state from the gains, against a "
+                "reference that drifts 0.35% over half an hour (JOURNAL C-29)",
+            ),
+            "channel_b_offset_v": Constant(
+                0.0063,
+                derived,
+                "from channel_b_zero_counts: a grounded channel B read "
+                "-0.0063 V. Same caveat as channel_a_offset_v",
             ),
             "counts_per_volt": Constant(
                 4533.1,
@@ -216,8 +251,8 @@ def _bs001003() -> DeviceModel:
             "converter_window_v": Constant(
                 (-4.9556, 9.5007),
                 measured,
-                "follows from zero_volt_counts and counts_per_volt. Same reference and "
-                "uncertainty as converter_scale_v",
+                "follows from the per-channel zero counts and counts_per_volt. Same "
+                "reference and uncertainty as converter_scale_v",
             ),
             "converter_scale_v": Constant(
                 18.5108,

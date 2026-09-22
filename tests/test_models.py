@@ -138,11 +138,31 @@ def test_the_voltage_scale_is_referred_to_an_external_reference():
     assert model.require("counts_per_volt") == pytest.approx(4533.1)
 
 
-def test_the_measured_zero_is_trusted():
-    """Driven ground, stable to 0.005% of full scale, confirmed two ways."""
+def test_each_channel_carries_its_own_zero():
+    """Each channel keeps its own measured zero.
+
+    One constant stood in for both, and its note recorded two different
+    measurements: 22496 on A, 22464 on B.
+    """
     model = identify("BS001003")
-    assert model.constants["zero_volt_counts"].provenance is Provenance.MEASURED
-    assert model.require("zero_volt_counts") == 22490
+    assert model.require("channel_a_zero_counts") == 22496
+    assert model.require("channel_b_zero_counts") == 22464
+    assert "zero_volt_counts" not in model.constants
+
+
+def test_each_channel_carries_its_own_gain():
+    """Each channel keeps its own gain, and they are not equally evidenced.
+
+    Channel B's 1.0 is by construction, not by measurement: the regulator
+    anchor was taken on B, so the shared scale is already B's. Channel A's
+    1.00080 came from substitution --- the same source on each channel in
+    turn.
+    """
+    model = identify("BS001003")
+    assert model.require("channel_a_gain") == pytest.approx(1.00080)
+    assert model.require("channel_b_gain") == pytest.approx(1.0)
+    assert model.constants["channel_a_gain"].provenance is Provenance.MEASURED
+    assert model.constants["channel_b_gain"].provenance is Provenance.DERIVED
 
 
 def test_provisional_is_distinct_from_derived():
