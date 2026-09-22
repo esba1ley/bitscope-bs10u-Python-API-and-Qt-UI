@@ -276,11 +276,14 @@ def test_a_scope_exposes_a_correction_per_channel():
     assert scope.correction("a").gain == scope.correction("A").gain
 
 
-def test_one_uncalibrated_channel_does_not_speak_for_the_other(monkeypatch):
-    """The flags are per trace, so a dual capture can return one of each.
+def test_one_uncalibrated_channel_does_not_speak_for_the_other():
+    """Each channel's ``is_absolute`` is independent, not shared by the device.
 
     A device-level flag would have let one uncalibrated channel mark the other
-    untraceable, or worse, let a calibrated one vouch for it.
+    untraceable, or worse, let a calibrated one vouch for it. This only checks
+    ``correction()`` and the device-level ``volts_are_absolute`` property; see
+    ``test_a_dual_capture_applies_each_channels_correction_independently`` for
+    the same guarantee carried through an actual capture.
     """
     from bitscope.calibrate import ChannelCorrection
     from bitscope.transport import FakeLink, Transport
@@ -302,3 +305,78 @@ def test_an_unknown_channel_names_what_exists():
     scope = Scope(vm=VirtualMachine(Transport(link)))
     with pytest.raises(KeyError, match="'C'"):
         scope.correction("C")
+
+
+def _scope_with_fabricated_capture(monkeypatch, counts=(0, 64, 128, 255)):
+    """Build a Scope whose ``capture()`` runs the real conversion path.
+
+    Unlike ``_spying_scope``, the injected ``capture`` returns a fabricated
+    :class:`~bitscope.capture.CaptureSet` instead of raising, so
+    ``Scope.capture()`` runs its per-channel conversion loop for real against
+    known counts -- without needing a full register/dump exchange over a
+    :class:`~bitscope.transport.FakeLink` to produce one.
+
+    Parameters
+    ----------
+    monkeypatch : pytest fixture
+    counts : sequence of int
+        Raw counts every requested channel reports, identically -- so any
+        difference between two channels' resulting volts is attributable only
+        to their corrections, not to their input.
+    """
+    from bitscope.capture import CAPTURE_MODES, Capture, CapturePlan, CaptureSet
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+
+    mode = CAPTURE_MODES[2]  # Analog: one byte per sample, so full_scale == 255
+    plan = CapturePlan(
+        mode=mode,
+        clock_ticks=100,
+        clock_scale=1,
+        nsamples=len(counts),
+        trace_intro=1,
+        trace_outro=len(counts) - 2,
+        trigger_intro=0,
+        trigger_outro=0,
+    )
+
+    def fake_capture(_vm, channels=("A",), **_kwargs):
+        traces = {
+            name.upper(): Capture(
+                samples=list(counts),
+                cause=TraceStatus.Done,
+                plan=plan,
+                sample_width=1,
+                trigger_index=1,
+                sample_rate_sa_per_s=1000.0,
+            )
+            for name in channels
+        }
+        return CaptureSet(traces=traces, cause=TraceStatus.Done, plan=plan)
+
+    monkeypatch.setattr("bitscope.scope.capture", fake_capture)
+    return scope
+
+
+def test_a_dual_capture_applies_each_channels_correction_independently(monkeypatch):
+    """Per-channel ``is_absolute`` and per-channel gain both reach the ``Trace``.
+
+    A single device-level flag, or converting only through the shared
+    converter calibration, would have hidden one or the other.
+    """
+    from bitscope.calibrate import ChannelCorrection
+
+    scope = _scope_with_fabricated_capture(monkeypatch)
+    scope._corrections["A"] = ChannelCorrection(gain=2.0, offset_v=0.0, is_absolute=True)
+    scope._corrections["B"] = ChannelCorrection(gain=1.0, offset_v=0.0, is_absolute=False)
+
+    traces = scope.capture(channels=("A", "B"))
+
+    assert traces["A"].volts_are_absolute is True
+    assert traces["B"].volts_are_absolute is False
+    # Identical counts through the same converter window; only the channel's
+    # own gain differs, which is what pins correction.apply(cal.counts_to_volts(...)).
+    assert np.allclose(traces["A"].volts, 2.0 * traces["B"].volts)
