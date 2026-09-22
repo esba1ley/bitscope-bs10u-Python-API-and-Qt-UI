@@ -126,9 +126,15 @@ def main(argv=None):
             name = args.channel
             if args.zero:
                 reported, spread = measure_dc(scope, name, 0.0)
+                correction = scope.correction(name)
+                # measure_dc reports through the *current* offset, so back it out
+                # before computing the new one, or each run oscillates instead of
+                # converging -- same reciprocal trap as the gain branch below.
                 print(f"\n  grounded {name}: {reported:+.4f} V (+/- {spread:.4f})")
                 print("\n--- paste into bitscope/models.py ---\n")
-                print(f'  "channel_{name.lower()}_offset_v": {-reported:.4f}')
+                print(
+                    f'  "channel_{name.lower()}_offset_v": {correction.offset_v - reported:.4f}'
+                )
                 return 0
             applied = args.applied[0]
             reported, spread = measure_dc(scope, name, applied)
