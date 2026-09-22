@@ -883,9 +883,16 @@ Add before the `--- paste into bitscope/models.py ---` block:
         name = args.channel
         if args.zero:
             reported, spread = measure_dc(scope, name, 0.0)
+            correction = scope.correction(name)
+            # Back the stored offset out, exactly as the gain branch below backs
+            # out the stored gain. measure_dc reads through Scope.capture, which
+            # has already applied the correction: printing -reported would only
+            # be right for a channel whose stored offset is zero, and would
+            # oscillate between two wrong values across successive runs.
             print(f"\n  grounded {name}: {reported:+.4f} V (+/- {spread:.4f})")
             print("\n--- paste into bitscope/models.py ---\n")
-            print(f'  "channel_{name.lower()}_offset_v": {-reported:.4f}')
+            print(f'  "channel_{name.lower()}_offset_v": '
+                  f"{correction.offset_v - reported:.4f}")
             return 0
         applied = args.applied[0]
         reported, spread = measure_dc(scope, name, applied)
