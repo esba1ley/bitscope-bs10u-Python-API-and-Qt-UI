@@ -143,6 +143,16 @@ def test_an_injected_machine_is_not_reset():
 
 
 def test_the_widest_window_is_the_default_capture_range():
+    """``widest_window_v`` derives from the calibration's full lo_min/hi_max span.
+
+    Its literal equality with the raw converter window predates per-channel
+    correction (D-0022): channel A's gain on this model is ``1.00080``, not
+    ``1.0``, so the converter window and the corrected one now differ by a few
+    millivolts. The corrected expectation, computed the same way the new
+    intersection test does, keeps this test asserting the real property ---
+    that the window spans the full calibrated range --- rather than a stale
+    pre-correction literal.
+    """
     from bitscope.transport import FakeLink, Transport
     from bitscope.vm import VirtualMachine
 
@@ -150,7 +160,10 @@ def test_the_widest_window_is_the_default_capture_range():
     scope = Scope(vm=VirtualMachine(Transport(link)))
     bottom, top = scope.widest_window_v
     cal = scope.calibration
-    assert (bottom, top) == cal.window(cal.lo_min, cal.hi_max)
+    raw_bottom, raw_top = cal.window(cal.lo_min, cal.hi_max)
+    lows = [scope.correction(n).apply([raw_bottom])[0] for n in ("A", "B")]
+    highs = [scope.correction(n).apply([raw_top])[0] for n in ("A", "B")]
+    assert (bottom, top) == (pytest.approx(max(lows)), pytest.approx(min(highs)))
     assert top > bottom
 
 
@@ -488,3 +501,22 @@ def test_a_single_channel_window_uses_only_that_channel(monkeypatch):
     )
     assert seen["converter_lo"] == pytest.approx(expected_lo)
     assert seen["converter_hi"] == pytest.approx(expected_hi)
+
+
+def test_the_widest_window_is_selectable_on_every_channel():
+    """The offered window must be selectable on every channel.
+
+    Each channel maps the converter window to slightly different input volts,
+    so the bound has to be achievable on all of them: the intersection, being
+    the highest bottom and the lowest top.
+    """
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    cal = scope.calibration
+    bottom, top = cal.window(cal.lo_min, cal.hi_max)
+    lows = [scope.correction(n).apply([bottom])[0] for n in ("A", "B")]
+    highs = [scope.correction(n).apply([top])[0] for n in ("A", "B")]
+    assert scope.widest_window_v == (pytest.approx(max(lows)), pytest.approx(min(highs)))

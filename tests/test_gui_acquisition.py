@@ -64,6 +64,7 @@ class FakeScope:
 
     widest_window_v = (-5.22, 8.03)
     calibration = FakeCalibration()
+    volts_are_absolute = False
     model = FakeModel()
 
     def __init__(self, failures=0, channels=("A",), triggered=True):

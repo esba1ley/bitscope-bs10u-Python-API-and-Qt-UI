@@ -380,8 +380,17 @@ class Scope:
 
     @property
     def widest_window_v(self) -> tuple[float, float]:
-        """The largest input window the device can select."""
-        return self._calibration.window(self._calibration.lo_min, self._calibration.hi_max)
+        """The largest input window selectable on *every* channel.
+
+        The intersection rather than the union: each channel maps the shared
+        converter window to slightly different input volts, and a bound offered
+        to a caller has to be achievable on all of them.
+        """
+        cal = self._calibration
+        bottom, top = cal.window(cal.lo_min, cal.hi_max)
+        lows = [c.apply([bottom])[0] for c in self._corrections.values()]
+        highs = [c.apply([top])[0] for c in self._corrections.values()]
+        return max(lows), min(highs)
 
     # -- capture -----------------------------------------------------------
 
