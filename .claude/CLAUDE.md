@@ -29,7 +29,7 @@ than restating it --- a number copied into three files goes stale in two.
 | `.claude/DECISIONS.md` | What was decided, the context, and the consequences. Amended in place when a decision changes, so the correction shows. | Measurement tables. Cite ARCHITECTURE. |
 | `.claude/PLAN.md` | The phased plan, exit criteria, and an **Outcome** per phase --- including criteria deliberately *not* met. | Detail. An outcome gives a one-line gist and points at ARCHITECTURE. |
 | `.claude/JOURNAL.md` | The narrative, and the **corrections log**. | Nothing --- it restates by design, because a correction is only useful with its story attached. |
-| `.claude/specs/` | Design specs for work not yet built, one dated file per change. Deleted or marked superseded once the work lands and ARCHITECTURE/DECISIONS carry it. | Anything already true. A spec describes an intention, not the codebase. |
+| `.claude/specs/` | Design specs and implementation plans for work not yet built, one dated file per change. Deleted or marked superseded once the work lands and ARCHITECTURE/DECISIONS carry it. | Anything already true. A spec describes an intention, not the codebase. |
 | `docs/` | The published site, written for someone who did not build this. | Internal planning. It may restate conclusions; it is a different audience. |
 
 `.claude/JOURNAL.md` is the engineering log — the narrative of how the project got here,
