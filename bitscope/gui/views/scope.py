@@ -76,10 +76,18 @@ class ScopeView(ThrottledView):
                 self._curves[name] = curve
             curve.setData(trace.seconds, trace.volts)
 
-            # The flags are per-trace rather than global because they are a
-            # property of the calibration in force, which can change under us
-            # once the bench session lands.
-            self._set_axis_provenance(trace.volts_are_absolute, trace.seconds_are_absolute)
+        # The flags are per-trace -- a channel whose gain has not been
+        # established is untraceable while the other channel is not (D-0022) --
+        # but there is one Y axis for both. So the label takes the conservative
+        # answer over every trace drawn, the same rule
+        # :attr:`~bitscope.scope.Scope.volts_are_absolute` applies at the
+        # device level. Set inside the loop, it reported whichever channel was
+        # drawn last, which sorting makes "B".
+        if traces.channels:
+            self._set_axis_provenance(
+                all(traces[name].volts_are_absolute for name in traces.channels),
+                all(traces[name].seconds_are_absolute for name in traces.channels),
+            )
 
     def _set_axis_provenance(self, volts_absolute: bool, seconds_absolute: bool) -> None:
         if (volts_absolute, seconds_absolute) == (

@@ -147,6 +147,25 @@ class TestAxisHonesty:
         assert "uncalibrated" not in self._label(view, "left")
         assert "uncalibrated" not in self._label(view, "bottom")
 
+    def test_one_uncalibrated_channel_qualifies_the_shared_axis(self, view, qtbot):
+        """Two traces, one Y axis: the label must be the conservative answer.
+
+        Per-channel correction (D-0022) made ``volts_are_absolute`` a property
+        of the trace, not of the device, so a set can be mixed. Labelled from
+        whichever trace was drawn last --- "B", since the channels sort --- the
+        axis would claim a traceability channel A does not have.
+        """
+        traces = make_traces(channels=("A", "B"), volts_absolute=True, seconds_absolute=True)
+        object.__setattr__(traces["A"], "volts_are_absolute", False)
+        with qtbot.waitSignal(view.framePainted, timeout=2000):
+            view.show_traces(traces)
+        assert "uncalibrated" in self._label(view, "left"), (
+            "the axis vouched for a channel that is not calibrated"
+        )
+        assert "uncalibrated" not in self._label(view, "bottom"), (
+            "the time axis is traceable on both traces and should say so"
+        )
+
 
 @pytest.fixture
 def window(qtbot):
