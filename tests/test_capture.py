@@ -14,6 +14,7 @@ import pytest
 from bitscope.capture import (
     CAPTURE_MODES,
     BufferMode,
+    Capture,
     CaptureSet,
     ConfigurationError,
     KitchenSinkA,
@@ -89,6 +90,54 @@ def test_the_trigger_sample_lands_within_a_sample_of_the_asked_position(position
     """Tight deliberately: a tolerance of +/- trigger_intro is what hid the bug."""
     plan = plan_capture(MODEL, period_s=1e-3, nsamples=1000, trigger_position=position)
     assert plan.trigger_sample == pytest.approx(plan.nsamples * position, abs=1)
+
+
+def test_a_capture_says_whether_it_was_sampled_uniformly():
+    plan = plan_capture(MODEL, period_s=4e-3, nsamples=4000)
+    uniform = Capture(samples=[0], cause=TraceStatus.Done, plan=plan, sample_width=2)
+    split = Capture(
+        samples=[0],
+        cause=TraceStatus.Done,
+        plan=plan,
+        sample_width=2,
+        pre_trigger_sample_rate_sa_per_s=5_000_338.0,
+    )
+    assert uniform.uniformly_sampled is True
+    assert split.uniformly_sampled is False
+
+
+def test_shot_modes_declare_a_different_pre_trigger_clock():
+    """Shot modes fill the pre-trigger buffer at a fixed rate, not the asked one.
+
+    Measured on the bench: the pre-trigger rate is 40,002,700 / 8 for every
+    AnalogShot tick value from 2 to 5, while the post-trigger rate is the one
+    requested. The circular pre-trigger buffer runs at the fastest rate the
+    device can sustain and the post-trigger burst runs fast --- which is what
+    "shot" means. See ARCHITECTURE, "Shot modes sample the pre-trigger region
+    at a fixed rate", and JOURNAL C-30.
+    """
+    shot = [
+        m
+        for m in CAPTURE_MODES
+        if m.trace_mode in (TraceMode.AnalogShot, TraceMode.AnalogShotChop)
+    ]
+    assert shot, "no shot modes in the table; this test proves nothing"
+    assert all(m.pre_trigger_clock_ticks == 8 for m in shot)
+    rest = [m for m in CAPTURE_MODES if m not in shot]
+    assert all(m.pre_trigger_clock_ticks is None for m in rest)
+
+
+def test_a_uniform_mode_has_no_separate_pre_trigger_period():
+    plan = plan_capture(MODEL, period_s=4e-3, nsamples=4000)
+    assert plan.mode.trace_mode is TraceMode.Macro
+    assert plan.pre_trigger_sample_period_s(40e6) is None
+
+
+def test_the_pre_trigger_period_follows_the_fixed_clock_not_the_requested_one():
+    plan = plan_capture(MODEL, period_s=0.5e-3, nsamples=4000)
+    assert plan.mode.trace_mode is TraceMode.AnalogShot
+    assert plan.sample_period_s(40e6) == pytest.approx(5 / 40e6)
+    assert plan.pre_trigger_sample_period_s(40e6) == pytest.approx(8 / 40e6)
 
 
 def test_a_level_trigger_has_no_edge_filter_to_account_for():

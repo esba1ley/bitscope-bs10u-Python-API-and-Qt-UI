@@ -759,6 +759,77 @@ def test_fast_capture_modes_report_the_same_amplitude_as_slow_ones(
     )
 
 
+def test_a_shot_mode_capture_reports_its_two_sample_rates(scope, loopback_channel):
+    """Shot modes fill the pre-trigger buffer at a fixed rate, not the asked one.
+
+    Measured 2026-09-21 by peak spacing either side of the trigger: the
+    pre-trigger rate is primary_clock / 8 for every AnalogShot tick value from
+    2 to 5, while the post-trigger rate is the one requested. A uniform time
+    axis put every pre-trigger sample at the wrong time. JOURNAL C-30.
+    """
+    import numpy as np
+
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    scope.generate(50000.0, waveform=Waveform.SINE, min_samples=20)
+    try:
+        # 4000 samples over 0.5 ms selects AnalogShot at ticks 5.
+        trace = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=0.5e-3,
+            samples=4000,
+            volts=(-1.0, 4.5),
+            trigger_level_v=1.65,
+            trigger_position=0.25,
+            timeout_s=0.3,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert trace.cause is TraceStatus.Done
+    assert not trace.uniformly_sampled, "AnalogShot should report two rates"
+    clock = scope.model["primary_clock_rate_hz"]
+    assert trace.pre_trigger_sample_rate_hz == pytest.approx(clock / 8, rel=1e-6)
+    assert trace.sample_rate_hz == pytest.approx(clock / 5, rel=1e-6)
+
+    # The time axis must change spacing at the trigger, not run uniformly.
+    steps = np.diff(trace.seconds)
+    assert steps[0] == pytest.approx(8 / clock, rel=1e-6)
+    assert steps[-1] == pytest.approx(5 / clock, rel=1e-6)
+
+
+def test_a_shot_mode_post_trigger_span_measures_the_right_frequency(scope, loopback_channel):
+    """The uniform span is what analysis must use, and it gives the right answer.
+
+    Estimating across the whole record reported 56.4 kHz for a 50.0 kHz tone;
+    the post-trigger span alone gets it right. JOURNAL C-30.
+    """
+    from bitscope.analysis import estimate_frequency_crossings
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    plan = scope.generate(50000.0, waveform=Waveform.SINE, min_samples=20)
+    try:
+        trace = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=0.5e-3,
+            samples=4000,
+            volts=(-1.0, 4.5),
+            trigger_level_v=1.65,
+            trigger_position=0.25,
+            timeout_s=0.3,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert trace.cause is TraceStatus.Done
+    volts, rate = trace.uniform_span()
+    assert len(volts) < len(trace.volts), "the span should drop the pre-trigger part"
+    measured = estimate_frequency_crossings(volts, rate)
+    assert measured == pytest.approx(plan.actual_frequency_hz, rel=0.02)
+
+
 def test_stopping_the_generator_silences_the_pin(device, loopback_channel):
     """Measure the pin, do not trust the flag.
 

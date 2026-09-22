@@ -50,6 +50,50 @@ class NoDeviceError(BitScopeError):
     """No BitScope could be found."""
 
 
+def time_axis(
+    samples: int,
+    trigger_index: int | None,
+    sample_rate_hz: float,
+    pre_trigger_sample_rate_hz: float | None = None,
+) -> np.ndarray:
+    """Build a trace's time axis, zeroed at the trigger.
+
+    Separated out because this is where the subtle arithmetic lives, and it is
+    testable with no instrument.
+
+    Parameters
+    ----------
+    samples : int
+        Number of samples in the record.
+    trigger_index : int or None
+        Index of the triggering edge. ``None`` --- an untriggered capture ---
+        zeroes the axis at the first sample instead, there being no trigger to
+        refer to.
+    sample_rate_hz : float
+        Rate the post-trigger samples were acquired at.
+    pre_trigger_sample_rate_hz : float, optional
+        Rate the pre-trigger samples were acquired at, when it differs. Shot
+        modes fill their pre-trigger buffer at a fixed rate whatever rate is
+        asked for, so a uniform axis places every pre-trigger sample at the
+        wrong time --- a quarter of the record at the default trigger position.
+        See ARCHITECTURE, "Shot modes sample the pre-trigger region at a fixed
+        rate", and JOURNAL C-30.
+
+    Returns
+    -------
+    numpy.ndarray
+        Seconds, negative before the trigger.
+    """
+    index = np.arange(samples, dtype=float)
+    origin = trigger_index if trigger_index is not None else 0
+    if pre_trigger_sample_rate_hz is None:
+        return (index - origin) / sample_rate_hz
+    seconds = np.empty(samples, dtype=float)
+    seconds[:origin] = (index[:origin] - origin) / pre_trigger_sample_rate_hz
+    seconds[origin:] = (index[origin:] - origin) / sample_rate_hz
+    return seconds
+
+
 @dataclass(frozen=True)
 class Trace:
     """One channel's captured waveform, in volts and seconds.
@@ -75,6 +119,10 @@ class Trace:
         The input window this capture used.
     volts_are_absolute, seconds_are_absolute : bool
         Whether each axis is traceable to a reference. See the module docstring.
+    pre_trigger_sample_rate_hz : float or None
+        Rate the pre-trigger samples were acquired at, when it differs from
+        :attr:`sample_rate_hz`. ``None`` means the record is uniformly sampled.
+        Only shot modes set it; see :meth:`uniform_span`.
     """
 
     channel: str
@@ -87,6 +135,32 @@ class Trace:
     window_v: tuple[float, float]
     volts_are_absolute: bool = False
     seconds_are_absolute: bool = False
+    pre_trigger_sample_rate_hz: float | None = None
+
+    @property
+    def uniformly_sampled(self) -> bool:
+        """Whether one sample rate describes the whole record."""
+        return self.pre_trigger_sample_rate_hz is None
+
+    def uniform_span(self) -> tuple[np.ndarray, float]:
+        """Return the longest evenly sampled run, with its rate.
+
+        An FFT, a PSD or any frequency estimate assumes evenly spaced samples.
+        A shot-mode record is not evenly spaced: its pre-trigger region is
+        acquired at a fixed rate whatever rate was asked for. The post-trigger
+        region *is* even on its own, so that is what such analysis must use.
+
+        Returns the whole record for a uniformly sampled trace, so callers need
+        no special case.
+
+        Returns
+        -------
+        tuple
+            ``(volts, sample_rate_hz)``.
+        """
+        if self.uniformly_sampled or self.trigger_index is None:
+            return self.volts, self.sample_rate_hz
+        return self.volts[self.trigger_index :], self.sample_rate_hz
 
     def __len__(self) -> int:
         """Return the number of samples."""
@@ -359,15 +433,19 @@ class Scope:
                 ),
                 dtype=float,
             )
-            index = np.arange(len(counts), dtype=float)
-            origin = raw.trigger_index if raw.trigger_index is not None else 0
-            seconds = (index - origin) / raw.sample_rate_sa_per_s
+            seconds = time_axis(
+                len(counts),
+                raw.trigger_index,
+                raw.sample_rate_sa_per_s,
+                raw.pre_trigger_sample_rate_sa_per_s,
+            )
             traces[name] = Trace(
                 channel=name,
                 volts=values,
                 seconds=seconds,
                 counts=counts,
                 sample_rate_hz=raw.sample_rate_sa_per_s,
+                pre_trigger_sample_rate_hz=raw.pre_trigger_sample_rate_sa_per_s,
                 trigger_index=raw.trigger_index,
                 cause=raw.cause,
                 window_v=(bottom, top),

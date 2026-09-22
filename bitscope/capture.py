@@ -146,6 +146,11 @@ class CaptureMode:
         Whether logic channels are captured.
     buffer_mode : BufferMode
         Value written to ``BufferMode``.
+    pre_trigger_clock_ticks : int or None
+        Ticks the device actually uses *before* the trigger, when that differs
+        from the programmed value. ``None`` means the whole record is sampled
+        uniformly, which is true of every mode except the shot modes. See
+        :meth:`CapturePlan.pre_trigger_sample_period_s`.
     """
 
     trace_mode: TraceMode
@@ -156,6 +161,7 @@ class CaptureMode:
     sample_width: int
     logic_channels: bool
     buffer_mode: BufferMode
+    pre_trigger_clock_ticks: int | None = None
 
 
 #: Capture modes in preference order. Analog-only entries are listed; logic and
@@ -168,8 +174,28 @@ CAPTURE_MODES: tuple[CaptureMode, ...] = (
     CaptureMode(TraceMode.AnalogChop, 13, 40, 16383, 2, 1, False, BufferMode.Chop),
     CaptureMode(TraceMode.AnalogFast, 8, 14, 1, 1, 1, False, BufferMode.Single),
     CaptureMode(TraceMode.AnalogFastChop, 8, 40, 1, 2, 1, False, BufferMode.Chop),
-    CaptureMode(TraceMode.AnalogShot, 2, 5, 1, 1, 1, False, BufferMode.Single),
-    CaptureMode(TraceMode.AnalogShotChop, 4, 5, 1, 2, 1, False, BufferMode.Chop),
+    CaptureMode(
+        TraceMode.AnalogShot,
+        2,
+        5,
+        1,
+        1,
+        1,
+        False,
+        BufferMode.Single,
+        pre_trigger_clock_ticks=8,
+    ),
+    CaptureMode(
+        TraceMode.AnalogShotChop,
+        4,
+        5,
+        1,
+        2,
+        1,
+        False,
+        BufferMode.Chop,
+        pre_trigger_clock_ticks=8,
+    ),
 )
 
 
@@ -223,6 +249,23 @@ class CapturePlan:
         """
         return self.trace_intro + self.trigger_intro
 
+    def pre_trigger_sample_period_s(self, primary_clock_rate_hz: float) -> float | None:
+        """Seconds per sample *before* the trigger, or ``None`` if it matches.
+
+        Shot modes fill the circular pre-trigger buffer at a fixed rate the
+        device can sustain --- measured as ``primary_clock / 8`` for every
+        AnalogShot tick value from 2 to 5 --- and only burst at the requested
+        rate once triggered. Every other mode samples the whole record
+        uniformly and returns ``None`` here.
+
+        Like :meth:`sample_period_s` this is the device-level period; the
+        caller multiplies by the channel count for chopped captures.
+        """
+        ticks = self.mode.pre_trigger_clock_ticks
+        if ticks is None:
+            return None
+        return ticks / primary_clock_rate_hz
+
     def sample_period_s(self, primary_clock_rate_hz: float) -> float:
         """Seconds per sample, given a primary clock rate.
 
@@ -258,6 +301,11 @@ class Capture:
         established for this model.
     sample_rate_is_verified : bool
         False while ``primary_clock_rate_hz`` remains inherited-unverified.
+    pre_trigger_sample_rate_sa_per_s : float or None
+        Rate the samples *before* the trigger were acquired at, when it differs
+        from :attr:`sample_rate_sa_per_s`. ``None`` means the record is
+        uniformly sampled. Only the shot modes set it. See
+        :meth:`CapturePlan.pre_trigger_sample_period_s`.
     """
 
     samples: list[int]
@@ -269,11 +317,22 @@ class Capture:
     clock_scale: int = 0
     sample_rate_sa_per_s: float | None = None
     sample_rate_is_verified: bool = False
+    pre_trigger_sample_rate_sa_per_s: float | None = None
     notes: list[str] = field(default_factory=list)
 
     def __len__(self) -> int:
         """Return the number of samples captured."""
         return len(self.samples)
+
+    @property
+    def uniformly_sampled(self) -> bool:
+        """Whether one sample rate describes the whole record.
+
+        False for shot-mode captures, whose pre-trigger region is acquired at a
+        fixed rate regardless of the one requested. Anything assuming uniform
+        spacing --- an FFT above all --- must use only part of such a record.
+        """
+        return self.pre_trigger_sample_rate_sa_per_s is None
 
     @property
     def full_scale(self) -> int:
@@ -696,6 +755,12 @@ def _capture_once(
     per_channel = plan.nsamples // len(requested)
     sample_period = plan.sample_period_s(clock_rate) * len(requested) if clock_rate else None
 
+    # Shot modes fill the pre-trigger buffer at a fixed rate whatever is asked
+    # for, so a single rate does not describe the record. See
+    # CapturePlan.pre_trigger_sample_period_s and JOURNAL C-30.
+    pre_period = plan.pre_trigger_sample_period_s(clock_rate) if clock_rate else None
+    pre_trigger_rate = 1.0 / (pre_period * len(requested)) if pre_period else None
+
     traces: dict[str, Capture] = {}
     for dump_channel, name in enumerate(requested):
         # Only ">" is folded in here. Appending "A" as well returns wrong
@@ -725,6 +790,7 @@ def _capture_once(
             clock_scale=plan.clock_scale,
             sample_rate_sa_per_s=1.0 / sample_period if sample_period else None,
             sample_rate_is_verified=verified,
+            pre_trigger_sample_rate_sa_per_s=pre_trigger_rate,
             notes=list(notes),
         )
 

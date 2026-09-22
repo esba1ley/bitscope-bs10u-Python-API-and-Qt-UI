@@ -10,10 +10,16 @@ import numpy as np
 import pytest
 
 from bitscope.capture import TraceStatus
-from bitscope.scope import NoDeviceError, Scope, Trace, TraceSet
+from bitscope.scope import NoDeviceError, Scope, Trace, TraceSet, time_axis
 
 
-def make_trace(channel="A", volts=None, window=(-1.0, 4.5), cause=TraceStatus.Done):
+def make_trace(
+    channel="A",
+    volts=None,
+    window=(-1.0, 4.5),
+    cause=TraceStatus.Done,
+    pre_trigger_sample_rate_hz=None,
+):
     """Build a Trace without touching hardware."""
     values = np.array([0.0, 1.0, 2.0, 3.0] if volts is None else volts, dtype=float)
     seconds = (np.arange(len(values)) - 1) / 1000.0
@@ -26,6 +32,7 @@ def make_trace(channel="A", volts=None, window=(-1.0, 4.5), cause=TraceStatus.Do
         trigger_index=1,
         cause=cause,
         window_v=window,
+        pre_trigger_sample_rate_hz=pre_trigger_sample_rate_hz,
     )
 
 
@@ -203,3 +210,53 @@ def test_an_unreachable_trigger_level_is_clamped_to_the_register_range(monkeypat
     with pytest.raises(_CaptureReachedError):
         scope.capture(channels=("A",), volts=(-1.0, 4.5), trigger_level_v=asked)
     assert 0.0 <= seen["trigger_level"] <= 1.0
+
+
+# -- time axis ------------------------------------------------------------
+
+
+def test_a_uniform_time_axis_is_evenly_spaced_and_zero_at_the_trigger():
+    t = time_axis(8, trigger_index=3, sample_rate_hz=1000.0)
+    assert t[3] == 0.0
+    assert np.allclose(np.diff(t), 1e-3)
+
+
+def test_a_shot_mode_time_axis_changes_spacing_at_the_trigger():
+    """Pre-trigger samples are not spaced at the reported rate in shot modes.
+
+    Measured on the bench: AnalogShot fills its pre-trigger buffer at a fixed
+    40,002,700 / 8 whatever rate is asked for, and bursts at the asked rate
+    after. A uniform axis put every pre-trigger sample at the wrong time --- a
+    quarter of the record by default. See JOURNAL C-30.
+    """
+    t = time_axis(8, trigger_index=4, sample_rate_hz=1000.0, pre_trigger_sample_rate_hz=500.0)
+    assert t[4] == 0.0
+    assert np.allclose(np.diff(t[:5]), 2e-3)  # pre-trigger: 1/500
+    assert np.allclose(np.diff(t[4:]), 1e-3)  # post-trigger: 1/1000
+    assert t[0] == pytest.approx(-8e-3)  # four samples at 2 ms
+
+
+def test_a_time_axis_without_a_trigger_starts_at_zero():
+    """An untriggered capture has no trigger point to zero on."""
+    t = time_axis(4, trigger_index=None, sample_rate_hz=1000.0)
+    assert t[0] == 0.0
+    assert np.allclose(np.diff(t), 1e-3)
+
+
+def test_a_uniform_trace_spans_its_whole_record():
+    trace = make_trace(volts=[0.0, 1.0, 2.0, 3.0])
+    volts, rate = trace.uniform_span()
+    assert len(volts) == 4
+    assert rate == trace.sample_rate_hz
+
+
+def test_a_split_trace_spans_only_the_post_trigger_part():
+    """Frequency-domain analysis needs uniformly spaced samples.
+
+    The post-trigger portion is uniform on its own, so it is what a spectrum,
+    a waterfall or a frequency readout must be computed from.
+    """
+    trace = make_trace(volts=[0.0, 1.0, 2.0, 3.0], pre_trigger_sample_rate_hz=500.0)
+    volts, rate = trace.uniform_span()
+    assert list(volts) == [1.0, 2.0, 3.0]  # make_trace puts the trigger at index 1
+    assert rate == trace.sample_rate_hz
