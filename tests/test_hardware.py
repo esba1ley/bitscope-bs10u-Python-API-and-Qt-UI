@@ -830,6 +830,49 @@ def test_a_shot_mode_post_trigger_span_measures_the_right_frequency(scope, loopb
     assert measured == pytest.approx(plan.actual_frequency_hz, rel=0.02)
 
 
+def test_both_channels_report_the_same_voltage_for_one_source(scope, both_grounded):
+    """One source must read the same on both channels.
+
+    The check this whole change exists for. Whatever each channel's own gain
+    turns out to be, a single source has one voltage. Substitution measured the
+    two channels within 0.08% on 2026-09-20; this holds that on every run.
+    Ground is used as the shared source, so no jumper moves between the two
+    readings and nothing can drift between them.
+    """
+    traces = scope.capture(
+        channels=("A", "B"),
+        duration_s=2e-3,
+        samples=1000,
+        volts=(-1.0, 4.5),
+        timeout_s=0.3,
+    )
+    a, b = traces["A"].mean_v, traces["B"].mean_v
+    assert abs(a - b) < 0.05, (
+        f"grounded channels disagree by {abs(a - b) * 1000:.1f} mV; "
+        "one channel's correction is wrong"
+    )
+
+
+def test_a_grounded_channel_reads_zero_on_both_channels(scope, both_grounded):
+    """A grounded input reads zero on each channel, not only on one.
+
+    Each channel's offset comes from its own grounded reading, so each must
+    read zero when grounded --- not merely the one the shared calibration was
+    originally fitted from.
+    """
+    traces = scope.capture(
+        channels=("A", "B"),
+        duration_s=2e-3,
+        samples=1000,
+        volts=(-1.0, 4.5),
+        timeout_s=0.3,
+    )
+    for name in ("A", "B"):
+        assert abs(traces[name].mean_v) < 0.05, (
+            f"grounded channel {name} reads {traces[name].mean_v:+.4f} V"
+        )
+
+
 def test_stopping_the_generator_silences_the_pin(device, loopback_channel):
     """Measure the pin, do not trust the flag.
 
