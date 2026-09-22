@@ -459,7 +459,9 @@ Add these to `Scope`, next to the existing `calibration` property:
         """
         name = channel.upper()
         if name not in self._corrections:
-            raise KeyError(f"no channel {channel!r}; this device has {sorted(self._corrections)}")
+            raise KeyError(
+                f"no channel {channel!r}; this device has {sorted(self._corrections)}"
+            )
         return self._corrections[name]
 
     @property
