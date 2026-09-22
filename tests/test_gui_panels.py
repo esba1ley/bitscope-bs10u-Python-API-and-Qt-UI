@@ -177,29 +177,49 @@ class TestChannels:
         channels.set_limits(INFO)
         assert channels.window_v == pytest.approx(INFO.widest_window_v)
 
-    def test_a_rounded_limit_never_widens_the_window(self):
+    def test_a_rounded_limit_never_widens_the_window(self, qtbot, monkeypatch):
         """Found on hardware: the UI offered a window the device cannot select.
 
-        The real top of range is 9.9555 V. A spin box showing two decimals
-        rounds its range to the nearest hundredth, giving a selectable 9.96 V
-        --- which settings_for rejects, so the capture fails and the run stops
-        over a value the UI itself offered.
+        The real top of range is not a round number. A spin box showing two
+        decimals rounds its range outwards to the nearest hundredth, offering a
+        top the driver then rejects --- so the capture fails and the run stops
+        over a value the UI itself put in front of the user.
+
+        Both halves must mirror production or the guard is theatre. The limit
+        is :attr:`~bitscope.scope.Scope.widest_window_v`, which is the
+        intersection over the channels rather than the raw converter window;
+        acceptance is :meth:`~bitscope.scope.Scope.capture`'s own computation,
+        which unapplies each captured channel's correction and takes the union
+        before calling ``settings_for`` (D-0022). Driving ``settings_for``
+        directly tested a pipeline that no longer exists.
         """
-        from bitscope.calibrate import calibration_for
-        from bitscope.models import identify
+        from bitscope.scope import Scope
+        from bitscope.transport import FakeLink, Transport
+        from bitscope.vm import VirtualMachine
+
+        scope = Scope(vm=VirtualMachine(Transport(FakeLink([(b"?", [b"?\rBS001003\r"])]))))
+        widest = scope.widest_window_v
 
         panel = ChannelPanel()
-        real = calibration_for(identify("BS001003"))
-        widest = real.window(real.lo_min, real.hi_max)
+        qtbot.addWidget(panel)
         panel.set_limits(InstrumentInfo("BS001003", "/dev/fake", widest_window_v=widest))
 
         low, high = panel.window_v
         assert low >= widest[0] and high <= widest[1], (
             f"the panel offers {low}..{high}, outside the device's {widest}"
         )
-        # And the driver must accept what the panel offers.
-        real.settings_for(low, high)
-        panel.deleteLater()
+
+        # And the driver must accept what the panel offers. Stop at the point
+        # the window has been computed, since there is no instrument behind it.
+        class _WindowComputedError(Exception):
+            """Raised once the window has been computed, in place of a capture."""
+
+        def _stop(*_args, **_kwargs):
+            raise _WindowComputedError
+
+        monkeypatch.setattr("bitscope.scope.capture", _stop)
+        with pytest.raises(_WindowComputedError):
+            scope.capture(channels=("A", "B"), volts=(low, high))
 
     def test_an_inverted_window_is_pushed_apart(self, channels):
         """An inverted window raises on the worker thread and stops the run."""

@@ -41,9 +41,16 @@ class FakeTraceSet:
 
 
 class FakeCalibration:
-    """Just the attribute InstrumentInfo reads."""
+    """Just the attribute InstrumentInfo reads.
 
-    is_absolute = False
+    Deliberately ``True`` where :class:`FakeScope` is ``False``. The two answer
+    different questions --- the shared converter's scale against a reference,
+    versus that *and* every channel's own gain (D-0022) --- and they were both
+    ``False`` while the worker read the wrong one, so nothing failed. Keep them
+    disagreeing, or the assertion below stops discriminating.
+    """
+
+    is_absolute = True
 
 
 class FakeConstant:
@@ -64,6 +71,8 @@ class FakeScope:
 
     widest_window_v = (-5.22, 8.03)
     calibration = FakeCalibration()
+    #: The device-level answer, which is what the worker must report. It
+    #: disagrees with ``calibration.is_absolute`` on purpose; see there.
     volts_are_absolute = False
     model = FakeModel()
 
