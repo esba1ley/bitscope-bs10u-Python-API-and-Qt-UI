@@ -260,3 +260,45 @@ def test_a_split_trace_spans_only_the_post_trigger_part():
     volts, rate = trace.uniform_span()
     assert list(volts) == [1.0, 2.0, 3.0]  # make_trace puts the trigger at index 1
     assert rate == trace.sample_rate_hz
+
+
+# -- per-channel correction -------------------------------------------------
+
+
+def test_a_scope_exposes_a_correction_per_channel():
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    assert scope.correction("A").gain == pytest.approx(1.00080)
+    assert scope.correction("B").gain == pytest.approx(1.0)
+    assert scope.correction("a").gain == scope.correction("A").gain
+
+
+def test_one_uncalibrated_channel_does_not_speak_for_the_other(monkeypatch):
+    """The flags are per trace, so a dual capture can return one of each.
+
+    A device-level flag would have let one uncalibrated channel mark the other
+    untraceable, or worse, let a calibrated one vouch for it.
+    """
+    from bitscope.calibrate import ChannelCorrection
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    scope._corrections["B"] = ChannelCorrection()  # as an unknown model would be
+    assert scope.correction("A").is_absolute is True
+    assert scope.correction("B").is_absolute is False
+    assert scope.volts_are_absolute is False
+
+
+def test_an_unknown_channel_names_what_exists():
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    with pytest.raises(KeyError, match="'C'"):
+        scope.correction("C")

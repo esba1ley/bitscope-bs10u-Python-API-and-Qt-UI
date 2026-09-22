@@ -32,7 +32,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from bitscope.calibrate import ConverterCalibration, calibration_for
+from bitscope.calibrate import (
+    ChannelCorrection,
+    ConverterCalibration,
+    calibration_for,
+    corrections_for,
+)
 from bitscope.capture import TraceStatus, capture
 from bitscope.errors import BitScopeError
 from bitscope.generator import Waveform, start_waveform, stop_waveform
@@ -285,6 +290,7 @@ class Scope:
             self._vm.reset()
         self._model = self._vm.model()
         self._calibration = calibration_for(self._model)
+        self._corrections = corrections_for(self._model)
         self._generator_running = False
 
     @classmethod
@@ -330,6 +336,42 @@ class Scope:
     def calibration(self) -> ConverterCalibration:
         """The converter calibration in use."""
         return self._calibration
+
+    def correction(self, channel: str) -> ChannelCorrection:
+        """Return one channel's correction.
+
+        Parameters
+        ----------
+        channel : str
+            ``"A"`` or ``"B"``, case-insensitive.
+
+        Returns
+        -------
+        ChannelCorrection
+
+        Raises
+        ------
+        KeyError
+            If that channel does not exist, naming what does.
+        """
+        name = channel.upper()
+        if name not in self._corrections:
+            raise KeyError(
+                f"no channel {channel!r}; this device has {sorted(self._corrections)}"
+            )
+        return self._corrections[name]
+
+    @property
+    def volts_are_absolute(self) -> bool:
+        """Whether *every* channel's volts are referred to an outside reference.
+
+        Deliberately conservative: one uncalibrated channel makes this False,
+        because it is what a device-level readout such as an axis label should
+        say. Per-channel truth is on each :class:`Trace`.
+        """
+        return self._calibration.is_absolute and all(
+            correction.is_absolute for correction in self._corrections.values()
+        )
 
     @property
     def revision(self) -> str:
@@ -418,7 +460,6 @@ class Scope:
             awg_running=self._generator_running,
         )
 
-        volts_absolute = cal.is_absolute
         seconds_absolute = self._model.constants["primary_clock_rate_hz"].trusted
 
         traces = {}
@@ -427,9 +468,14 @@ class Scope:
             counts = np.asarray(raw.samples, dtype=np.int64)
             # full_scale must come from the capture: the fast modes return one
             # byte per sample, so it is 255 rather than 65535 (JOURNAL C-27).
+            correction = self._corrections[name]
+            # The shared converter gives converter volts; the channel's own
+            # front end turns those into input volts. See D-0022.
             values = np.asarray(
-                cal.counts_to_volts(
-                    counts, converter_lo, converter_hi, full_scale=raw.full_scale
+                correction.apply(
+                    cal.counts_to_volts(
+                        counts, converter_lo, converter_hi, full_scale=raw.full_scale
+                    )
                 ),
                 dtype=float,
             )
@@ -449,7 +495,7 @@ class Scope:
                 trigger_index=raw.trigger_index,
                 cause=raw.cause,
                 window_v=(bottom, top),
-                volts_are_absolute=volts_absolute,
+                volts_are_absolute=cal.is_absolute and correction.is_absolute,
                 seconds_are_absolute=seconds_absolute,
             )
         return TraceSet(traces=traces, cause=captured.cause)
