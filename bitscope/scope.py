@@ -442,7 +442,14 @@ class Scope:
         # never fire at all: the capture fell back to its timeout in silence.
         # See JOURNAL C-26. TriggerLevel is U0.16, so the result must be in
         # [0, 1); a level the converter cannot reach clamps rather than wraps.
-        level = cal.volts_to_register(trigger_level_v)
+        # The comparator taps the signal after the channel's front end, so a
+        # level named in input volts travels back through that channel's
+        # correction before becoming a register value. The trigger names one
+        # channel, so there is nothing ambiguous here. See D-0022.
+        trigger_channel = (trigger or channels[0]).upper()
+        level = cal.volts_to_register(
+            self._corrections[trigger_channel].unapply(trigger_level_v)
+        )
         level = min(max(level, 0.0), 1.0)
 
         captured = capture(

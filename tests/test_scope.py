@@ -191,7 +191,8 @@ def test_the_trigger_level_is_referred_to_the_converter_not_the_window(monkeypat
     scope, seen = _spying_scope(monkeypatch)
     with pytest.raises(_CaptureReachedError):
         scope.capture(channels=("A",), volts=(-1.0, 4.5), trigger_level_v=asked)
-    assert seen["trigger_level"] == pytest.approx(scope.calibration.volts_to_register(asked))
+    expected = scope.calibration.volts_to_register(scope.correction("A").unapply(asked))
+    assert seen["trigger_level"] == pytest.approx(expected)
 
 
 def test_the_default_trigger_level_sits_mid_window(monkeypatch):
@@ -200,7 +201,8 @@ def test_the_default_trigger_level_sits_mid_window(monkeypatch):
     with pytest.raises(_CaptureReachedError):
         scope.capture(channels=("A",), volts=(-1.0, 4.5))
     cal = scope.calibration
-    assert seen["trigger_level"] == pytest.approx(cal.volts_to_register(1.75))
+    expected = cal.volts_to_register(scope.correction("A").unapply(1.75))
+    assert seen["trigger_level"] == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("asked", [-40.0, 40.0])
@@ -380,3 +382,24 @@ def test_a_dual_capture_applies_each_channels_correction_independently(monkeypat
     # Identical counts through the same converter window; only the channel's
     # own gain differs, which is what pins correction.apply(cal.counts_to_volts(...)).
     assert np.allclose(traces["A"].volts, 2.0 * traces["B"].volts)
+
+
+def test_the_trigger_level_is_corrected_for_the_triggering_channel(monkeypatch):
+    """The comparator taps the signal after the channel's front end.
+
+    A level named in input volts must travel back through that channel's
+    correction before it becomes a converter register value.
+    """
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A", "B"), volts=(-1.0, 4.5), trigger="B", trigger_level_v=1.60)
+    expected = scope.calibration.volts_to_register(scope.correction("B").unapply(1.60))
+    assert seen["trigger_level"] == pytest.approx(expected)
+
+
+def test_the_trigger_level_defaults_to_the_first_captured_channel(monkeypatch):
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A",), volts=(-1.0, 4.5), trigger_level_v=1.60)
+    expected = scope.calibration.volts_to_register(scope.correction("A").unapply(1.60))
+    assert seen["trigger_level"] == pytest.approx(expected)
