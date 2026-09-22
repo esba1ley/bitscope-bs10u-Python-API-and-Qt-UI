@@ -597,29 +597,75 @@ Separating generator rolloff from input rolloff needs an instrument on the
 generator pin itself. A bench oscilloscope across AWG and ground would settle it
 in minutes.
 
-### Capture mode affects measured amplitude
+### Shot modes sample the pre-trigger region at a fixed rate (2026-09-21)
 
-**A trap for any frequency-response measurement.** At 100 kHz the same signal
-measures differently depending on the capture mode chosen:
+**`TraceIntro` samples are not acquired at the programmed rate in shot modes.**
+Measured by peak spacing against a generator of known frequency, splitting each
+record at `CapturePlan.trigger_sample`:
 
-| Mode | Sample width | Rate | Samples/cycle | Amplitude |
+| Mode | ticks | Reported | Pre-trigger | Post-trigger |
 |---|---|---|---|---|
-| Macro | 2 bytes | 1 MSa/s | 10 | 0.0786 .. 0.0823 |
-| AnalogShot | 1 byte | 8 MSa/s | 80 | 0.0614 |
+| Macro | 40 | 1,000,067 | 1,000,068 | 1,000,068 |
+| Analog | 20 | 2,000,135 | 2,000,135 | 2,000,135 |
+| AnalogFast | 10 | 4,000,270 | 4,000,270 | 4,000,270 |
+| AnalogShot | 5 | 8,000,540 | **5,000,338** | 8,000,540 |
+| AnalogShot | 4 | 10,000,675 | **5,000,338** | 10,000,675 |
+| AnalogShot | 3 | 13,334,233 | **5,000,338** | 13,300,898 |
+| AnalogShot | 2 | 20,001,350 | **5,000,338** | 20,001,350 |
+| MacroChop | 40 | 500,034 | 500,034 | 500,034 |
+| AnalogFastChop | 10 | 2,000,135 | 2,000,135 | 2,000,135 |
+| AnalogShotChop | 5 | 4,000,270 | **2,500,169** | 4,000,270 |
+| AnalogShotChop | 4 | 5,000,338 | **2,500,169** | 5,000,338 |
 
-A 2.3 dB discrepancy from the mode alone. At 1 kHz and 77 kHz every mode agrees,
-so this is specific to AnalogShot at high frequency --- plausibly acquisition
-aperture, but not established. The first sweep let the planner choose freely and
-drifted through four modes, which inflated the apparent rolloff at 100 kHz from
-3.2 dB to 5.3 dB. **Any sweep must pin the mode.**
+The pre-trigger rate is **constant to six figures across the whole tick range**
+and does not vary with the rate requested, so the distortion worsens the faster
+you ask: 0.625x the reported rate at `ticks` 5, 0.25x at `ticks` 2. The
+post-trigger rate equals the reported rate everywhere. Non-shot modes are
+uniform across the trigger.
 
-> **Re-measure this.** These figures predate C-27, which had every 1-byte mode
-> --- `AnalogShot` included --- converting to volts against a 16-bit full scale.
-> The ratio here is 1.28x rather than the 256x that bug produces, so the sweep
-> evidently worked in normalised units and is probably unaffected; "probably" is
-> not a standard this file should keep. The comparison is between a 2-byte and a
-> 1-byte mode, which is exactly what C-27 corrupted, so it deserves redoing now
-> that the conversion is right.
+**Almost certainly deliberate.** 5,000,338 = 40,002,700 / 8, i.e. `ticks` = 8 ---
+and the vendor's clock table gives `ckMixedFast` a maximum of exactly 5.00 MHz
+at `ticks` = 8. The circular pre-trigger buffer runs at the fastest rate the
+device can *sustain*; the post-trigger burst runs at the rate asked for. That is
+what "shot" means. The chop figure being exactly half follows from chop halving
+the per-channel rate.
+
+**Undocumented, and the vendor's prose says the opposite.** The archived VM
+documentation states `vrTraceIntro` is "expressed in sample units at the
+programmed sample rate". That holds for every non-shot mode and not for these.
+`vrPrelude` (0x3a) was checked as a possible cause and is unrelated --- it is a
+buffer fill *value*, already written as the vendor's own example does.
+
+**The boundary is exactly `CapturePlan.trigger_sample`.** Measured by moving the
+trigger: the rate changes at 436, 1035, 2036 and 3037 for trigger positions
+0.10, 0.25, 0.50 and 0.75, against `trigger_sample` of 400, 1000, 2000 and 3000
+(the excess is the offset to the next peak). So a correct time axis is exactly
+computable rather than a fudge: pre-trigger at `primary_clock / 8`, or `/16`
+chopped, post-trigger at the reported rate, boundary at `trigger_sample`.
+
+### Capture mode appears to affect measured amplitude --- it does not
+
+**Superseded 2026-09-21.** This section previously reported a 2.3 dB amplitude
+discrepancy between `Macro` at 1 MSa/s and `AnalogShot` at 8 MSa/s on the same
+100 kHz signal, and offered acquisition aperture as the likely cause. That was
+wrong, and the number was real: re-measured with a least-squares sinusoid fit it
+reproduces at **-2.4 dB**.
+
+The cause is the two sample rates above. A fit --- or an FFT, or any estimator
+that assumes uniform sampling --- spanning a record with a rate discontinuity
+fits badly, and reports the amplitude low. Peak-to-peak on the same records
+agrees across all modes to better than 1 %, because it never uses the rate.
+
+Two methodological points survive from the original note and are worth keeping:
+
+- **Any frequency sweep must pin the capture mode.** Letting the planner choose
+  freely drifted through four modes and inflated the apparent rolloff at 100 kHz
+  from 3.2 dB to 5.3 dB.
+- **Peak-to-peak is biased by samples per cycle** and is not a substitute for a
+  fit: at 10 samples/cycle the largest sample sits ~5 % below the true peak, at
+  80 samples/cycle ~0.08 %. Use a fit where the rate is trustworthy, and peak
+  spacing --- which asks *where* each cycle falls rather than summarising the
+  record --- where it is not. See JOURNAL C-30.
 
 ### Multi-tone spectral behaviour
 

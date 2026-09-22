@@ -151,6 +151,12 @@ ls /dev/cu.usbserial-*
   switches at 2 MSa/s. Anything converting counts must pass `Capture.full_scale`
   rather than assume 65535 --- not doing so made every capture above 1 MSa/s read
   flat (JOURNAL C-27). The usable rate range is 20 MSa/s.
+- **Shot modes sample the pre-trigger region at a fixed rate**, `primary_clock/8`
+  (`/16` chopped), whatever rate is asked for; the post-trigger region runs at
+  the requested rate. `Trace.seconds` is piecewise as a result, and anything
+  doing frequency-domain work must use `Trace.uniform_span()` rather than
+  `trace.volts` --- an FFT across a rate discontinuity is meaningless. Undocumented
+  by the vendor, whose prose says the opposite (JOURNAL C-30).
 - **Never calibrate at the widest input window.** Omitting `volts=` selects it,
   and its bottom sits in the converter's saturation knee where the model is a
   straight line through a curve. Reading one 3.3 V rail: every window clear of
