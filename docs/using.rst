@@ -90,17 +90,20 @@ See :doc:`generator` for shapes, limits and measured behaviour.
 
 .. warning::
 
-   **Both axes are currently self-consistent but not traceable.**
+   **Both axes are referred to a reference outside the instrument, which is not
+   the same as being accurate.**
 
-   ``trace.volts_are_absolute`` is ``False`` while the converter scale rests on
-   an assumed generator amplitude. ``trace.seconds_are_absolute`` is ``False``
-   while the primary clock rate is inherited from a BS05 rather than measured on
-   this unit.
+   ``trace.volts_are_absolute`` reports ``True`` on this model: the converter
+   scale is anchored to an external regulated rail, whose own ~2 % tolerance
+   every reported voltage inherits. ``trace.seconds_are_absolute`` reports
+   ``True``: the primary clock was measured to about ± 25 ppm against a
+   reference transferred from the host's NTP-disciplined clock.
 
-   Ratios, shapes, frequencies relative to each other, and anything comparative
-   are trustworthy. Absolute magnitudes are not. Each closes with a single
-   measurement — a known DC source and an external frequency reference
-   respectively.
+   The flags are **per trace**, not per device. Each channel carries its own
+   gain, so a channel whose gain has not been established reports ``False`` on
+   its own trace while the other reports ``True``;
+   :attr:`~bitscope.scope.Scope.volts_are_absolute` is the conservative
+   device-level answer over both. See :doc:`calibration`.
 
 Going lower
 -----------

@@ -585,9 +585,100 @@ floor — a trigger that fires on noise or never while the capture times out
 silently, which is the C-26 symptom, in the code whose own comment cites C-26.
 Its alternative cannot clamp, by construction.
 
+## 2026-09-21 — Whole-branch review of the per-channel split, before merge
+
+**One fix wave over six findings from a final review of the branch.** Five were
+consequences of D-0022 that the nine planned tasks had not reached, and the
+sixth was the same arithmetic error C-31 records, in the one branch of the
+script neither earlier fix touched (C-32).
+
+- `spike/calibrate_absolute.py`, `voltage` mode folded the measuring channel's
+  gain and offset into the **shared** converter scale, double-counting them
+  against a `channel_*_gain` that still claimed them (C-32). It now backs the
+  correction out and warns that moving the shared scale invalidates every
+  channel gain.
+- The GUI's Y-axis provenance label was set inside the per-trace loop, so it
+  reported whichever channel was drawn last — "B", since channels sort. It now
+  takes the conservative answer over every trace drawn, which is what D-0022
+  already claimed it did.
+- A mistyped channel raised a bare `KeyError: 'C'`, the correction lookups
+  having pre-empted `capture()`'s descriptive `ValueError`. The error type is
+  now a decision rather than an accident: D-0023.
+- Two tests had stopped discriminating without failing (C-33).
+- `docs/calibration.rst` taught the counts→volts recipe with neither
+  `full_scale=` (the C-27 trap) nor the channel correction; it now points at
+  `Scope.capture` first and shows both steps for anyone working below it. The
+  stale "the absolute scale is not calibrated" claim and the pre-anchoring
+  constants went with it, and the same claim was corrected in `docs/using.rst`
+  and in the `scope.py` and `calibrate.py` module docstrings.
+- Smaller items folded in from triage: the spike's `--zero` branch printed no
+  previous value, which is what makes its prescribed "run, paste, run again"
+  check readable; `--applied` was required even where it is meaningless; and the
+  module docstring documented `voltage` and `time` but neither `channel` nor
+  its `--zero` variant.
+
+**Next:** the branch is ready for a scoped re-review and merge.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-33 · Two guards that stopped guarding, without failing
+
+Both survived the per-channel split green, and both had stopped testing what
+their docstrings said.
+
+`tests/test_gui_acquisition.py` set `FakeCalibration.is_absolute = False`
+*and* `FakeScope.volts_are_absolute = False`. The change under test was one
+line moving the worker from the first to the second. With both stand-ins
+answering `False`, reverting that line left the suite green: the assertion
+could not tell the two apart.
+
+`tests/test_gui_panels.py` guarded against "the UI offers a window the driver
+rejects" — a defect found on hardware. It built the limit from the raw
+converter window and asserted acceptance with `cal.settings_for`. After
+D-0022 the limit is `Scope.widest_window_v` (the intersection over the
+channels) and acceptance is `Scope.capture`'s union over the captured ones.
+Neither half was production any more; the test validated a pipeline that no
+longer existed.
+
+**The shape.** A test that passes both before and after the change it exists to
+pin is not a weak test, it is not a test. Fake values are part of the
+contract: when a behaviour change makes two sources of a value differ, the
+stand-in has to differ too, or the assertion silently stops asking anything.
+Both are now pinned by deliberately *disagreeing* fakes, with a comment saying
+why they disagree so the next reader does not tidy them back into agreement.
+
+### C-32 · The same arithmetic, a third time
+
+C-31 ends: *"Two branches doing the same kind of arithmetic need the same check
+applied to each, not a note above one of them."* There were three.
+
+`spike/calibrate_absolute.py` has three places that compute a correction from
+a reading taken through `Scope.capture` — which, since D-0022, returns
+`gain·converter_volts + offset`. The `channel` gain branch backed that out from
+the start. The `channel --zero` branch did not, and C-31 fixed it. The
+`voltage` branch did not either, and nothing looked: it fed the corrected
+reading straight into `k`, which multiplies `converter_scale_v`,
+`converter_offset_v`, `converter_bottom_limit_v`, `counts_per_volt` and
+`converter_window_v`. Run on channel A, it would have pushed A's gain of
+1.00080 and offset of -0.0049 V into the **shared** scale while
+`channel_a_gain` went on claiming them — counted twice — and falsified
+`channel_b_gain = 1.0`'s stated justification, which is that the shared scale
+*is* B's.
+
+The same review found the same root cause in two more consumers: the GUI axis
+label (one shared axis, set from the last of several per-trace flags) and
+`Scope.capture`'s channel lookups (which pre-empted the validation that used to
+name a bad channel). None is the same bug; all three are one thing turning into
+several without every reader being told.
+
+**The shape.** C-31 corrected the branch in front of it and generalised to "the
+other branch". The correction to write down is not "check the other one" but
+*enumerate every site before fixing any of them* — grep for the call, count the
+consumers, and fix or rule out each. A per-channel value has as many places to
+be mishandled as it has readers, and the reader that aggregates several
+channels into one answer is the one most likely to be missed.
 
 ### C-31 · A warning written into a plan, and the trap committed two lines below it
 

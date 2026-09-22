@@ -23,14 +23,21 @@ What this settles, and what it does not
 ---------------------------------------
 The **structure** is settled and needs no voltage reference: one affine map,
 applied independently to each end, no discrete ranges, no cross-coupling. That
-conclusion is invariant to the generator's true amplitude, because both ends
-inherit that assumption equally.
+conclusion was invariant to the generator's assumed amplitude, because both ends
+inherited that assumption equally.
 
-The **absolute scale** is not settled. ``scale`` and ``offset`` were measured
-against a generator amplitude assumed to be exactly 3.3 V, which is
-uncalibrated. They are therefore :attr:`~bitscope.models.Provenance.PROVISIONAL`
-and :meth:`~bitscope.models.DeviceModel.require` will refuse them. Closing that
-needs a known DC source — see ``.claude/PLAN.md`` Phase 4.
+The **absolute scale** is anchored but not sharp. ``scale`` and ``offset`` were
+referred on 2026-09-20 to an external regulated rail — an Arduino's nominal
+3.3 V regulator output — replacing the generator amplitude previously assumed,
+which was circular. :attr:`is_absolute <ConverterCalibration.is_absolute>`
+therefore reports ``True``, meaning only *referred to something outside the
+instrument*. The uncertainty is **~2 %** and is entirely the rail's own: a
+nominal LDO output is not a calibrated source. One reading from a trusted meter
+replaces that with the meter's accuracy and needs no new model.
+
+The shared converter is only half of it. ``ConverterLo`` and ``ConverterHi`` are
+single registers — one ADC window chopped between the channels — so a difference
+between the channels lives in :class:`ChannelCorrection`, applied after this.
 """
 
 from __future__ import annotations
