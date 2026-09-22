@@ -383,6 +383,31 @@ class TestMeters:
         with pytest.raises(KeyError):
             meters.reading("A")
 
+    def test_the_frequency_uses_only_the_evenly_sampled_part(self, meters, qtbot):
+        """A shot-mode record is sampled at two rates; estimating across both lies.
+
+        The pre-trigger tone here is the louder, so reading the whole record
+        reports it instead of the signal after the trigger. JOURNAL C-30.
+        """
+        import numpy as np
+
+        traces = self._traces(n=4000, span_s=2e-2)
+        trace = traces["A"]
+        rate = trace.sample_rate_hz
+        split = 2000
+        seconds = np.arange(4000) / rate
+        volts = 1.65 + 0.4 * np.sin(2 * np.pi * 3200.0 * seconds)
+        volts[:split] = 1.65 + 1.6 * np.sin(2 * np.pi * 800.0 * seconds[:split])
+        object.__setattr__(trace, "volts", volts)
+        object.__setattr__(trace, "trigger_index", split)
+        object.__setattr__(trace, "pre_trigger_sample_rate_hz", rate / 2)
+
+        meters.show_traces(traces)
+        qtbot.waitUntil(lambda: meters.updates >= 1, timeout=2000)
+        cell = meters.reading("A")[4]
+        reading = float(cell.removesuffix(" Hz").replace(",", ""))
+        assert reading == pytest.approx(3200.0, rel=0.05)
+
     def test_a_flat_channel_reports_no_frequency(self, meters, qtbot):
         """Estimating a frequency from noise always succeeds, and always lies.
 

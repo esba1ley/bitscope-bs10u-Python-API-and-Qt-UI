@@ -159,9 +159,9 @@ class WaterfallView(ThrottledView):
             return
 
         trace = traces[name]
-        frequencies, levels = spectrum(
-            trace.volts, trace.sample_rate_hz, pad=DETAILS[self.detail.currentIndex()]
-        )
+        # Only the evenly sampled part may be transformed (JOURNAL C-30).
+        volts, rate = trace.uniform_span()
+        frequencies, levels = spectrum(volts, rate, pad=DETAILS[self.detail.currentIndex()])
         frequencies, levels = frequencies[1:], levels[1:]  # drop bin zero
         nyquist = float(frequencies[-1])
         self.frequency_range.limit(nyquist)

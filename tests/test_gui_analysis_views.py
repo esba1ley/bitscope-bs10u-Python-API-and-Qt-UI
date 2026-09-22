@@ -54,6 +54,28 @@ def tone(channels=("A",), frequency_hz=1000.0, n=2000, span_s=1e-2):
     return make_traces(channels=channels, n=n, span_s=span_s, frequency_hz=frequency_hz)
 
 
+def split_tone(loud_hz=800.0, quiet_hz=3200.0, n=4000, span_s=2e-2):
+    """Build a shot-mode record: a different, louder tone before the trigger.
+
+    Shot modes acquire the pre-trigger region at a fixed rate whatever rate was
+    asked for, so only the post-trigger part is evenly spaced and only that part
+    may be transformed. The pre-trigger tone here is deliberately the louder, so
+    anything analysing the whole record reports *its* frequency instead of the
+    right one. See JOURNAL C-30.
+    """
+    traces = make_traces(channels=("A",), n=n, span_s=span_s, frequency_hz=quiet_hz)
+    trace = traces["A"]
+    split = n // 2
+    rate = trace.sample_rate_hz
+    seconds = np.arange(n) / rate
+    volts = 1.65 + 0.4 * np.sin(2 * np.pi * quiet_hz * seconds)
+    volts[:split] = 1.65 + 1.6 * np.sin(2 * np.pi * loud_hz * seconds[:split])
+    object.__setattr__(trace, "volts", volts)
+    object.__setattr__(trace, "trigger_index", split)
+    object.__setattr__(trace, "pre_trigger_sample_rate_hz", rate / 2)
+    return traces
+
+
 def plotted(curve):
     """Return a curve's ``(x, y)`` as arrays.
 
@@ -73,6 +95,18 @@ class TestSpectrum:
             spectrum.show_traces(tone())
         x, y = plotted(spectrum._curve)
         assert len(x) > 0 and len(y) == len(x)
+
+    def test_it_transforms_only_the_evenly_sampled_part(self, spectrum, qtbot):
+        """A shot-mode record has two sample rates; an FFT of it is meaningless.
+
+        The post-trigger region is evenly spaced on its own, so that is what
+        gets transformed. Here the pre-trigger tone is four times the amplitude,
+        so reading the whole record would report 800 Hz rather than 3200.
+        """
+        with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+            spectrum.show_traces(split_tone())
+        reading = float(spectrum.peak.text().removesuffix(" Hz").replace(",", ""))
+        assert reading == pytest.approx(3200.0, rel=0.05)
 
     def test_the_peak_readout_finds_the_tone(self, spectrum, qtbot):
         with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
@@ -540,3 +574,21 @@ class TestThrottlingIsShared:
     def test_a_nonpositive_refresh_is_refused(self, view_class):
         with pytest.raises(ValueError, match="must be positive"):
             view_class(refresh_hz=0)
+
+
+def test_the_waterfall_transforms_only_the_evenly_sampled_part(waterfall, qtbot, monkeypatch):
+    """Same rule as the spectrum: half the record is sampled at another rate."""
+    import bitscope.gui.views.waterfall as wf
+
+    seen = []
+    real = wf.spectrum
+
+    def spy(samples, rate, **kwargs):
+        seen.append(len(samples))
+        return real(samples, rate, **kwargs)
+
+    monkeypatch.setattr(wf, "spectrum", spy)
+    with qtbot.waitSignal(waterfall.framePainted, timeout=2000):
+        waterfall.show_traces(split_tone(n=4000))
+    assert seen, "the waterfall never transformed anything"
+    assert seen[-1] == 2000, "the waterfall transformed the whole record"

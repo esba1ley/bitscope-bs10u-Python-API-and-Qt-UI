@@ -111,9 +111,10 @@ class MeterPanel(QGroupBox):
             trace = traces[name]
             bottom, top = trace.window_v
             carries_signal = trace.peak_to_peak_v >= (top - bottom) * MINIMUM_SIGNAL_FRACTION
-            frequency = (
-                estimate_frequency(trace.volts, trace.sample_rate_hz) if carries_signal else 0.0
-            )
+            # Only the evenly sampled part may be transformed: a shot-mode
+            # record is acquired at two rates (JOURNAL C-30).
+            span, span_rate = trace.uniform_span()
+            frequency = estimate_frequency(span, span_rate) if carries_signal else 0.0
             self._set_row(
                 name,
                 (

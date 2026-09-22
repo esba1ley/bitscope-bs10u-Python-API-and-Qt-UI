@@ -129,11 +129,14 @@ class SpectrumView(ThrottledView):
             return
 
         trace = traces[name]
-        rate = trace.sample_rate_hz
+        # Only the evenly sampled part may be transformed: a shot-mode record is
+        # acquired at two rates, so an FFT across the whole of one is meaningless
+        # (JOURNAL C-30).
+        volts, rate = trace.uniform_span()
         if self.uses_welch:
-            frequencies, levels = psd(trace.volts, rate, segment=PSD_SEGMENT)
+            frequencies, levels = psd(volts, rate, segment=PSD_SEGMENT)
         else:
-            frequencies, levels = spectrum(trace.volts, rate)
+            frequencies, levels = spectrum(volts, rate)
 
         # Drop bin zero. The transform already removes the mean, so DC is no
         # longer the towering spike it would otherwise be -- but zero hertz
@@ -144,7 +147,7 @@ class SpectrumView(ThrottledView):
         self.frequency_range.limit(float(frequencies[-1]))
         self._apply_range()
 
-        self._dominant_hz = estimate_frequency(trace.volts, rate) or None
+        self._dominant_hz = estimate_frequency(volts, rate) or None
         self._place_marker()
         self.peak.setText(f"{self._dominant_hz:,.1f} Hz" if self._dominant_hz else "--")
 
