@@ -347,7 +347,7 @@ class Scope:
 
         Returns
         -------
-        ChannelCorrection
+        ~bitscope.calibrate.ChannelCorrection
 
         Raises
         ------
