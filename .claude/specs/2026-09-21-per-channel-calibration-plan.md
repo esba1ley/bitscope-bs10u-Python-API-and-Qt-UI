@@ -242,8 +242,11 @@ In `tests/test_models.py`, replace `test_the_measured_zero_is_trusted` with:
 
 ```python
 def test_each_channel_carries_its_own_zero():
-    """One constant stood in for both channels, and its note recorded two
-    different measurements: 22496 on A, 22464 on B."""
+    """Each channel keeps its own measured zero.
+
+    One constant stood in for both, and its note recorded two different
+    measurements: 22496 on A, 22464 on B.
+    """
     model = identify("BS001003")
     assert model.require("channel_a_zero_counts") == 22496
     assert model.require("channel_b_zero_counts") == 22464
@@ -251,10 +254,12 @@ def test_each_channel_carries_its_own_zero():
 
 
 def test_each_channel_carries_its_own_gain():
-    """Channel B's gain is 1.0 by construction, not by measurement: the
-    regulator anchor was taken on B, so the shared scale is B's. Channel A's
-    1.00080 came from substitution --- the same source on each channel in
-    turn."""
+    """Each channel keeps its own gain, and they are not equally evidenced.
+
+    Channel B's 1.0 is by construction, not by measurement: the regulator
+    anchor was taken on B, so the shared scale is already B's. Channel A's
+    1.00080 came from substitution --- the same source on each channel in turn.
+    """
     model = identify("BS001003")
     assert model.require("channel_a_gain") == pytest.approx(1.00080)
     assert model.require("channel_b_gain") == pytest.approx(1.0)
@@ -638,9 +643,12 @@ Append to `tests/test_scope.py`:
 
 ```python
 def test_the_window_covers_every_captured_channel(monkeypatch):
-    """``volts=`` is in input volts; ConverterLo/Hi are in converter volts, and
+    """The window must cover every channel being captured.
+
+    ``volts=`` is in input volts; ConverterLo/Hi are in converter volts, and
     the channels map between them differently. Selecting for one channel could
-    clip the other, so the window is the union over those captured."""
+    clip the other, so the window is the union over those captured.
+    """
     scope, seen = _spying_scope(monkeypatch)
     with pytest.raises(_CaptureReachedError):
         scope.capture(channels=("A", "B"), volts=(-1.0, 4.5))
@@ -747,9 +755,12 @@ Append to `tests/test_scope.py`:
 
 ```python
 def test_the_widest_window_is_selectable_on_every_channel():
-    """Each channel maps the converter window to slightly different input
-    volts. The bound offered has to be achievable on all of them, so it is the
-    intersection: the highest bottom and the lowest top."""
+    """The offered window must be selectable on every channel.
+
+    Each channel maps the converter window to slightly different input volts,
+    so the bound has to be achievable on all of them: the intersection, being
+    the highest bottom and the lowest top.
+    """
     from bitscope.transport import FakeLink, Transport
     from bitscope.vm import VirtualMachine
 
@@ -959,8 +970,11 @@ def test_both_channels_report_the_same_voltage_for_one_source(scope):
 
 
 def test_a_grounded_channel_reads_zero_on_both_channels(scope):
-    """Each channel's offset comes from its own grounded reading, so each
-    channel must read zero when grounded --- not just the one it was fitted on."""
+    """A grounded channel reads zero on both channels, not just one.
+
+    Each channel's offset comes from its own grounded reading, so each must
+    read zero when grounded --- not only the one it was fitted from.
+    """
     traces = scope.capture(channels=("A", "B"), duration_s=2e-3, samples=1000,
                            volts=(-1.0, 4.5), timeout_s=0.3)
     for name in ("A", "B"):
