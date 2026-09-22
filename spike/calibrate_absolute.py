@@ -1,27 +1,39 @@
 #!/usr/bin/env python3
-"""Turn the provisional voltage and time scales into traceable ones.
+"""Re-anchor the voltage and time scales to a better reference.
 
-Both outstanding calibrations reduce to a **single scalar** each, because the
-model structure is already fixed:
+Each scale reduces to a **single scalar**, because the model structure is
+already fixed:
 
 Voltage
-    Every volt this driver reports traces back to a generator amplitude assumed
-    to be exactly 3.3 V. If the true amplitude is ``k * 3.3`` then
-    ``converter_scale_v``, ``converter_offset_v`` and
-    ``converter_bottom_limit_v`` are all wrong by the same factor ``k``. Apply a
-    DC voltage you have measured independently, see what the driver reports, and
-    ``k = applied / reported``.
+    Every volt this driver reports traces back to one anchor: the shared
+    converter scale, referred on 2026-09-20 to an Arduino's nominal 3.3 V
+    regulator rail and carrying that rail's ~2 % tolerance. If the anchor's
+    true value is ``k`` times what was assumed, then ``converter_scale_v``,
+    ``converter_offset_v`` and ``converter_bottom_limit_v`` are all wrong by
+    that same factor ``k``. Apply a DC voltage you have measured
+    independently, see what the *converter* reports --- the reading with the
+    channel's own correction backed out --- and ``k = applied / raw``. A meter
+    reading replaces the 2 % with the meter's accuracy and needs no new model.
+
+Per channel
+    ``ConverterLo`` and ``ConverterHi`` are single registers: one ADC window
+    chopped between the channels. A difference between the channels therefore
+    cannot live in the shared scale, and lives in each channel's own gain and
+    offset instead (D-0022). ``channel`` mode establishes those two numbers
+    against the same reference, and moves nothing shared.
 
 Time
-    Every second traces back to an inherited 40 MHz primary clock. Apply a
-    frequency you trust, measure it, and correct in the same way.
+    Every second traces back to the primary clock rate, measured 2026-09-20 to
+    ~25 ppm. Apply a frequency you trust, measure it, and correct in the same
+    way.
 
     "A frequency you trust" is the whole difficulty. A stock Arduino crystal
-    is not one: the board used for this measurement ran **+615 ppm** fast,
-    which is an order of magnitude larger than the error being looked for.
-    Calibrate the source against the host's NTP-disciplined clock first ---
-    note that on macOS that means ``time.time()``, since ``time.monotonic()``
-    is ``mach_absolute_time()`` and carries no NTP correction at all.
+    is not one: the board used for that measurement ran **+635 ppm** fast,
+    which would have put the clock 615 ppm wrong --- an order of magnitude
+    larger than the error being looked for. Calibrate the source against the
+    host's NTP-disciplined clock first --- note that on macOS that means
+    ``time.time()``, since ``time.monotonic()`` is ``mach_absolute_time()``
+    and carries no NTP correction at all.
 
 Usage::
 
@@ -31,11 +43,20 @@ Usage::
     # Repeat with several voltages for a better estimate:
     python3 spike/calibrate_absolute.py voltage --applied 1.0 2.5 3.0 --channel A
 
+    # One channel's gain, against the same known source. Moves nothing shared,
+    # so it neither needs nor invalidates the other channel's numbers.
+    python3 spike/calibrate_absolute.py channel --applied 2.4971 --channel A
+
+    # One channel's offset, from a grounded input. --applied means nothing
+    # here and is not accepted.
+    python3 spike/calibrate_absolute.py channel --zero --channel A
+
     # Time: feed a known-frequency square wave in.
     python3 spike/calibrate_absolute.py time --applied 10000.0 --channel A
 
-Neither mode writes anything. Each prints the corrected constants for you to
-paste into ``bitscope/models.py``, together with the provenance change.
+No mode writes anything. Each prints the corrected constants for you to paste
+into ``bitscope/models.py``, with the value it replaces beside it so a second
+run tells you whether the last one converged.
 """
 
 import argparse
@@ -106,8 +127,7 @@ def main(argv=None):
         "--applied",
         type=float,
         nargs="+",
-        required=True,
-        help="the value(s) you measured independently",
+        help="the value(s) you measured independently; required except with --zero",
     )
     ap.add_argument("--channel", default="A", choices=("A", "B"))
     ap.add_argument("--port", default=None)
@@ -117,6 +137,15 @@ def main(argv=None):
         help="measure this channel's offset from a grounded input instead of its gain",
     )
     args = ap.parse_args(argv)
+    if args.zero and args.mode != "channel":
+        ap.error("--zero belongs to 'channel' mode; it measures one channel's offset")
+    # --zero measures a grounded input, so there is no applied value to name.
+    # Requiring one unconditionally made the user invent a number that was then
+    # ignored; accepting one silently would be worse still.
+    if args.zero and args.applied:
+        ap.error("--applied means nothing with --zero: the input is grounded")
+    if not args.zero and not args.applied:
+        ap.error("--applied is required except with 'channel --zero'")
 
     with Scope(args.port) if args.port else Scope.discover() as scope:
         model = scope.model
@@ -132,8 +161,14 @@ def main(argv=None):
                 # converging -- same reciprocal trap as the gain branch below.
                 print(f"\n  grounded {name}: {reported:+.4f} V (+/- {spread:.4f})")
                 print("\n--- paste into bitscope/models.py ---\n")
+                # The previous value is printed beside the new one because the
+                # check on this branch is "run, paste, run again, see it hold
+                # still". A formula that oscillates between two wrong values
+                # looks exactly like a converged one without it (JOURNAL C-31).
                 print(
-                    f'  "channel_{name.lower()}_offset_v": {correction.offset_v - reported:.4f}'
+                    f'  "channel_{name.lower()}_offset_v": '
+                    f"{correction.offset_v - reported:.4f}   "
+                    f"(was {correction.offset_v:.4f})"
                 )
                 return 0
             applied = args.applied[0]
@@ -145,7 +180,9 @@ def main(argv=None):
             print(f"\n  applied {applied:.4f} V   raw {raw:.4f} V   (+/- {spread:.4f})")
             print("\n--- paste into bitscope/models.py ---\n")
             print(
-                f'  "channel_{name.lower()}_gain": {(applied - correction.offset_v) / raw:.5f}'
+                f'  "channel_{name.lower()}_gain": '
+                f"{(applied - correction.offset_v) / raw:.5f}   "
+                f"(was {correction.gain:.5f})"
             )
             return 0
 
@@ -153,20 +190,35 @@ def main(argv=None):
         for applied in args.applied:
             if args.mode == "voltage":
                 reported, spread = measure_dc(scope, args.channel, applied)
-                print(
-                    f"  applied {applied:9.4f} V   reported {reported:9.4f} V "
-                    f"(+/- {spread:.4f})   k = {applied / reported:.5f}"
+                # measure_dc reads through Scope.capture, which returns
+                # gain * converter_volts + offset. k moves the *shared*
+                # converter scale, so it has to be computed from the converter's
+                # own volts: take the reading as it stands and this channel's
+                # gain and offset are folded into a constant that is not theirs,
+                # while channel_<x>_gain goes on claiming them -- counted twice,
+                # and channel_b_gain's "1.0 by construction" quietly falsified.
+                # Same arithmetic, same check, as both `channel` branches above;
+                # this branch was the one that did not have it (JOURNAL C-31).
+                measured = scope.correction(args.channel).unapply(reported)
+                line = (
+                    f"  applied {applied:9.4f} V   reported {reported:9.4f} V   "
+                    f"raw {measured:9.4f} V (+/- {spread:.4f})"
                 )
+                factor_format = ".5f"
             else:
                 reported, spread = measure_frequency(scope, args.channel)
-                print(
+                measured = reported
+                line = (
                     f"  applied {applied:9.3f} Hz  reported {reported:9.3f} Hz "
-                    f"(+/- {spread:.3f})  k = {applied / reported:.6f}"
+                    f"(+/- {spread:.3f})"
                 )
-            if reported == 0:
+                factor_format = ".6f"
+            if measured == 0:
+                print(line)
                 print("    reported zero; check the connection")
                 return 1
-            factors.append(applied / reported)
+            print(f"{line}  k = {applied / measured:{factor_format}}")
+            factors.append(applied / measured)
             if len(args.applied) > 1:
                 input("    change the source to the next value, then press Enter... ")
 
@@ -181,9 +233,9 @@ def main(argv=None):
 
     print("\n--- paste into bitscope/models.py ---\n")
     if args.mode == "voltage":
-        # Every PROVISIONAL voltage constant inherits the same assumed scale,
-        # so every one of them moves. Listing only the three the converter
-        # model reads would leave the other two stale and disagreeing with it.
+        # Every voltage constant is referred to the same anchor, so every one
+        # of them moves. Listing only the three the converter model reads would
+        # leave the other two stale and disagreeing with it.
         for name in ("converter_scale_v", "converter_offset_v", "converter_bottom_limit_v"):
             print(f'  "{name}": {model[name] * k:.4f}   (was {model[name]:.4f})')
         # counts_per_volt is a reciprocal: if each count is worth k times more
@@ -198,16 +250,24 @@ def main(argv=None):
             f'  "converter_window_v": ({low_v * k:.4f}, {high_v * k:.4f})   '
             f"(was ({low_v:.2f}, {high_v:.2f}))"
         )
-        print("\n  Provenance.PROVISIONAL -> measured on all five, and")
-        print("  ConverterCalibration.is_absolute then reports True.")
+        print("\n  All five are already MEASURED and is_absolute already reports")
+        print("  True; this re-anchors the scale to a better reference rather")
+        print("  than changing its provenance. Note the reference and its")
+        print("  uncertainty in each constant's note, or the next reader will")
+        print("  assume the old one.")
+        print("\n  !! Moving the shared scale invalidates every channel_*_gain.")
+        print("  Those are gains *against* this scale, so each one still claims")
+        print("  a correction that is now partly folded in here. Re-establish")
+        print("  them afterwards --- 'channel --channel A', then B --- before")
+        print("  trusting any reading.")
     else:
         rate = model["primary_clock_rate_hz"]
         print(
             f'  "primary_clock_rate_hz": {rate * k:,.0f}   '
             f"(was {rate:,.0f}, provenance MEASURED)"
         )
-        print("\n  Provenance.INHERITED -> measured, and")
-        print("  Capture.sample_rate_is_verified then reports True.")
+        print("\n  Already MEASURED, and Capture.sample_rate_is_verified already")
+        print("  reports True; this replaces one measurement with a better one.")
     return 0
 
 
