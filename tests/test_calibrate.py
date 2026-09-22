@@ -9,8 +9,10 @@ import pytest
 from bitscope.calibrate import (
     FULL_SCALE_COUNTS,
     CalibrationError,
+    ChannelCorrection,
     ConverterCalibration,
     calibration_for,
+    corrections_for,
 )
 from bitscope.models import identify
 
@@ -181,3 +183,44 @@ def test_the_calibration_declares_that_it_is_absolute():
 def test_an_unknown_model_names_what_is_missing():
     with pytest.raises(CalibrationError, match="converter_offset_v"):
         calibration_for(identify("BS999999"))
+
+
+# -- per-channel correction -----------------------------------------------
+
+
+def test_a_correction_defaults_to_identity():
+    """An unmeasured channel must pass volts through unchanged, not guess."""
+    correction = ChannelCorrection()
+    assert correction.apply([0.0, 1.0, -2.5]) == [0.0, 1.0, -2.5]
+    assert correction.is_absolute is False
+
+
+def test_a_correction_applies_gain_then_offset():
+    correction = ChannelCorrection(gain=2.0, offset_v=0.5)
+    assert correction.apply([0.0, 1.0]) == [0.5, 2.5]
+
+
+def test_apply_and_unapply_round_trip():
+    """``unapply`` exists for trigger levels and window bounds.
+
+    They travel the other way: the caller names a voltage at the input and
+    the device wants it in converter terms.
+    """
+    correction = ChannelCorrection(gain=1.0008, offset_v=-0.0049)
+    for volt in (-5.0, 0.0, 1.65, 9.9):
+        assert correction.unapply(correction.apply([volt])[0]) == pytest.approx(volt)
+
+
+def test_corrections_are_built_for_both_channels():
+    corrections = corrections_for(identify("BS001003"))
+    assert sorted(corrections) == ["A", "B"]
+    assert corrections["A"].gain == pytest.approx(1.00080)
+    assert corrections["B"].gain == pytest.approx(1.0)
+
+
+def test_an_unknown_model_gets_identity_corrections():
+    """An unfamiliar BitScope stays usable; it just cannot claim to be absolute."""
+    corrections = corrections_for(identify("BS999999"))
+    assert corrections["A"].gain == 1.0
+    assert corrections["A"].offset_v == 0.0
+    assert corrections["A"].is_absolute is False

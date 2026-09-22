@@ -23,8 +23,10 @@ from bitscope.analysis import (
 from bitscope.calibrate import (
     FULL_SCALE_COUNTS,
     CalibrationError,
+    ChannelCorrection,
     ConverterCalibration,
     calibration_for,
+    corrections_for,
 )
 from bitscope.capture import (
     CAPTURE_MODES,
@@ -87,6 +89,7 @@ __all__ = [
     "CaptureMode",
     "CapturePlan",
     "CaptureSet",
+    "ChannelCorrection",
     "ConfigurationError",
     "Constant",
     "ConverterCalibration",
@@ -121,6 +124,7 @@ __all__ = [
     "WaveformPlan",
     "calibration_for",
     "capture",
+    "corrections_for",
     "decode_samples",
     "encode_read",
     "encode_writes",

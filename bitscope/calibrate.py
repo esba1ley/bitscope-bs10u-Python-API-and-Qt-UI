@@ -195,6 +195,93 @@ class ConverterCalibration:
         return (top - bottom) / FULL_SCALE_COUNTS
 
 
+@dataclass(frozen=True)
+class ChannelCorrection:
+    """Maps converter volts to true input volts, for one channel.
+
+    ``ConverterLo`` and ``ConverterHi`` are single registers: one ADC window,
+    chopped between channels. A per-channel difference therefore cannot live in
+    :class:`ConverterCalibration`, which describes that shared converter. It
+    lives here, in the channel's own analog front end ahead of the ADC.
+
+    Identity by default, so an unknown model still converts and simply reports
+    ``is_absolute = False`` for that channel rather than refusing.
+
+    Parameters
+    ----------
+    gain : float
+        Multiplies the converter's volts.
+    offset_v : float
+        Added after the gain. Established by grounding the channel.
+    is_absolute : bool
+        Whether this channel's gain was referred to a reference outside the
+        instrument. Never means "accurate" --- the reference contributes its
+        own uncertainty, recorded in the constant's note.
+    """
+
+    gain: float = 1.0
+    offset_v: float = 0.0
+    is_absolute: bool = False
+
+    def apply(self, volts) -> list[float]:
+        """Convert converter volts to input volts.
+
+        Parameters
+        ----------
+        volts : iterable of float
+
+        Returns
+        -------
+        list of float
+        """
+        return [self.gain * value + self.offset_v for value in volts]
+
+    def unapply(self, volt: float) -> float:
+        """Convert one input voltage back to converter volts.
+
+        Scalar rather than a sequence because the callers are a trigger level
+        and two window bounds, never a record.
+
+        Parameters
+        ----------
+        volt : float
+
+        Returns
+        -------
+        float
+        """
+        return (volt - self.offset_v) / self.gain
+
+
+def corrections_for(model) -> dict[str, ChannelCorrection]:
+    """Build the per-channel corrections for a device model.
+
+    A channel with no constants established gets the identity correction and
+    ``is_absolute = False``, so an unrecognised BitScope stays usable.
+
+    Parameters
+    ----------
+    model : bitscope.models.DeviceModel
+
+    Returns
+    -------
+    dict of str to ChannelCorrection
+        Keyed ``"A"`` and ``"B"``.
+    """
+    corrections = {}
+    for name in ("A", "B"):
+        prefix = f"channel_{name.lower()}_"
+        gain = model.get(prefix + "gain")
+        offset_v = model.get(prefix + "offset_v")
+        entry = model.constants.get(prefix + "gain")
+        corrections[name] = ChannelCorrection(
+            gain=1.0 if gain is None else gain,
+            offset_v=0.0 if offset_v is None else offset_v,
+            is_absolute=bool(entry is not None and entry.trusted),
+        )
+    return corrections
+
+
 def calibration_for(model) -> ConverterCalibration:
     """Build the converter calibration for a device model.
 
