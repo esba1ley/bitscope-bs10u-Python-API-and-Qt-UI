@@ -272,8 +272,15 @@ class TestAxisReadout:
         assert line.startswith("Y")
 
     def test_the_delta_is_unsigned(self):
-        """Which cursor the user dragged first is not a measurement."""
-        assert axis_readout("X", 0.7, 0.2, "s") == axis_readout("X", 0.2, 0.7, "s")
+        """Which cursor the user dragged first is not a measurement.
+
+        Only the delta is order-free: the two positions are still reported in
+        the order given, so the whole line differs.
+        """
+        forward = axis_readout("X", 0.2, 0.7, "s")
+        backward = axis_readout("X", 0.7, 0.2, "s")
+        assert "\u0394 500.0 ms" in forward
+        assert "\u0394 500.0 ms" in backward
 
     def test_the_reciprocal_is_included_when_asked_for(self):
         line = axis_readout("X", 0.00021, 0.00071, "s", reciprocal=True)
@@ -307,18 +314,19 @@ class TestNearestPoint:
         assert found[0] == "CHB"
 
     def test_the_axes_are_weighted_by_their_own_scales(self):
-        """A data-space distance would be swamped by whichever axis is larger.
+        """A data-space distance is swamped by whichever axis carries bigger numbers.
 
-        Here x spans seconds and y spans millions. In data space every point is
-        effectively at the same x, so the search would return whichever sample
-        is nearest in y alone and ignore the pointer's horizontal position.
+        The two methods must actually disagree here or the test proves nothing.
+        With x spanning 1 and y spanning a million, the unnormalised distances
+        are 1.6e11 and 3.6e11 -- the first point wins, the x term contributing
+        nothing. Normalised by each axis's own units-per-pixel they are 290 000
+        and 90 000, and the second point wins. Verified by computation
+        2026-09-29; see the ledger's pre-flight scan.
         """
-        xs = np.array([0.0, 1.0, 2.0])
-        ys = np.array([0.0, 2_000_000.0, 4_000_000.0])
-        # Pointer sits at x=2 but nearer y=0. With the axes scaled by their own
-        # spans, x must win -- it is a whole axis-width away, y is half of one.
-        found = nearest_point([("CHA", xs, ys)], 2.0, 1_000_000.0, 2.0, 4_000_000.0)
-        assert found == ("CHA", 2.0, 4_000_000.0)
+        xs = np.array([0.0, 1.0])
+        ys = np.array([0.0, 1_000_000.0])
+        found = nearest_point([("CHA", xs, ys)], 1.0, 400_000.0, 0.002, 2000.0)
+        assert found == ("CHA", 1.0, 1_000_000.0)
 
     def test_an_empty_curve_is_skipped(self):
         found = nearest_point(
@@ -890,13 +898,16 @@ Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>"
 - Test: `tests/test_gui_cursors.py`
 
 **Interfaces:**
-- Consumes: `axis_readout`, `format_si`, `nearest_point`, `UNKNOWN` from Task 2.
+- Consumes: `axis_readout`, `format_si`, `nearest_point` from Task 2. Do **not**
+  import `UNKNOWN` — nothing here uses it, and an unused import fails ruff F401.
 - Produces: `CursorOverlay(plot, *, x_unit, y_unit, reciprocal=False, parent=None)`
   — a `QObject` with signal `readoutChanged(str)`; methods
   `set_enabled(*, x=None, y=None)`, `set_curves(curves)`,
-  `set_transform(to_plot, from_plot)`, `positions()` returning
-  `dict[str, tuple[float, float]]` keyed `"x"` / `"y"` in **data** units, and
-  `readout() -> str`.
+  `set_transform(to_plot, from_plot)`,
+  `set_positions(*, x=None, y=None)` taking **data** units,
+  `positions()` returning `dict[str, tuple[float, float]]` keyed `"x"` / `"y"`
+  in **data** units, `readout() -> str`, and `hover_text(x, y) -> str` taking
+  **plot** coordinates. Tasks 6–8 call `set_positions` and `set_enabled`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1331,6 +1342,8 @@ from __future__ import annotations
 import pytest
 
 pytest.importorskip("PySide6")
+# controls.py imports persistence.py for its defaults, which imports pyqtgraph.
+pytest.importorskip("pyqtgraph")
 
 from bitscope.gui.views.controls import CursorControls, PersistenceControls  # noqa: E402
 from bitscope.gui.views.persistence import DEFAULT_DEPTH, DEFAULT_HALF_LIFE  # noqa: E402
