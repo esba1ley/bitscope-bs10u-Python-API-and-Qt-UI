@@ -703,6 +703,27 @@ Verified on hardware through the widget itself: the same signal now reads
 sub-millivolt noise straddling the ground rail, well inside the ~8 mV the zero
 point moves with window and duration anyway.
 
+**Then the figures, which were illustrating the defect.** All four GUI
+screenshots in `docs/_static/` still carried the `(uncalibrated)` qualifiers
+retired on 2026-09-20, and three showed the widest window — a grounded channel
+B reading −0.287 V and the 3.3 V source measuring 3.393 V peak to peak, the
+2.9 %-wide span above, sitting in the documentation as though it were normal.
+One caption had been reduced to apologising for its own screenshot.
+
+They were hand-shot, and nothing re-checks a photograph. `spike/shoot_gui_figures.py`
+now drives the real window against the instrument and grabs it, so a re-shoot
+differs only where the GUI does: the style and palette are pinned rather than
+inherited from whatever theme the host is in, every view is cleared between
+figures (the waterfall accumulates across runs, which is what had made "about
+25 captures ago" false), and the grab happens while the run is live, as the
+originals were. Re-shot: channel B reads 0.004 V, the X/Y axes read
+`channel A (V)` and `channel B (V)`, and the source measures 3.300 V.
+
+The status-bar badge's tooltip went the same way — it named the 2026-09 causes,
+an assumed generator amplitude and an inherited sample clock, and went on naming
+them after both were measured and the badge had stopped appearing at all. It now
+describes the condition rather than a particular afternoon's reason for it.
+
 **Next:** unchanged — a scoped re-review and merge.
 
 ## Corrections log

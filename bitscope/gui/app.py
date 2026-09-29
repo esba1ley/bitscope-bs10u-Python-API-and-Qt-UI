@@ -113,10 +113,14 @@ class MainWindow(QMainWindow):
         self.device_label = QLabel("opening...")
         self.captures_label = QLabel("")
         self.calibration_label = QLabel(UNCALIBRATED_BADGE)
+        # Says what the badge means, not why it is showing on any particular
+        # day. It named the 2026-09 causes -- an assumed generator amplitude
+        # and an inherited sample clock -- and kept naming them after both were
+        # measured and the badge itself had stopped appearing.
         self.calibration_label.setToolTip(
-            "The converter scale rests on an assumed generator amplitude, and the "
-            "sample clock is inherited rather than measured. Ratios and shapes are "
-            "trustworthy; absolute magnitudes are not."
+            "At least one axis is self-consistent but not referred to anything "
+            "outside the instrument. Ratios and shapes are trustworthy; absolute "
+            "magnitudes are not."
         )
         status = QStatusBar()
         status.addWidget(self.device_label)
