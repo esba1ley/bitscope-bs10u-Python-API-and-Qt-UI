@@ -39,8 +39,9 @@ class TestAxisReadout:
     """One line per enabled axis: both cursors, the delta, sometimes 1/delta."""
 
     def test_it_reports_both_cursors_and_the_delta(self):
+        """A sub-unit value takes its SI prefix: 0.412 V reads as 412.0 mV."""
         line = axis_readout("Y", 0.412, 3.298, "V")
-        assert "0.412 V" in line and "3.298 V" in line
+        assert "412.0 mV" in line and "3.298 V" in line
         assert "Δ 2.886 V" in line
         assert line.startswith("Y")
 
