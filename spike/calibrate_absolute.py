@@ -11,9 +11,11 @@ Voltage
     true value is ``k`` times what was assumed, then ``converter_scale_v``,
     ``converter_offset_v`` and ``converter_bottom_limit_v`` are all wrong by
     that same factor ``k``. Apply a DC voltage you have measured
-    independently, see what the *converter* reports --- the reading with the
-    channel's own correction backed out --- and ``k = applied / raw``. A meter
-    reading replaces the 2 % with the meter's accuracy and needs no new model.
+    independently and compare the two *in converter volts* --- the channel's
+    own correction backed out of **both** sides, so that
+    ``k = unapply(applied) / unapply(reported)`` and nothing of the channel
+    survives into a constant that is shared (JOURNAL C-32). A meter reading
+    replaces the 2 % with the meter's accuracy and needs no new model.
 
 Per channel
     ``ConverterLo`` and ``ConverterHi`` are single registers: one ADC window
@@ -190,16 +192,18 @@ def main(argv=None):
         for applied in args.applied:
             if args.mode == "voltage":
                 reported, spread = measure_dc(scope, args.channel, applied)
-                # measure_dc reads through Scope.capture, which returns
-                # gain * converter_volts + offset. k moves the *shared*
-                # converter scale, so it has to be computed from the converter's
-                # own volts: take the reading as it stands and this channel's
-                # gain and offset are folded into a constant that is not theirs,
-                # while channel_<x>_gain goes on claiming them -- counted twice,
-                # and channel_b_gain's "1.0 by construction" quietly falsified.
-                # Same arithmetic, same check, as both `channel` branches above;
-                # this branch was the one that did not have it (JOURNAL C-31).
-                measured = scope.correction(args.channel).unapply(reported)
+                # k moves the *shared* converter scale, so it has to be a ratio
+                # of converter volts --- this channel's correction backed out of
+                # **both** sides. Gain and offset then cancel exactly: if the
+                # shared scale is wrong by a factor m, unapply(applied) is
+                # m * unapply(reported) whatever the channel, which is what a
+                # constant being shared has to mean. Backing the correction out
+                # of the denominator alone leaves the gain standing, and reports
+                # a channel-dependent 0.07--0.19 % correction on an instrument
+                # that is already right (JOURNAL C-32).
+                correction = scope.correction(args.channel)
+                measured = correction.unapply(reported)
+                applied_raw = correction.unapply(applied)
                 line = (
                     f"  applied {applied:9.4f} V   reported {reported:9.4f} V   "
                     f"raw {measured:9.4f} V (+/- {spread:.4f})"
@@ -208,17 +212,23 @@ def main(argv=None):
             else:
                 reported, spread = measure_frequency(scope, args.channel)
                 measured = reported
+                applied_raw = applied
                 line = (
                     f"  applied {applied:9.3f} Hz  reported {reported:9.3f} Hz "
                     f"(+/- {spread:.3f})"
                 )
                 factor_format = ".6f"
-            if measured == 0:
+            # Guard the reading as the device gave it, never the corrected one:
+            # a dead input reads 0.0000 V, and backing channel A's offset out of
+            # that gives +0.0049 V --- which sails past a test for zero and
+            # prints a meaningless k as if it were a measurement. The `measured`
+            # half of the test only keeps the division below safe (JOURNAL C-32).
+            if abs(reported) < 1e-6 or measured == 0:
                 print(line)
                 print("    reported zero; check the connection")
                 return 1
-            print(f"{line}  k = {applied / measured:{factor_format}}")
-            factors.append(applied / measured)
+            print(f"{line}  k = {applied_raw / measured:{factor_format}}")
+            factors.append(applied_raw / measured)
             if len(args.applied) > 1:
                 input("    change the source to the next value, then press Enter... ")
 
@@ -255,11 +265,14 @@ def main(argv=None):
         print("  than changing its provenance. Note the reference and its")
         print("  uncertainty in each constant's note, or the next reader will")
         print("  assume the old one.")
-        print("\n  !! Moving the shared scale invalidates every channel_*_gain.")
-        print("  Those are gains *against* this scale, so each one still claims")
-        print("  a correction that is now partly folded in here. Re-establish")
-        print("  them afterwards --- 'channel --channel A', then B --- before")
-        print("  trusting any reading.")
+        print("\n  The channel_*_gain constants survive this as documented:")
+        print("  k is a ratio of converter volts with the channel's own")
+        print("  correction backed out of both sides, so it carries nothing of")
+        print("  either channel. channel_b_gain is 1.0 by definition, and")
+        print("  channel_a_gain came by substitution -- the same rail on each")
+        print("  channel in turn -- which is an A/B ratio a re-anchor common to")
+        print("  both leaves alone. Re-establish them ('channel --channel A',")
+        print("  then B) only if yours were obtained some other way.")
     else:
         rate = model["primary_clock_rate_hz"]
         print(

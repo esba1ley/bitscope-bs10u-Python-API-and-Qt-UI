@@ -17,8 +17,9 @@ headless driver keeps working on a machine with no GUI stack at all.
    :width: 100%
 
    The generator looped back to channel A, producing a 2 kHz triangle, with
-   channel B enabled and grounded. Both axes and the status bar say plainly
-   that the scales are not traceable; see :ref:`gui-honesty`.
+   channel B enabled and grounded. The screenshot predates the 2026-09-20
+   anchoring, so both axes and the status bar still carry the qualifiers the
+   GUI shows while a scale is referred to nothing; see :ref:`gui-honesty`.
 
 What is built
 -------------
@@ -228,16 +229,22 @@ Saying which numbers are trustworthy
 ------------------------------------
 
 :attr:`~bitscope.scope.Trace.volts_are_absolute` and
-:attr:`~bitscope.scope.Trace.seconds_are_absolute` are both ``False`` on this
-unit today. The GUI surfaces that rather than burying it: the axis labels read
-``volts (uncalibrated)`` and ``time from trigger (uncalibrated)``, and a badge
-sits in the status bar.
+:attr:`~bitscope.scope.Trace.seconds_are_absolute` both report ``True`` on this
+unit today --- time to about ± 25 ppm, volts to ~2 %. Read either as "referred
+to a reference outside the instrument", never as "accurate"; :doc:`calibration`
+carries what each one is anchored to and what that anchor is worth.
 
-Units are still shown, and SI prefixes still applied --- the numbers really are
-volts and seconds. What is in doubt is whether the scale is traceable to a
-reference. When the bench session closes that, the flags become ``True`` and
-both the qualifier and the badge disappear with **no GUI change**: the
-constants are data, not structure. There is a test for exactly that.
+The GUI surfaces whichever answer it gets rather than burying it. While a scale
+is referred to nothing, the axis labels read ``volts (uncalibrated)`` and
+``time from trigger (uncalibrated)`` and a badge sits in the status bar; once
+it is anchored, the qualifier and the badge disappear with **no GUI change**,
+because the constants are data, not structure. There is a test for exactly
+that, and it is what made the change of state a no-op here.
+
+Units are shown either way, and SI prefixes still applied --- the numbers
+really are volts and seconds. What the qualifier speaks to is whether the scale
+is referred to anything at all. The volts answer is the conservative one over
+every trace drawn, since each channel carries its own gain (D-0022).
 
 Running the tests
 -----------------

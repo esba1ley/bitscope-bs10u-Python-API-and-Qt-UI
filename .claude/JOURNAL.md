@@ -592,11 +592,11 @@ consequences of D-0022 that the nine planned tasks had not reached, and the
 sixth was the same arithmetic error C-31 records, in the one branch of the
 script neither earlier fix touched (C-32).
 
-- `spike/calibrate_absolute.py`, `voltage` mode folded the measuring channel's
-  gain and offset into the **shared** converter scale, double-counting them
-  against a `channel_*_gain` that still claimed them (C-32). It now backs the
-  correction out and warns that moving the shared scale invalidates every
-  channel gain.
+- `spike/calibrate_absolute.py`, `voltage` mode was found to fold the measuring
+  channel's gain and offset into the **shared** converter scale, and was
+  changed to back the correction out of the reading. **The finding was wrong
+  and the change was a regression**; both were reversed on 2026-09-28, and
+  C-32 has been rewritten around what actually happened.
 - The GUI's Y-axis provenance label was set inside the per-trace loop, so it
   reported whichever channel was drawn last — "B", since channels sort. It now
   takes the conservative answer over every trace drawn, which is what D-0022
@@ -618,6 +618,42 @@ script neither earlier fix touched (C-32).
   its `--zero` variant.
 
 **Next:** the branch is ready for a scoped re-review and merge.
+
+## 2026-09-28 — Re-review of the fix wave: one finding reversed
+
+**The scoped re-review the last entry called for, and it reversed one of that
+wave's six fixes.** The `voltage`-mode correction was not a fix; it was a
+regression that reports a 0.07 % / 0.19 % error on an instrument that is
+correct, and disagrees between the channels by 2597 ppm about a constant they
+share. The estimator, the zero guard it broke on the way past, and the warning
+text it left behind are all reverted to something the arithmetic supports;
+C-32 is rewritten around what actually happened, including the wrong claim it
+previously recorded as fact.
+
+- `spike/calibrate_absolute.py`: `k` is now
+  `unapply(applied) / unapply(reported)` — the ratio in converter volts, the
+  channel's correction backed out of **both** sides, so that both the gain and
+  the offset cancel and a constant that scales shared registers no longer
+  depends on which channel measured it. Verified over both channels and three
+  simulated scale errors by driving the script itself against a fake scope:
+  spread 0.000 ppm, bias 0.000 ppm; `k` prints `1.00000` on both channels when
+  the instrument is right. The previous form returned 0.999316 and 1.001913.
+- The zero-reading guard tests the reading as the device gave it again. Testing
+  the *unapplied* value let a dead input at 0.0000 V through, because backing
+  channel A's offset out of zero yields +0.0049 V.
+- The `!! Moving the shared scale invalidates every channel_*_gain` warning
+  described the regression rather than the device, and is replaced by why the
+  gains survive as built: `channel_b_gain` is 1.0 by definition, and
+  `channel_a_gain` came by substitution — an A/B ratio that a re-anchor common
+  to both leaves alone (see `bitscope/models.py`).
+- `docs/gui.rst` still said both absolute flags were `False`, three files after
+  the same claim was corrected elsewhere in the wave. Swept.
+
+**What went wrong with the process, not the code**, is in C-32: a finding's
+severity label is not evidence, and the expression should have been evaluated
+numerically before a fix was dispatched from it.
+
+**Next:** unchanged — a scoped re-review and merge.
 
 ## Corrections log
 
@@ -649,36 +685,76 @@ stand-in has to differ too, or the assertion silently stops asking anything.
 Both are now pinned by deliberately *disagreeing* fakes, with a comment saying
 why they disagree so the next reader does not tidy them back into agreement.
 
-### C-32 · The same arithmetic, a third time
+### C-32 · A plausible finding, and a fix that made a 2 ppm flaw a 2597 ppm one
+
+**Rewritten 2026-09-28.** What stood here recorded the finding's claim as fact.
+The claim was wrong, and the fix built on it was a regression. Both halves are
+kept, because the error is the reusable part.
 
 C-31 ends: *"Two branches doing the same kind of arithmetic need the same check
-applied to each, not a note above one of them."* There were three.
+applied to each, not a note above one of them."* There were three, and the
+whole-branch review found the third. `spike/calibrate_absolute.py`'s `voltage`
+mode fed the reading from `Scope.capture` — which since D-0022 returns
+`gain·converter_volts + offset` — straight into `k = applied / reported`, where
+`k` multiplies `converter_scale_v`, `converter_offset_v`,
+`converter_bottom_limit_v`, `counts_per_volt` and `converter_window_v`. All
+five are **shared** between the channels, so a correct `k` must be
+channel-independent. The finding said the measuring channel's gain and offset
+were being pushed into that shared scale and counted twice against a
+`channel_*_gain` that still claimed them.
 
-`spike/calibrate_absolute.py` has three places that compute a correction from
-a reading taken through `Scope.capture` — which, since D-0022, returns
-`gain·converter_volts + offset`. The `channel` gain branch backed that out from
-the start. The `channel --zero` branch did not, and C-31 fixed it. The
-`voltage` branch did not either, and nothing looked: it fed the corrected
-reading straight into `k`, which multiplies `converter_scale_v`,
-`converter_offset_v`, `converter_bottom_limit_v`, `counts_per_volt` and
-`converter_window_v`. Run on channel A, it would have pushed A's gain of
-1.00080 and offset of -0.0049 V into the **shared** scale while
-`channel_a_gain` went on claiming them — counted twice — and falsified
-`channel_b_gain = 1.0`'s stated justification, which is that the shared scale
-*is* B's.
+**That is not what the expression does.** Write the correction as `V = g·cv + o`.
+In `applied / reported` the gain stands in numerator and denominator alike and
+cancels; what survives is a second-order term in the offset alone. Evaluated
+over this device's own constants (A: `g = 1.00080, o = -0.0049`; B: `g = 1.0,
+o = +0.0063`) against a simulated shared-scale error of 500 ppm, the naive form
+is biased by **0.7 ppm** and the two channels disagree by **1.7 ppm**. A flaw,
+and a third-order one — not the mechanism claimed.
 
-The same review found the same root cause in two more consumers: the GUI axis
-label (one shared axis, set from the last of several per-trace flags) and
+**The fix dispatched from that finding made it very much worse.** It changed the
+expression to `k = applied / unapply(reported)`, backing the correction out of
+the **denominator only**, which leaves `g` standing where it had been
+cancelling. On a perfectly calibrated instrument, where `k` must come out
+exactly 1.0, that returns 0.999316 on channel A and 1.001913 on channel B — a
+spurious 0.07 % / 0.19 % correction, and **2597 ppm of disagreement between two
+channels about a constant they share**. Against the same 500 ppm scale error it
+is biased by 684 ppm. A 1.7 ppm flaw had become a 2597 ppm one, in the
+direction of misreporting an instrument that was already right.
+
+**The estimator that is correct** is the ratio in *converter* volts, with the
+correction backed out of **both** sides:
+`k = unapply(applied) / unapply(reported)`. Both `g` and `o` cancel: if the
+shared scale is wrong by a factor `m` then `applied - o = g·m·cv` and
+`reported - o = g·cv`, so the ratio is exactly `m` on either channel. Driving
+the patched script with a fake scope over three simulated scale errors gives
+spread 0.000 ppm and bias 0.000 ppm on both channels.
+
+**A second defect rode in on the same fix.** Its zero-reading guard moved from
+testing the reading to testing the unapplied value. A genuinely dead input
+reads 0.0000 V, which unapplies to +0.0049 V on A and -0.0063 V on B — so the
+guard stopped firing, and a disconnected probe would have printed a meaningless
+`k` that looked exactly like a measurement. It tests the raw reading again.
+
+**The shape.** Two things, and the second is what was new.
+
+The first is C-31's, and it still holds — it is why the `voltage` branch was
+looked at at all: *enumerate every site before fixing any of them*. Grep for
+the call, count the consumers, fix or rule out each; a warning attached to one
+branch does not generalise to its siblings. The same sweep turned up the GUI
+axis label (one shared axis, set from the last of several per-trace flags) and
 `Scope.capture`'s channel lookups (which pre-empted the validation that used to
 name a bad channel). None is the same bug; all three are one thing turning into
 several without every reader being told.
 
-**The shape.** C-31 corrected the branch in front of it and generalised to "the
-other branch". The correction to write down is not "check the other one" but
-*enumerate every site before fixing any of them* — grep for the call, count the
-consumers, and fix or rule out each. A per-channel value has as many places to
-be mishandled as it has readers, and the reader that aggregates several
-channels into one answer is the one most likely to be missed.
+The second: **a finding's severity label is not evidence.** This one was
+plausible, specific, cited the right constants, and named a real consequence
+for `channel_b_gain = 1.0` — and was wrong about the only thing that decided
+it, whether the term cancels. It was acted on without the algebra being worked,
+and the seat that settled it did so by *evaluating the expression numerically
+over the device's own constants* rather than reasoning about it in prose. That
+is the only method that has reliably settled this class of question: three
+successive passes got this arithmetic wrong by argument, and two lines of it,
+run, would have caught each one.
 
 ### C-31 · A warning written into a plan, and the trap committed two lines below it
 
