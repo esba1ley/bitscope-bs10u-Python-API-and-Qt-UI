@@ -655,9 +655,95 @@ numerically before a fix was dispatched from it.
 
 **Next:** unchanged — a scoped re-review and merge.
 
+## 2026-09-28 — The GUI was opening into the converter's knee
+
+**Asked from the bench: "why does the GUI show negative voltage from the
+single-sided signal generator signals?"** It should not be able to. The AWG
+source is unipolar; nothing in it can go below ground.
+
+The driver was innocent and the window was the culprit. Captured through three
+windows back to back, the same 0 … 3.3 V sine reads:
+
+| window | min | max | span | below 0 |
+|---|---|---|---|---|
+| (−5.21, 9.96) — what the GUI used | **−0.2471 V** | +3.1455 V | 3.3926 V | 312/2000 |
+| (−1.0, 4.5) | −0.0010 V | +3.2969 V | 3.2979 V | 41/2000 |
+| (0.0, 4.0) | +0.0117 V | +3.3047 V | 3.2930 V | 0/2000 |
+
+The span is the tell: 2.9 % wide at the widest window, and the two knee-free
+windows agreeing with each other to 0.5 %. This is the C-28 effect exactly —
+the widest window's bottom sits in the converter's saturation knee, where the
+affine model is a straight line through a curve — arriving through the GUI
+because `ChannelPanel.set_limits` ended by calling `select_widest`. The panel's
+own `-1 … +4.5 V` default was discarded the instant an instrument connected.
+
+Confirmed against the real widget rather than inferred from the source:
+`panel.window_v` reads `(-1.0, 4.5)` before `set_limits` and `(-5.21, 9.96)`
+after. See C-34 for why the code read as though it were doing the opposite.
+
+- `bitscope/gui/panels/channels.py`: `set_limits` bounds the window and stops.
+  `setRange` already pulls an unreachable selection back inside, so the removed
+  call was pure override. The **Widest** button is untouched and is now the only
+  thing that selects the widest window. D-0024.
+- `bitscope/gui/views/xy.py`: both axis labels were the string literals
+  `"channel A (uncalibrated)"` and `"channel B (uncalibrated)"`, fixed at
+  construction and never revisited — so the X/Y view called the scale
+  untraceable however the traces were actually calibrated, while the
+  time-domain view beside it said otherwise about the same capture. Each axis
+  now follows **its own** channel: X is B alone and Y is A alone, so unlike the
+  shared Y axis of the time-domain view there is nothing to be conservative
+  about, and taking the merged answer would hide a good scale behind a bad one
+  on an axis the bad one never touches (D-0022).
+- `tests/test_gui_views.py::test_opening_bounds_the_controls_and_enables_them`
+  asserted the window *value* while its name promised the *bounds*. It now
+  checks the bounds it claims, plus that opening leaves the selection alone.
+
+Verified on hardware through the widget itself: the same signal now reads
+−0.0010 … +3.2969 V, span 3.2979. The 50 remaining samples below zero are
+sub-millivolt noise straddling the ground rail, well inside the ~8 mV the zero
+point moves with window and duration anyway.
+
+**Next:** unchanged — a scoped re-review and merge.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-34 · A default chosen by a method whose name says it only constrains
+
+`ChannelPanel.set_limits` is documented, and named, as the method that bounds
+the window controls by what the device can reach. Its last line selected a
+window. Both halves were deliberate once — the widest window cannot clip, which
+is a defensible thing to want before anyone has looked at the signal — but the
+choice was invisible from everything except that one line, and it silently
+overrode the default the panel had set for itself thirty lines earlier.
+
+What made it survive is that it was **tested, and the test asserted it**:
+
+    def test_limits_select_the_widest_window(self, channels):
+        channels.set_limits(INFO)
+        assert channels.window_v == pytest.approx(INFO.widest_window_v)
+
+A green test naming the behaviour reads as a decision that was made on purpose.
+It was not: nothing anywhere recorded a reason, and the repository's own
+guidance had said "never calibrate at the widest input window" since C-28 —
+about the driver, where `volts=` is explicit and the user has chosen it, not
+about the GUI, which was choosing it for them. Two further tests had quietly
+taken a dependency on it: one at window level asserted the selection while its
+name promised the bounds, and the rounding guard reached the edge of the range
+only because `set_limits` happened to put it there. The rounding guard now
+calls `select_widest` on purpose, which is both honest and a better test — the
+button is where the rounding hazard actually lives.
+
+**The reusable part.** A test that asserts current behaviour is not evidence
+that the behaviour is correct; it is evidence that it is *current*. When a
+default contradicts written guidance, the test asserting it is the first thing
+to re-read, not the reason to stop looking. And a method should do what its
+name says: the fix here deleted one line, and the reason it was hard to see is
+that nobody reading `set_limits` had cause to suspect it selected anything.
+
+**How it surfaced.** Not from the code at all — from the bench, looking at a
+signal that could not do what the screen said it was doing.
 
 ### C-33 · Two guards that stopped guarding, without failing
 
