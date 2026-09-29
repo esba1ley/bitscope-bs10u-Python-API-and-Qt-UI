@@ -64,6 +64,8 @@ Create `tests/test_gui_fade.py`:
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 
 from bitscope.gui.views.fade import FLAT_OPACITY, NEWEST_OPACITY, ghost_opacity
@@ -87,7 +89,7 @@ class TestGhostOpacity:
 
     def test_it_decays_monotonically(self):
         values = [ghost_opacity(age, fade=True, half_life=5.0) for age in range(40)]
-        assert all(b < a for a, b in zip(values, values[1:], strict=True))
+        assert all(b < a for a, b in pairwise(values))
 
     def test_it_asymptotes_rather_than_reaching_zero(self):
         """Depth sets the cutoff, not the fade -- so nothing is ever exactly 0."""
@@ -567,6 +569,8 @@ Create `tests/test_gui_persistence.py`:
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import numpy as np
 import pytest
 
@@ -656,7 +660,9 @@ class TestOpacity:
             trail.push(frame(offset=index))
         opacities = [item.opacity() for item in trail._items]
         # _items holds oldest first, so brightness must increase along it.
-        assert all(b > a for a, b in zip(opacities, opacities[1:], strict=True))
+        # pairwise, not zip(xs, xs[1:], strict=True): those differ in length by
+        # one and strict=True raises. Also what ruff RUF007 wants.
+        assert all(b > a for a, b in pairwise(opacities))
         assert opacities[-1] == pytest.approx(NEWEST_OPACITY)
 
     def test_changing_the_half_life_restyles_without_clearing(self, trail):
