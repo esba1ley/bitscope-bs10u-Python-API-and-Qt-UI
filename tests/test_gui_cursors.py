@@ -1,0 +1,140 @@
+"""Two draggable cursors per axis, their deltas, and the hover snap."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+pytest.importorskip("PySide6")
+pytest.importorskip("pyqtgraph")
+
+import pyqtgraph as pg
+
+from bitscope.gui.views.cursors import CursorOverlay
+
+pytestmark = pytest.mark.gui
+
+
+@pytest.fixture
+def plot(qtbot):
+    widget = pg.PlotWidget()
+    qtbot.addWidget(widget)
+    widget.setXRange(0.0, 1.0, padding=0)
+    widget.setYRange(0.0, 10.0, padding=0)
+    return widget
+
+
+@pytest.fixture
+def overlay(plot):
+    return CursorOverlay(plot.getPlotItem(), x_unit="s", y_unit="V")
+
+
+class TestEnabling:
+    """Each axis's cursor pair shows, hides and toggles independently."""
+
+    def test_cursors_start_hidden(self, overlay):
+        assert not any(line.isVisible() for line in overlay._lines.values())
+
+    def test_enabling_x_shows_only_the_vertical_pair(self, overlay):
+        overlay.set_enabled(x=True)
+        assert overlay._lines["x1"].isVisible() and overlay._lines["x2"].isVisible()
+        assert not overlay._lines["y1"].isVisible()
+
+    def test_each_axis_toggles_independently(self, overlay):
+        overlay.set_enabled(x=True, y=True)
+        overlay.set_enabled(x=False)
+        assert not overlay._lines["x1"].isVisible()
+        assert overlay._lines["y1"].isVisible(), "y must be unaffected"
+
+    def test_the_pair_lands_apart_and_on_screen(self, overlay):
+        """Two cursors on top of each other look like one and measure nothing."""
+        overlay.set_enabled(x=True)
+        first, second = overlay.positions()["x"]
+        assert first != second
+        assert 0.0 <= first <= 1.0 and 0.0 <= second <= 1.0
+
+
+class TestReadout:
+    """The readout text names both cursors and their delta."""
+
+    def test_it_reports_both_cursors_and_the_delta(self, overlay):
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(0.25, 0.75))
+        assert "250.0 ms" in overlay.readout()
+        assert "750.0 ms" in overlay.readout()
+        assert "Δ 500.0 ms" in overlay.readout()
+
+    def test_a_disabled_axis_is_absent_from_the_readout(self, overlay):
+        overlay.set_enabled(x=True, y=False)
+        assert not overlay.readout().startswith("Y")
+        assert "V" not in overlay.readout()
+
+    def test_moving_a_cursor_emits_the_new_readout(self, overlay, qtbot):
+        overlay.set_enabled(x=True)
+        with qtbot.waitSignal(overlay.readoutChanged, timeout=1000):
+            overlay.set_positions(x=(0.1, 0.4))
+
+    def test_the_reciprocal_appears_only_when_asked_for(self, plot):
+        without = CursorOverlay(plot.getPlotItem(), x_unit="s", y_unit="V")
+        without.set_enabled(x=True)
+        without.set_positions(x=(0.2, 0.7))
+        assert "1/Δ" not in without.readout()
+
+        with_it = CursorOverlay(plot.getPlotItem(), x_unit="s", y_unit="V", reciprocal=True)
+        with_it.set_enabled(x=True)
+        with_it.set_positions(x=(0.2, 0.7))
+        assert "1/Δ 2.000 Hz" in with_it.readout()
+
+
+class TestLogTransform:
+    """pyqtgraph log mode transforms the DATA, so positions need converting.
+
+    JOURNAL C-18. Without this a cursor over a 3 kHz peak reports 3.5 Hz.
+    """
+
+    def test_positions_are_reported_in_data_units_under_a_transform(self, plot):
+        overlay = CursorOverlay(plot.getPlotItem(), x_unit="Hz", y_unit="dB")
+        overlay.set_transform(
+            to_plot=lambda hz: float(np.log10(hz)),
+            from_plot=lambda decades: float(10.0**decades),
+        )
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(1000.0, 3000.0))
+
+        # Stored on the line in plot coordinates ...
+        assert overlay._lines["x1"].value() == pytest.approx(3.0)
+        # ... and reported back in hertz.
+        first, second = overlay.positions()["x"]
+        assert first == pytest.approx(1000.0)
+        assert second == pytest.approx(3000.0)
+        assert "3.000 kHz" in overlay.readout()
+
+    def test_without_a_transform_positions_pass_straight_through(self, overlay):
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(0.25, 0.75))
+        assert overlay._lines["x1"].value() == pytest.approx(0.25)
+
+
+class TestHover:
+    """The hover text describes the sample nearest the pointer."""
+
+    def test_it_reports_the_nearest_sample(self, overlay):
+        xs = np.linspace(0.0, 1.0, 11)
+        overlay.set_curves([("CHA", xs, xs * 10.0)])
+        assert overlay.hover_text(0.52, 5.1) == "CHA   500.0 ms   5.000 V"
+
+    def test_with_no_curves_there_is_nothing_to_report(self, overlay):
+        overlay.set_curves([])
+        assert overlay.hover_text(0.5, 5.0) == ""
+
+    def test_the_hover_reports_hertz_under_a_log_transform(self, plot):
+        """The pointer arrives in plot coordinates and must be converted back."""
+        overlay = CursorOverlay(plot.getPlotItem(), x_unit="Hz", y_unit="dB")
+        overlay.set_transform(
+            to_plot=lambda hz: float(np.log10(hz)),
+            from_plot=lambda decades: float(10.0**decades),
+        )
+        frequencies = np.array([100.0, 1000.0, 10000.0])
+        overlay.set_curves([("CHA", frequencies, np.array([-10.0, 0.0, -20.0]))])
+        # Pointer at log10 = 3.01, i.e. just above 1 kHz.
+        assert "1.000 kHz" in overlay.hover_text(3.01, -0.5)
