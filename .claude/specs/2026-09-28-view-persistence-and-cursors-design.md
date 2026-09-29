@@ -175,9 +175,13 @@ is the opposite rule from the hover readout below, and deliberately so — hover
 The readout is one line, built from whichever pairs are enabled:
 
 ```
-X  0.21 ms   0.71 ms   Δ 0.50 ms   1/Δ 2.000 kHz
-Y  0.412 V   3.298 V   Δ 2.886 V
+X  210.0 µs   710.0 µs   Δ 500.0 µs   1/Δ 2.000 kHz
+Y  412.0 mV   3.298 V   Δ 2.886 V
 ```
+
+Values take their SI prefix, so a sub-unit reading shows as 412.0 mV rather
+than 0.412 V — which is what a bench scope shows, and what makes a readout
+legible across the five decades this instrument spans.
 
 `1/Δ` appears on the scope only, where the x axis is time and the reciprocal is
 a frequency. On the spectrum's frequency axis and X/Y's voltage axis it is
