@@ -196,7 +196,12 @@ class TestMainWindow:
         info = InstrumentInfo("BS001003", "/dev/fake", widest_window_v=(-5.22, 8.03))
         window._on_opened(info)
         assert window.run_button.isEnabled()
-        assert window.channels.window_v == pytest.approx(info.widest_window_v)
+        # Bounds, not the selection. Opening tells the panel what the device can
+        # reach; it deliberately does not move the window there, since the
+        # widest window is the one the converter model reads worst (D-0024).
+        assert window.channels.low_v.minimum() == pytest.approx(info.widest_window_v[0])
+        assert window.channels.high_v.maximum() == pytest.approx(info.widest_window_v[1])
+        assert window.channels.window_v == pytest.approx((-1.0, 4.5))
         assert window.device_label.text() == "BS001003 on /dev/fake"
 
     def test_the_settings_are_folded_from_every_panel(self, window):

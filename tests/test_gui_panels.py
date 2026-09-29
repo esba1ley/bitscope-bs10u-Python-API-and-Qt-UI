@@ -173,8 +173,34 @@ class TestChannels:
         assert channels.low_v.minimum() == pytest.approx(INFO.widest_window_v[0])
         assert channels.high_v.maximum() == pytest.approx(INFO.widest_window_v[1])
 
-    def test_limits_select_the_widest_window(self, channels):
+    def test_limits_leave_the_window_where_it_was(self, channels):
+        """Connecting must not drag the window into the converter's knee.
+
+        ``set_limits`` once ended by selecting the widest window, so the panel
+        discarded its own default the moment an instrument appeared. The widest
+        window is the *least* accurate one the device offers: its bottom sits in
+        the converter's saturation knee, where the affine model is a straight
+        line through a curve. Measured on a 0--3.3 V source, the widest window
+        read the span 2.9% wide and shifted it down 0.15 V, which put a rail
+        that genuinely sits at ground a quarter of a volt below zero --- a
+        unipolar signal displayed as bipolar. See JOURNAL C-34 and D-0024.
+        """
+        before = channels.window_v
         channels.set_limits(INFO)
+        assert channels.window_v == pytest.approx(before)
+
+    def test_a_window_the_device_cannot_reach_is_pulled_inside(self, channels):
+        """Narrower limits must still capture a window that now lies outside."""
+        channels.low_v.setValue(-1.0)
+        channels.high_v.setValue(4.5)
+        channels.set_limits(InstrumentInfo("BS001003", "/dev/fake", widest_window_v=(0.0, 3.0)))
+        low, high = channels.window_v
+        assert (low, high) == pytest.approx((0.0, 3.0))
+
+    def test_the_widest_button_still_reaches_the_widest(self, channels):
+        """Accuracy is the default; maximum headroom stays one click away."""
+        channels.set_limits(INFO)
+        channels.select_widest()
         assert channels.window_v == pytest.approx(INFO.widest_window_v)
 
     def test_a_rounded_limit_never_widens_the_window(self, qtbot, monkeypatch):
@@ -203,6 +229,9 @@ class TestChannels:
         panel = ChannelPanel()
         qtbot.addWidget(panel)
         panel.set_limits(InstrumentInfo("BS001003", "/dev/fake", widest_window_v=widest))
+        # Reach the edge deliberately: set_limits no longer moves the window
+        # there, but the Widest button does, and that is where rounding bites.
+        panel.select_widest()
 
         low, high = panel.window_v
         assert low >= widest[0] and high <= widest[1], (

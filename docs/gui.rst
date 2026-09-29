@@ -30,6 +30,13 @@ input window, trigger source, level, edge and position, the built-in generator,
 and per-channel measurements --- plus three optional displays. The persistence
 display follows.
 
+The input window opens on ``-1 … +4.5 V`` and stays there when an instrument
+connects; **Widest** stretches it to the device's full range. That is worth
+knowing before reading a number off the screen: the widest window cannot clip,
+but its bottom sits in the converter's saturation knee and it reads several
+percent out --- enough to show a signal that never leaves the positive rail
+dipping below zero. :doc:`using` has the measurements.
+
 Optional displays
 -----------------
 

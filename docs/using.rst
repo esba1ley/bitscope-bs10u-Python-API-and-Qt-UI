@@ -54,13 +54,18 @@ Choosing a window
 ``volts=(low, high)`` selects the input window. Narrowing it improves resolution
 proportionally, from 183 µV/count across −4 … +8 V down to 23 µV/count across
 +1 … +2.5 V. Omitting it selects the widest available window, which cannot clip
-but resolves most coarsely.
+but resolves most coarsely --- and is the one window whose readings should not
+be trusted to better than a few percent: its bottom lies in the converter's
+saturation knee, where the straight-line conversion is fitting a curve. Measured
+against one 3.3 V rail, every window clear of the knee agrees within 0.3 % and
+the widest reads 0.16 V low. Prefer an explicit window for anything you intend
+to read a number off; the GUI opens on ``-1 … +4.5 V`` for this reason.
 
 .. code-block:: python
 
    scope.widest_window_v            # what the device can span
    scope.capture(volts=(0, 3.3))    # narrow, fine resolution
-   scope.capture()                  # widest, safe default
+   scope.capture()                  # widest: cannot clip, least accurate
 
 Requesting a window below the converter's floor is not an error; the bottom
 simply pins, widening the window. Requesting one above its ceiling raises

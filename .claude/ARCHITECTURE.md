@@ -1172,6 +1172,14 @@ control displays. A spin box showing two decimals rounds its range to the
 nearest hundredth, which turned the real top of range, 9.9555 V, into a
 selectable 9.96 V the device cannot reach --- see `JOURNAL.md` C-15.
 
+**Connecting bounds the input window; it does not choose one.** The channel
+panel opens on `-1 … +4.5 V` and keeps it, the spin boxes' `setRange` pulling a
+selection that has become unreachable back inside. Selecting the widest window
+is the **Widest** button's job alone. Until 2026-09-28 `set_limits` did it on
+every connect, which put the default capture in the converter's saturation knee
+(see "Converter saturation" above): a unipolar 0 … 3.3 V source displayed as
+−0.247 … +3.146 V, its span 2.9 % wide. D-0024, `JOURNAL.md` C-34.
+
 **Measured end to end**, 2026-09-13: 67 captures with no errors while changing
 waveform, timebase, window, trigger position and channel count mid-run.
 

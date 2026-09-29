@@ -97,6 +97,15 @@ class ChannelPanel(QGroupBox):
         rejects. The capture then fails and the run stops, over a value the UI
         itself offered. Rounding a displayed limit must never widen it.
 
+        This bounds the window; it does **not** choose one. Selecting the
+        widest window here --- which this did until 2026-09-28 --- silently
+        opted every fresh session into the least accurate setting the device
+        has, because the widest window's bottom lies in the converter's
+        saturation knee. ``setRange`` still pulls a value that is now out of
+        reach back inside, which is the only adjustment connecting justifies.
+        :meth:`select_widest`, behind the **Widest** button, remains the way to
+        ask for maximum headroom; D-0024 records why it is not the default.
+
         Parameters
         ----------
         info : ~bitscope.gui.acquisition.InstrumentInfo
@@ -117,7 +126,6 @@ class ChannelPanel(QGroupBox):
         self._limits = (low, high)
         for box in (self.low_v, self.high_v):
             box.setRange(low, high)
-        self.select_widest()
 
     def select_widest(self) -> None:
         """Set the window to the widest the device can reach."""
