@@ -1296,7 +1296,7 @@ viewport rather than assumed.
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests/test_gui_cursors.py`
-Expected: PASS, 14 tests.
+Expected: PASS, 13 tests.
 
 - [ ] **Step 5: Lint, check the docs build, then commit**
 
