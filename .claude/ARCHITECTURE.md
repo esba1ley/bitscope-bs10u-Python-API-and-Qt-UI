@@ -1201,6 +1201,16 @@ The optional three live in `QDockWidget`s, hidden until switched on from the
 View menu. Docks rather than tabs: a spectrum is most useful while watching the
 waveform it came from.
 
+**Axis provenance is per axis, and the two views answer differently.**
+`ScopeView` has one Y axis carrying every channel, so it takes the conservative
+answer over all of them --- one untraceable channel qualifies the axis.
+`XYView`'s axes map one-to-one onto channels (B across, A up), so each takes its
+own channel's answer; merging them there would hide a good scale behind a bad
+one on an axis the bad one never touches. Both derive it from the traces, not
+from `InstrumentInfo`. Until 2026-09-28 `XYView` had neither behaviour: its
+labels were string literals fixed at construction, so it called the scale
+untraceable however the traces were calibrated.
+
 **Two pyqtgraph behaviours worth knowing before touching these** (`JOURNAL.md`
 C-18). Log mode transforms the *data* to log10 and the axis then shows
 exponents, so an axis in log mode must carry no units and no SI prefix, and

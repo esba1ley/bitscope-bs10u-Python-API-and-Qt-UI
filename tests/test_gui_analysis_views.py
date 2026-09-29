@@ -9,6 +9,7 @@ and the things a plot can get quietly wrong.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -453,6 +454,34 @@ class TestWaterfall:
 
 class TestXY:
     """Channel A against channel B."""
+
+    def test_axes_say_uncalibrated_until_a_trace_says_otherwise(self, xy):
+        """An unlabelled axis must not imply a traceable scale."""
+        assert "uncalibrated" in xy.plot.getAxis("left").labelText
+        assert "uncalibrated" in xy.plot.getAxis("bottom").labelText
+
+    def test_axes_drop_the_qualifier_when_the_scale_is_traceable(self, xy, qtbot):
+        traces = make_traces(channels=("A", "B"), volts_absolute=True)
+        with qtbot.waitSignal(xy.framePainted, timeout=2000):
+            xy.show_traces(traces)
+        assert "uncalibrated" not in xy.plot.getAxis("left").labelText
+        assert "uncalibrated" not in xy.plot.getAxis("bottom").labelText
+
+    def test_each_axis_follows_its_own_channel(self, xy, qtbot):
+        """One channel may be traceable while the other is not (D-0022).
+
+        The X/Y axes map one-to-one onto channels --- B across, A up --- so
+        each carries its own channel's provenance. The time-domain view has one
+        Y axis for both channels and must take the conservative answer over
+        them; here that would be wrong in the other direction, hiding a good
+        scale behind a bad one.
+        """
+        traces = make_traces(channels=("A", "B"), volts_absolute=True)
+        traces.traces["B"] = replace(traces["B"], volts_are_absolute=False)
+        with qtbot.waitSignal(xy.framePainted, timeout=2000):
+            xy.show_traces(traces)
+        assert "uncalibrated" not in xy.plot.getAxis("left").labelText, "A is absolute"
+        assert "uncalibrated" in xy.plot.getAxis("bottom").labelText, "B is not"
 
     def test_it_plots_a_against_b(self, xy, qtbot):
         traces = tone(channels=("A", "B"))

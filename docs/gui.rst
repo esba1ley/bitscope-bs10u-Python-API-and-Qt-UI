@@ -250,8 +250,10 @@ that, and it is what made the change of state a no-op here.
 
 Units are shown either way, and SI prefixes still applied --- the numbers
 really are volts and seconds. What the qualifier speaks to is whether the scale
-is referred to anything at all. The volts answer is the conservative one over
-every trace drawn, since each channel carries its own gain (D-0022).
+is referred to anything at all. On the scope view the volts answer is the
+conservative one over every trace drawn, since each channel carries its own gain
+(D-0022) and there is one Y axis for both. The X/Y view is the exception: its
+axes *are* the channels, one each, so each is labelled from its own.
 
 Running the tests
 -----------------

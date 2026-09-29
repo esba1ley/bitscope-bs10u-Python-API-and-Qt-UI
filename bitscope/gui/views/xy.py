@@ -74,8 +74,10 @@ class XYView(ThrottledView):
         self.plot = pg.PlotWidget()
         self.plot.setBackground(None)
         self.plot.showGrid(x=True, y=True, alpha=0.3)
-        self.plot.setLabel("bottom", "channel B (uncalibrated)", units="V")
-        self.plot.setLabel("left", "channel A (uncalibrated)", units="V")
+        # Start qualified. An axis that looks calibrated before any trace has
+        # said so is worse than one that admits it does not know.
+        self._absolute = {"A": False, "B": False}
+        self._apply_axis_labels()
         self._curve = self.plot.plot(pen=pg.mkPen(FIGURE_COLOUR, width=1))
         self._ghosts: list[pg.PlotDataItem] = []
         self._apply_aspect()
@@ -114,7 +116,33 @@ class XYView(ThrottledView):
             self._add_ghost()
         self._curve.setData(np.asarray(b.volts[:width]), np.asarray(a.volts[:width]))
 
+        self._set_axis_provenance(a.volts_are_absolute, b.volts_are_absolute)
+
     # -- internals ---------------------------------------------------------
+
+    def _set_axis_provenance(self, a_absolute: bool, b_absolute: bool) -> None:
+        """Note which channels are on a traceable scale, and relabel if changed.
+
+        Unlike the time-domain view, each axis here belongs to exactly one
+        channel --- B across, A up --- so each takes its own channel's answer
+        rather than the conservative one over both. One channel's scale may be
+        traceable while the other's is not (D-0022), and merging them would
+        hide a good scale behind a bad one on an axis the bad one never
+        touches.
+        """
+        if (a_absolute, b_absolute) == (self._absolute["A"], self._absolute["B"]):
+            return
+        self._absolute = {"A": a_absolute, "B": b_absolute}
+        self._apply_axis_labels()
+
+    def _apply_axis_labels(self) -> None:
+        """Name each axis, saying plainly when its scale is not traceable."""
+        # Units are given either way, so pyqtgraph can pick SI prefixes. The
+        # numbers are volts in both cases; what the qualifier reports is
+        # whether the scale is referred to anything outside the instrument.
+        for edge, channel in (("left", "A"), ("bottom", "B")):
+            suffix = "" if self._absolute[channel] else " (uncalibrated)"
+            self.plot.setLabel(edge, f"channel {channel}{suffix}", units="V")
 
     def _add_ghost(self) -> None:
         """Demote the current figure to a faded copy behind the new one."""
