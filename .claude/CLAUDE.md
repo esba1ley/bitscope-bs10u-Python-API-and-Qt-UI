@@ -85,7 +85,17 @@ make -C docs strict                    # docs with -n -W; must stay warning-free
 
 make -C docs/uml                       # render the UML 2.0 diagrams to SVG
 make -C docs/uml check                 # verify the Graphviz PlantUML will use
+
+python3 spike/shoot_gui_figures.py     # re-shoot docs/_static/gui_*.png (needs hardware)
 ```
+
+**Re-shoot the GUI figures whenever what the GUI *shows* changes** --- an axis
+label, a default, a panel, a measured number on screen. They are photographs of
+a running instrument and nothing tests them, so they drift silently: all four
+spent a week showing `(uncalibrated)` axes retired on 2026-09-20 and a window
+default removed in D-0024, illustrating the defect while the prose beside them
+described the fix. The script drives the real window against the instrument with
+the style and palette pinned, so a re-shoot differs only where the GUI does.
 
 Diagrams are PlantUML in `docs/uml/`. **Pin Graphviz; do not trust `PATH`** --
 a miniforge `dot` can shadow the MacPorts one, PlantUML rejects it, and the

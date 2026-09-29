@@ -17,9 +17,9 @@ headless driver keeps working on a machine with no GUI stack at all.
    :width: 100%
 
    The generator looped back to channel A, producing a 2 kHz triangle, with
-   channel B enabled and grounded. The screenshot predates the 2026-09-20
-   anchoring, so both axes and the status bar still carry the qualifiers the
-   GUI shows while a scale is referred to nothing; see :ref:`gui-honesty`.
+   channel B enabled and grounded. Both axes are anchored, so neither carries
+   the qualifier the GUI shows while a scale is referred to nothing and the
+   status bar carries no badge; see :ref:`gui-honesty`.
 
 What is built
 -------------
@@ -116,6 +116,9 @@ showing an empty box if only one is captured.
    is constant and the figure is a vertical line. A Lissajous needs a signal on
    *both* channels --- feed the generator to both, or bring in an external
    source, and the phase relationship becomes the shape of the figure.
+
+   Each axis is labelled from its own channel, so one may carry the
+   uncalibrated qualifier while the other does not.
 
 .. note::
 
