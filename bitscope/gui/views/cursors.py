@@ -16,13 +16,13 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QObject, Qt, Signal
 
 from bitscope.gui.views.readout import axis_readout, format_si, nearest_point
 
 if TYPE_CHECKING:
-    import numpy as np
     from numpy.typing import NDArray
 
 #: Pen for the cursors. Deliberately not a channel colour: a cursor belongs to
@@ -75,9 +75,13 @@ class CursorOverlay(QObject):
         self._units = {"x": x_unit, "y": y_unit}
         self._reciprocal = reciprocal
         self._curves: list[tuple[str, NDArray[np.floating], NDArray[np.floating]]] = []
+        self._search_curves: list[tuple[str, NDArray[np.floating], NDArray[np.floating]]] = []
         self._to_plot: Callable[[float], float] = _identity
         self._from_plot: Callable[[float], float] = _identity
         self._enabled = {"x": False, "y": False}
+        #: Whether each axis has ever been placed. Guards `_place_initially`
+        #: so that re-enabling a hidden pair never moves it (Finding 2).
+        self._placed = {"x": False, "y": False}
 
         pen = pg.mkPen(CURSOR_COLOUR, width=1, style=Qt.PenStyle.DashLine)
         hover = pg.mkPen(CURSOR_COLOUR, width=2, style=Qt.PenStyle.DashLine)
@@ -110,15 +114,25 @@ class CursorOverlay(QObject):
             Plot coordinates back to data units.
         """
         self._to_plot, self._from_plot = to_plot, from_plot
+        # The spectrum view toggles log mode after curves are already loaded;
+        # a transform set later must not leave a stale identity-space index.
+        self._rebuild_search_curves()
 
     def set_enabled(self, *, x: bool | None = None, y: bool | None = None) -> None:
-        """Show or hide each axis's pair. ``None`` leaves that axis alone."""
+        """Show or hide each axis's pair. ``None`` leaves that axis alone.
+
+        Positions survive hiding. A pair is placed at its initial split only
+        the first time that axis is ever shown; a later re-enable leaves the
+        cursors exactly where they were, so hiding a pair to see the trace
+        underneath and showing it again does not lose a measurement.
+        """
         for axis, wanted in (("x", x), ("y", y)):
             if wanted is None or wanted == self._enabled[axis]:
                 continue
             self._enabled[axis] = wanted
-            if wanted:
+            if wanted and not self._placed[axis]:
                 self._place_initially(axis)
+                self._placed[axis] = True
             for key in (f"{axis}1", f"{axis}2"):
                 self._lines[key].setVisible(wanted)
         self._emit_readout()
@@ -138,6 +152,7 @@ class CursorOverlay(QObject):
             ``(label, xs, ys)`` in **data** units.
         """
         self._curves = list(curves)
+        self._rebuild_search_curves()
 
     # -- state -------------------------------------------------------------
 
@@ -187,26 +202,81 @@ class CursorOverlay(QObject):
         return "    ".join(lines)
 
     def hover_text(self, x: float, y: float) -> str:
-        """Describe the sample nearest ``(x, y)``, given in plot coordinates."""
+        """Describe the sample nearest ``(x, y)``, given in plot coordinates.
+
+        The search itself runs in **plot** coordinates --- "nearest on screen"
+        is only meaningful there. Under a log transform ``viewRange()`` is in
+        decades while the curves are in hertz; searching with hertz-domain
+        distances against a decades-per-pixel scale picks the wrong sample
+        even when the pointer sits right next to the correct one (JOURNAL
+        C-18). ``self._search_curves`` holds the same curves with x already
+        converted to plot coordinates for exactly this search; the label and
+        y are unaffected, so the winning sample is mapped back to its
+        original data-unit x before formatting.
+        """
         view = self._plot.getViewBox()
         (left, right), (bottom, top) = view.viewRange()
         width, height = view.width() or 1, view.height() or 1
+        x_span, y_span = abs(right - left), abs(top - bottom)
+        if x_span <= 0 or y_span <= 0:
+            # A collapsed view range has no meaningful per-pixel scale --
+            # nearest_point would raise. There is nothing to hover onto.
+            return ""
         found = nearest_point(
-            self._curves,
-            self._from_plot(x),
+            self._search_curves,
+            x,
             y,
-            abs(right - left) / width,
-            abs(top - bottom) / height,
+            x_span / width,
+            y_span / height,
         )
         if found is None:
             return ""
-        label, sample_x, sample_y = found
+        label, plot_x, sample_y = found
+        sample_x = self._data_x_for(label, plot_x, sample_y)
         return (
             f"{label}   {format_si(sample_x, self._units['x'])}"
             f"   {format_si(sample_y, self._units['y'])}"
         )
 
     # -- internals ---------------------------------------------------------
+
+    def _rebuild_search_curves(self) -> None:
+        """Rebuild the plot-coordinate index used by :meth:`hover_text`.
+
+        Without a transform the plot's own coordinates equal data units, so
+        the data curves are reused directly rather than walking every sample
+        in Python --- a capture can carry thousands of points per channel at
+        many frames a second, and two of this overlay's three callers never
+        set a transform at all.
+        """
+        if self._to_plot is _identity:
+            self._search_curves = self._curves
+            return
+        self._search_curves = [
+            (label, np.asarray([self._to_plot(float(value)) for value in xs]), ys)
+            for label, xs, ys in self._curves
+        ]
+
+    def _data_x_for(self, label: str, plot_x: float, sample_y: float) -> float:
+        """Map a sample found by searching :attr:`_search_curves` back to data x.
+
+        ``nearest_point`` returns whatever x it was given, which under a
+        transform is the plot-coordinate value, not the original data value
+        the readout must show. Matching on the exact value pair --- both are
+        taken unmodified from the same arrays the search used --- recovers
+        the corresponding sample from :attr:`_curves`.
+        """
+        if self._to_plot is _identity:
+            return plot_x
+        for (search_label, plot_xs, plot_ys), (_, data_xs, _) in zip(
+            self._search_curves, self._curves, strict=True
+        ):
+            if search_label != label:
+                continue
+            matches = np.nonzero((plot_xs == plot_x) & (plot_ys == sample_y))[0]
+            if len(matches):
+                return float(data_xs[matches[0]])
+        return self._from_plot(plot_x)
 
     def _place_initially(self, axis: str) -> None:
         view = self._plot.getViewBox()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
@@ -138,3 +140,75 @@ class TestHover:
         overlay.set_curves([("CHA", frequencies, np.array([-10.0, 0.0, -20.0]))])
         # Pointer at log10 = 3.01, i.e. just above 1 kHz.
         assert "1.000 kHz" in overlay.hover_text(3.01, -0.5)
+
+    def test_set_transform_after_curves_rebuilds_the_search_index(self, plot):
+        """The spectrum view sets curves, then toggles log mode on later."""
+        overlay = CursorOverlay(plot.getPlotItem(), x_unit="Hz", y_unit="dB")
+        frequencies = np.array([100.0, 1000.0, 10000.0])
+        overlay.set_curves([("CHA", frequencies, np.array([-10.0, 0.0, -20.0]))])
+        overlay.set_transform(
+            to_plot=lambda hz: float(np.log10(hz)),
+            from_plot=lambda decades: float(10.0**decades),
+        )
+        assert "1.000 kHz" in overlay.hover_text(3.01, -0.5)
+
+
+class TestHoverPlotSpaceSearch:
+    """The hover search runs in plot coordinates, not raw data coordinates.
+
+    JOURNAL C-18. Under a log transform ``viewRange()`` reports decades while
+    the curves are in hertz; measuring distance with hertz-domain dx against
+    a decades-per-pixel scale silently picks the wrong bin, even when the
+    pointer sits right next to the correct one on screen.
+    """
+
+    def test_it_picks_the_bin_under_the_pointer_not_the_hertz_nearest_one(self, plot):
+        overlay = CursorOverlay(plot.getPlotItem(), x_unit="Hz", y_unit="dB")
+        overlay.set_transform(
+            to_plot=lambda hz: float(np.log10(hz)),
+            from_plot=lambda decades: float(10.0**decades),
+        )
+        # A 1..5 decade spectrum (10 Hz .. 100 kHz) over the widget's default
+        # (unshown) geometry, matching a bench measurement of this exact bug.
+        plot.setXRange(1.0, 5.0, padding=0)
+        plot.setYRange(-90.0, 10.0, padding=0)
+        overlay.set_curves([("CHA", np.array([10.0, 20.0]), np.array([-80.0, 0.0]))])
+
+        # Dead centre between the two bins on a log axis (their geometric
+        # mean), and at -2 dB -- visually right beside the 20 Hz / 0 dB peak.
+        pointer_plot_x = math.log10(math.sqrt(10.0 * 20.0))
+        text = overlay.hover_text(pointer_plot_x, -2.0)
+
+        assert "20.00 Hz" in text
+        assert "0.000 dB" in text
+
+
+class TestPositionsSurviveHiding:
+    """Hiding an axis's cursors must not move them (Finding 2)."""
+
+    def test_toggling_visibility_leaves_positions_alone(self, overlay):
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(0.42, 0.58))
+        overlay.set_enabled(x=False)
+        overlay.set_enabled(x=True)
+        assert overlay.positions()["x"] == pytest.approx((0.42, 0.58))
+
+
+class TestNoSnap:
+    """Cursors are the operator's instrument and never snap to a sample."""
+
+    def test_a_position_between_samples_is_not_rounded_to_the_grid(self, overlay):
+        overlay.set_curves([("CHA", np.linspace(0.0, 1.0, 11), np.zeros(11))])
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(0.23, 0.77))
+        assert overlay.positions()["x"] == pytest.approx((0.23, 0.77))
+
+
+class TestHoverDegenerateView:
+    """A collapsed view range must not raise (Finding 4)."""
+
+    def test_zero_width_x_range_returns_empty_string(self, overlay, plot, monkeypatch):
+        view = plot.getPlotItem().getViewBox()
+        monkeypatch.setattr(view, "viewRange", lambda: ([0.5, 0.5], [0.0, 10.0]))
+        overlay.set_curves([("CHA", np.array([0.5]), np.array([1.0]))])
+        assert overlay.hover_text(0.5, 1.0) == ""
