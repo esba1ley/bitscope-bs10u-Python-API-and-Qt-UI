@@ -33,9 +33,9 @@ would stack a history on a history; and its data is an image rather than a
 curve, so cursors there would need a second implementation. Excluded
 deliberately, on the bench owner's call (2026-09-28), not as an oversight.
 
-**Out:** paired *measurement* cursors that snap to a curve, cursor presets, and
-saving cursor positions between sessions. YAGNI until the free ones have been
-used at the bench.
+**Out:** cursor presets and saving cursor positions between sessions. YAGNI
+until the cursors have been used at the bench. Snap-to-curve drag cursors are
+not merely deferred but rejected; see "Cursors" below.
 
 ## Design
 
@@ -158,6 +158,19 @@ adjusting the look of a trail should not destroy it.
 Four `InfiniteLine`s per plot — X1, X2 vertical; Y1, Y2 horizontal — each
 `movable=True`, each pair independently toggled. They are positioned at 1/3 and
 2/3 of the visible range when first shown, so both are on screen and distinct.
+
+**The drag cursors are continuous and never snap to samples** (decided
+2026-09-28). They are the operator's instrument, placed deliberately; snapping
+would quantise a measurement to the sample grid and silently move a line away
+from where it was put. It would also make Δ depend on the sample rate rather
+than on the two positions chosen, so the same gap between the same two features
+would read differently at 2 MSa/s and at 200 kSa/s.
+
+A free cursor can therefore resolve finer than the sample interval, which is
+correct: the operator is measuring between features, not counting samples. This
+is the opposite rule from the hover readout below, and deliberately so — hover
+*inspects* the data and so must land on a real sample, while the cursors
+*measure* the plane and so must go exactly where they are put.
 
 The readout is one line, built from whichever pairs are enabled:
 
