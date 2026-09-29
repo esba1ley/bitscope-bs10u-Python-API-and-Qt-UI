@@ -39,10 +39,11 @@ class TestGhostOpacity:
         )
 
     @pytest.mark.parametrize("half_life", [0.0, -1.0])
-    def test_a_nonpositive_half_life_is_refused(self, half_life):
-        """It would divide by zero or make the trail brighten with age."""
+    @pytest.mark.parametrize("fade", [True, False])
+    def test_a_nonpositive_half_life_is_refused(self, fade, half_life):
+        """Validated when set, not when first used -- so fade=False still raises."""
         with pytest.raises(ValueError, match="half_life must be positive"):
-            ghost_opacity(1, fade=True, half_life=half_life)
+            ghost_opacity(1, fade=fade, half_life=half_life)
 
     def test_a_negative_age_is_refused(self):
         with pytest.raises(ValueError, match="age must not be negative"):
