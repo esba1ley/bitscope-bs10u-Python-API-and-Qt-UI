@@ -1806,6 +1806,48 @@ from bitscope.gui.views.persistence import PersistenceTrail
    and replace the other `self._drop_ghosts()` call, in the
    "only one channel" branch of `draw`, with `self.trail.clear()`.
 
+
+#### Hover wiring (all three views)
+
+`CursorOverlay.hover_text` exists and is tested, but **nothing calls it** — every
+view feeds the search index through `set_curves` and no view connects a mouse
+signal, so the hover readout never reaches the screen. Each of Tasks 6, 7 and 8
+wires it the same way. In `__init__`:
+
+```python
+        self.plot.scene().sigMouseMoved.connect(self._on_hover)
+```
+
+and with the other handlers:
+
+```python
+    def _on_hover(self, position) -> None:
+        """Show the sample under the pointer alongside the cursor readout."""
+        hovered = ""
+        if self.plot.sceneBoundingRect().contains(position):
+            point = self.plot.getPlotItem().getViewBox().mapSceneToView(position)
+            hovered = self.overlay.hover_text(point.x(), point.y())
+        self._show_readout(hovered)
+
+    def _show_readout(self, hovered: str = "") -> None:
+        """Assemble the one readout label from the cursors and the hover."""
+        parts = [part for part in (self.overlay.readout(), hovered) if part]
+        self.cursors.show_readout("   ·   ".join(parts))
+```
+
+One label carries both: the cursors measure the plane, the hover names a real
+sample, and neither should hide the other. So `readoutChanged` must route
+through the same assembly rather than calling `show_readout` directly — connect
+it as
+
+```python
+        self.overlay.readoutChanged.connect(lambda _text: self._show_readout())
+```
+
+or a cursor move wipes the hover text and vice versa. `hover_text` takes **plot**
+coordinates, which `mapSceneToView` returns; the overlay owns any axis
+transform.
+
 7. Add the two handlers:
 
 ```python
@@ -2009,6 +2051,39 @@ from bitscope.gui.views.persistence import PersistenceTrail
 ```
 
 5. Add the two handlers, identical in shape to Task 6's:
+   **Also wire the hover.** `CursorOverlay.hover_text` is otherwise never called
+   and the hover readout never reaches the screen. In `__init__`:
+
+```python
+        self.plot.scene().sigMouseMoved.connect(self._on_hover)
+```
+
+   and add, with the other handlers:
+
+```python
+    def _on_hover(self, position) -> None:
+        """Show the sample under the pointer alongside the cursor readout."""
+        hovered = ""
+        if self.plot.sceneBoundingRect().contains(position):
+            point = self.plot.getPlotItem().getViewBox().mapSceneToView(position)
+            hovered = self.overlay.hover_text(point.x(), point.y())
+        self._show_readout(hovered)
+
+    def _show_readout(self, hovered: str = "") -> None:
+        """Assemble the one readout label from the cursors and the hover."""
+        parts = [part for part in (self.overlay.readout(), hovered) if part]
+        self.cursors.show_readout("   ·   ".join(parts))
+```
+
+   and connect `readoutChanged` through the assembly rather than straight to
+   `show_readout`, or a cursor move wipes the hover text and vice versa:
+
+```python
+        self.overlay.readoutChanged.connect(lambda _text: self._show_readout())
+```
+
+   `hover_text` takes **plot** coordinates, which `mapSceneToView` returns.
+
 
 ```python
     def _apply_persistence(self) -> None:
@@ -2240,6 +2315,39 @@ In `bitscope/gui/views/spectrum.py`:
 ```
 
 7. Add `_apply_persistence` and `_apply_cursors`, identical to Task 7's.
+   **Also wire the hover.** `CursorOverlay.hover_text` is otherwise never called
+   and the hover readout never reaches the screen. In `__init__`:
+
+```python
+        self.plot.scene().sigMouseMoved.connect(self._on_hover)
+```
+
+   and add, with the other handlers:
+
+```python
+    def _on_hover(self, position) -> None:
+        """Show the sample under the pointer alongside the cursor readout."""
+        hovered = ""
+        if self.plot.sceneBoundingRect().contains(position):
+            point = self.plot.getPlotItem().getViewBox().mapSceneToView(position)
+            hovered = self.overlay.hover_text(point.x(), point.y())
+        self._show_readout(hovered)
+
+    def _show_readout(self, hovered: str = "") -> None:
+        """Assemble the one readout label from the cursors and the hover."""
+        parts = [part for part in (self.overlay.readout(), hovered) if part]
+        self.cursors.show_readout("   ·   ".join(parts))
+```
+
+   and connect `readoutChanged` through the assembly rather than straight to
+   `show_readout`, or a cursor move wipes the hover text and vice versa:
+
+```python
+        self.overlay.readoutChanged.connect(lambda _text: self._show_readout())
+```
+
+   `hover_text` takes **plot** coordinates, which `mapSceneToView` returns.
+
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
