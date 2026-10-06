@@ -13,6 +13,7 @@ because it inspects the data rather than measuring the plane.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
@@ -118,6 +119,45 @@ class CursorOverlay(QObject):
         # a transform set later must not leave a stale identity-space index.
         self._rebuild_search_curves()
 
+    def retarget(
+        self, to_plot: Callable[[float], float], from_plot: Callable[[float], float]
+    ) -> None:
+        """Swap the coordinate transform, keeping the cursors where they are.
+
+        The cursors' positions are read in the OLD data units, the transform is
+        replaced, and they are re-placed in the NEW plot coordinates as one
+        operation. Done in separate steps the transform disagrees with the line
+        coordinates for a moment, and any signal arriving in that window reads a
+        frequency as a decade exponent --- ``from_plot`` already being
+        ``10**decades`` while a line still holds a raw hertz value is exactly
+        the shape of the :data:`OverflowError` this guards against (JOURNAL
+        C-18). The lines' own signals are blocked for the swap so that moving
+        them cannot re-enter :meth:`_emit_readout` in that window; one readout
+        is emitted at the end instead.
+
+        Parameters
+        ----------
+        to_plot : callable
+            Data units to plot coordinates.
+        from_plot : callable
+            Plot coordinates back to data units.
+        """
+        held = self.positions().get("x")
+        lines = list(self._lines.values())
+        for line in lines:
+            line.blockSignals(True)
+        try:
+            self._to_plot, self._from_plot = to_plot, from_plot
+            self._rebuild_search_curves()
+            if held is not None:
+                first, second = held
+                self._lines["x1"].setPos(self._to_plot(first))
+                self._lines["x2"].setPos(self._to_plot(second))
+        finally:
+            for line in lines:
+                line.blockSignals(False)
+        self._emit_readout()
+
     def set_enabled(self, *, x: bool | None = None, y: bool | None = None) -> None:
         """Show or hide each axis's pair. ``None`` leaves that axis alone.
 
@@ -165,9 +205,24 @@ class CursorOverlay(QObject):
             first = self._lines[f"{axis}1"].value()
             second = self._lines[f"{axis}2"].value()
             if axis == "x":
-                first, second = self._from_plot(first), self._from_plot(second)
+                first, second = self._safe_from_plot(first), self._safe_from_plot(second)
             found[axis] = (float(first), float(second))
         return found
+
+    def _safe_from_plot(self, value: float) -> float:
+        """Apply :attr:`_from_plot` without raising on an extreme plot value.
+
+        A line is draggable to anywhere in the view, and in log mode
+        ``from_plot`` is ``10**decades`` --- dragged (or caught mid-``retarget``)
+        far enough, that overflows a float. :func:`~bitscope.gui.views.readout.
+        format_si` already renders a non-finite value as ``"--"``, so falling
+        back to an infinity of the right sign is a nonsense reading, not a
+        crash out of a mouse drag.
+        """
+        try:
+            return self._from_plot(value)
+        except OverflowError:
+            return math.inf if value >= 0 else -math.inf
 
     def set_positions(
         self, *, x: tuple[float, float] | None = None, y: tuple[float, float] | None = None

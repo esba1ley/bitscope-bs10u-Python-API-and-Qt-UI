@@ -9,6 +9,7 @@ and the things a plot can get quietly wrong.
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import replace
 
 import numpy as np
@@ -285,6 +286,34 @@ class TestSpectrum:
             spectrum.show_traces(tone(channels=("A",)))
         spectrum.cursors.x_cursors.setChecked(True)
         assert "1/Δ" not in spectrum.cursors.readout.text()
+
+    def test_toggling_the_scale_repeatedly_with_cursors_raises_nothing(self, spectrum, qtbot):
+        """Fix round 1, finding 1.
+
+        Qt swallows an exception raised inside a signal handler rather than
+        propagating it, so a plain toggle --- checking only the end state ---
+        passed even while an `OverflowError` fired on every transition. An
+        excepthook installed for the duration of the toggles catches what Qt
+        would otherwise silently discard to stderr.
+        """
+        with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+            spectrum.show_traces(tone(channels=("A",), frequency_hz=2000.0))
+        spectrum.overlay.set_enabled(x=True)
+        spectrum.overlay.set_positions(x=(200.0, 2000.0))
+
+        caught = []
+        previous = sys.excepthook
+        sys.excepthook = lambda *args: caught.append(args)
+        try:
+            spectrum.logarithmic.setChecked(False)  # log -> linear
+            spectrum.logarithmic.setChecked(True)  # linear -> log, the crash site
+        finally:
+            sys.excepthook = previous
+
+        assert caught == [], f"an exception escaped a signal handler: {caught}"
+        first, second = spectrum.overlay.positions()["x"]
+        assert first == pytest.approx(200.0)
+        assert second == pytest.approx(2000.0)
 
     def test_clearing_blanks_the_curve(self, spectrum, qtbot):
         with qtbot.waitSignal(spectrum.framePainted, timeout=2000):

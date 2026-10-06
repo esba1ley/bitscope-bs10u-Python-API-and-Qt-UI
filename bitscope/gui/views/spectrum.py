@@ -215,14 +215,8 @@ class SpectrumView(ThrottledView):
         self.plot.setXRange(low, high, padding=0)
 
     def _apply_scale(self) -> None:
-        held = self.overlay.positions().get("x")
         self.plot.setLogMode(x=self.logarithmic.isChecked(), y=False)
         self._apply_cursor_transform()
-        # Re-place from the frequencies they held, so toggling the scale moves
-        # the cursors with the axis instead of leaving them where the old
-        # coordinates put them.
-        if held is not None:
-            self.overlay.set_positions(x=held)
         self.trail.clear()
         self._place_marker()
         self._apply_range()
@@ -233,16 +227,22 @@ class SpectrumView(ThrottledView):
         pyqtgraph's log mode transforms the data, so a cursor's own coordinate
         is log10 of the frequency (JOURNAL C-18). The overlay is given both
         directions so that it can place a line from a frequency and report a
-        frequency from a line --- and so that toggling the scale moves the
-        cursors with it rather than stranding them off screen.
+        frequency from a line --- and the swap goes through
+        :meth:`~bitscope.gui.views.cursors.CursorOverlay.retarget` rather than
+        :meth:`~bitscope.gui.views.cursors.CursorOverlay.set_transform`, so
+        that the transform and the lines' own coordinates change as one
+        operation. Done as two separate steps, a line signal arriving between
+        them reads a raw hertz value through the new ``10**decades`` mapping
+        and overflows a float --- reproducible on every toggle with cursors
+        enabled, and the reason this is a method call rather than inline code.
         """
         if self.logarithmic.isChecked():
-            self.overlay.set_transform(
+            self.overlay.retarget(
                 to_plot=lambda hz: float(np.log10(hz)) if hz > 0 else 0.0,
                 from_plot=lambda decades: float(10.0**decades),
             )
         else:
-            self.overlay.set_transform(to_plot=float, from_plot=float)
+            self.overlay.retarget(to_plot=float, from_plot=float)
 
     def _apply_persistence(self) -> None:
         if not self.persistence.enabled:

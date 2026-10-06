@@ -204,6 +204,59 @@ class TestNoSnap:
         assert overlay.positions()["x"] == pytest.approx((0.23, 0.77))
 
 
+class TestRetarget:
+    """Swapping the transform must not pass through an inconsistent state.
+
+    Fix round 1, finding 1: ``set_transform`` followed separately by
+    ``set_positions`` left the transform saying "decades" while the lines
+    still held hertz for the duration between the two calls. A
+    ``sigPositionChanged`` arriving in that window read a raw hertz value
+    through ``10**decades`` and overflowed a float. Qt swallows an exception
+    raised inside a signal handler, which is how this got past every test
+    that merely toggled the scale and checked the end state.
+    """
+
+    def test_the_cursors_move_with_the_new_transform(self, overlay):
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(0.2, 0.7))
+        overlay.retarget(to_plot=lambda v: v * 2.0, from_plot=lambda v: v / 2.0)
+        assert overlay.positions()["x"] == pytest.approx((0.2, 0.7))
+        assert overlay._lines["x1"].value() == pytest.approx(0.4)
+
+    def test_only_one_readout_is_emitted_for_the_whole_swap(self, overlay):
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(0.2, 0.7))
+        emitted = []
+        overlay.readoutChanged.connect(emitted.append)
+        overlay.retarget(to_plot=lambda v: v * 2.0, from_plot=lambda v: v / 2.0)
+        assert len(emitted) == 1
+
+    def test_a_transform_that_would_overflow_mid_swap_raises_nothing(self, overlay):
+        """The exact shape of the original bug: hertz read through decades."""
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(200.0, 2000.0))
+        overlay.retarget(
+            to_plot=lambda hz: float(np.log10(hz)) if hz > 0 else 0.0,
+            from_plot=lambda decades: float(10.0**decades),
+        )
+        assert overlay.positions()["x"] == pytest.approx((200.0, 2000.0))
+
+
+class TestPositionsSurviveOverflow:
+    """A dragged cursor can hold a plot value the transform cannot invert."""
+
+    def test_positions_does_not_raise_on_an_extreme_plot_value(self, overlay):
+        """``10**2000`` overflows a float; the readout must not raise for it."""
+        overlay.set_transform(
+            to_plot=lambda hz: float(np.log10(hz)) if hz > 0 else 0.0,
+            from_plot=lambda decades: float(10.0**decades),
+        )
+        overlay.set_enabled(x=True)
+        overlay._lines["x2"].setPos(2000.0)
+        _first, second = overlay.positions()["x"]
+        assert math.isinf(second) and second > 0
+
+
 class TestHoverDegenerateView:
     """A collapsed view range must not raise (Finding 4)."""
 
