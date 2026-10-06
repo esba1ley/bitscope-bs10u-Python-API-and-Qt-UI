@@ -142,6 +142,12 @@ class TestPlotIntegration:
             trail.push(frame(offset=index))
         assert len(legend.items) == before
 
+    def test_ghosts_paint_behind_the_live_curve(self, plot, trail):
+        """A ghost must never sit on top of the trace it exists to frame."""
+        live = plot.getPlotItem().plot([0, 1], [0, 1])
+        trail.push(frame())
+        assert trail._items[0].zValue() < live.zValue()
+
     @pytest.mark.parametrize("depth", [0, -1, 201])
     def test_an_impossible_depth_is_refused(self, trail, depth):
         with pytest.raises(ValueError, match="depth must be"):

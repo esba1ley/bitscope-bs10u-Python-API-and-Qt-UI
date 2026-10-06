@@ -17,6 +17,8 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("pyqtgraph")
 
+from PySide6.QtCore import QPointF
+
 from bitscope.gui.views import SpectrumView, WaterfallView, XYView
 from bitscope.gui.views.spectrum import FLOOR_DB
 from bitscope.gui.views.waterfall import LOG_COLUMNS
@@ -536,6 +538,12 @@ class TestXY:
         assert xy.trail.frames == 0
 
     def test_the_cursor_readout_is_in_volts_on_both_axes(self, xy, qtbot):
+        # The view is never shown in this fixture, so pyqtgraph's own
+        # auto-range never runs (no paint or resize event ever fires); pin
+        # the range explicitly, as tests/test_gui_cursors.py's own fixture
+        # does for the same reason, rather than relying on it.
+        xy.plot.setXRange(0.0, 3.5, padding=0)
+        xy.plot.setYRange(0.0, 3.5, padding=0)
         with qtbot.waitSignal(xy.framePainted, timeout=2000):
             xy.show_traces(tone(channels=("A", "B")))
         xy.cursors.x_cursors.setChecked(True)
@@ -543,10 +551,25 @@ class TestXY:
 
     def test_the_xy_readout_has_no_reciprocal(self, xy, qtbot):
         """1/delta on a voltage axis is not a frequency and is meaningless."""
+        xy.plot.setXRange(0.0, 3.5, padding=0)
+        xy.plot.setYRange(0.0, 3.5, padding=0)
         with qtbot.waitSignal(xy.framePainted, timeout=2000):
             xy.show_traces(tone(channels=("A", "B")))
         xy.cursors.x_cursors.setChecked(True)
-        assert "1/Δ" not in xy.cursors.readout.text()
+        text = xy.cursors.readout.text()
+        assert "Δ" in text and "1/Δ" not in text
+
+    def test_hovering_names_the_nearest_sample(self, xy, qtbot):
+        """The hover readout is the only route ``hover_text`` has to the screen."""
+        xy.plot.setXRange(0.0, 3.5, padding=0)
+        xy.plot.setYRange(0.0, 3.5, padding=0)
+        with qtbot.waitSignal(xy.framePainted, timeout=2000):
+            xy.show_traces(tone(channels=("A", "B")))
+        xs, ys = plotted(xy._curve)
+        view = xy.plot.getPlotItem().getViewBox()
+        scene_pos = view.mapViewToScene(QPointF(float(xs[0]), float(ys[0])))
+        xy._on_hover(scene_pos)
+        assert "A against B" in xy.cursors.readout.text()
 
     def test_the_aspect_ratio_is_locked_by_default(self, xy):
         """An unlocked aspect turns every ellipse into the window's shape."""

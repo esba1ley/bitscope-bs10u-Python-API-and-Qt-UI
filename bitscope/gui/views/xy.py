@@ -76,12 +76,6 @@ class XYView(ThrottledView):
         self._absolute = {"A": False, "B": False}
         self._apply_axis_labels()
         self._curve = self.plot.plot(pen=pg.mkPen(FIGURE_COLOUR, width=1))
-        # Whether the view has been auto-ranged against real data yet. Needed
-        # because pyqtgraph's own auto-range can get stuck part-way --- X
-        # alone, against a Y still at its [0, 1] construction-time default ---
-        # when the aspect lock is already on and the widget has never been
-        # shown; one explicit pass clears that before a cursor is ever placed.
-        self._ranged = False
         self._apply_aspect()
 
         self.persistence = PersistenceControls()
@@ -91,7 +85,8 @@ class XYView(ThrottledView):
 
         self.trail = PersistenceTrail(self.plot.getPlotItem())
         self.overlay = CursorOverlay(self.plot.getPlotItem(), x_unit="V", y_unit="V")
-        self.overlay.readoutChanged.connect(self.cursors.show_readout)
+        self.overlay.readoutChanged.connect(lambda _text: self._show_readout())
+        self.plot.scene().sigMouseMoved.connect(self._on_hover)
 
         second = QHBoxLayout()
         second.addWidget(self.persistence)
@@ -111,7 +106,6 @@ class XYView(ThrottledView):
         self._curve.setData([], [])
         self.trail.clear()
         self.status.setText("")
-        self._ranged = False
 
     def draw(self, traces: TraceSet) -> None:
         """Plot A against B, or explain why it cannot."""
@@ -134,11 +128,6 @@ class XYView(ThrottledView):
                 self.trail.push([(previous_x, previous_y, FIGURE_COLOUR)])
 
         self._curve.setData(np.asarray(b.volts[:width]), np.asarray(a.volts[:width]))
-        if not self._ranged:
-            view = self.plot.getPlotItem().getViewBox()
-            view.autoRange()
-            view.enableAutoRange(x=True, y=True)
-            self._ranged = True
         self.overlay.set_curves(
             [("A against B", np.asarray(b.volts[:width]), np.asarray(a.volts[:width]))]
         )
@@ -183,6 +172,19 @@ class XYView(ThrottledView):
 
     def _apply_cursors(self) -> None:
         self.overlay.set_enabled(x=self.cursors.x_enabled, y=self.cursors.y_enabled)
+
+    def _on_hover(self, position) -> None:
+        """Show the sample under the pointer alongside the cursor readout."""
+        hovered = ""
+        if self.plot.sceneBoundingRect().contains(position):
+            point = self.plot.getPlotItem().getViewBox().mapSceneToView(position)
+            hovered = self.overlay.hover_text(point.x(), point.y())
+        self._show_readout(hovered)
+
+    def _show_readout(self, hovered: str = "") -> None:
+        """Assemble the one readout label from the cursors and the hover."""
+        parts = [part for part in (self.overlay.readout(), hovered) if part]
+        self.cursors.show_readout("   ·   ".join(parts))
 
     def _apply_aspect(self) -> None:
         """Lock or release the 1:1 aspect ratio.

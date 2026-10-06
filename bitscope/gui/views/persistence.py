@@ -122,6 +122,11 @@ class PersistenceTrail:
             # No ``name=``: a named item registers a legend entry, and a full
             # trail would then put one row per ghost in the legend.
             ghost = self._plot.plot(xs, ys, pen=pg.mkPen(colour, width=1))
+            # Every item defaults to zValue 0, so without this a ghost paints
+            # in insertion order against the live curve --- newest ghosts on
+            # top of the very trace the trail exists to frame. Behind,
+            # always, regardless of how many live curves the view adds later.
+            ghost.setZValue(-1)
             ghosts.append(ghost)
         self._frames.append(ghosts)
         self._trim()
