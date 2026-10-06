@@ -14,12 +14,14 @@ from typing import TYPE_CHECKING
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from bitscope.gui.views.base import CHANNEL_COLOURS, DEFAULT_REFRESH_HZ, ThrottledView
+from bitscope.gui.views.controls import CursorControls, PersistenceControls
+from bitscope.gui.views.cursors import CursorOverlay
+from bitscope.gui.views.persistence import PersistenceTrail
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QWidget
-
     from bitscope.scope import TraceSet
 
 __all__ = ["CHANNEL_COLOURS", "DEFAULT_REFRESH_HZ", "ScopeView"]
@@ -51,7 +53,29 @@ class ScopeView(ThrottledView):
         )
         self.plot.addItem(self._trigger_line)
         self._apply_axis_labels()
-        self._layout.addWidget(self.plot)
+
+        self.persistence = PersistenceControls()
+        self.persistence.changed.connect(self._apply_persistence)
+        self.cursors = CursorControls()
+        self.cursors.changed.connect(self._apply_cursors)
+
+        self.trail = PersistenceTrail(self.plot.getPlotItem())
+        # reciprocal=True: this X axis is time, so 1/delta is a frequency --
+        # the measurement a bench scope's cursors exist to make.
+        self.overlay = CursorOverlay(
+            self.plot.getPlotItem(), x_unit="s", y_unit="V", reciprocal=True
+        )
+        self.overlay.readoutChanged.connect(lambda _text: self._show_readout())
+        self.plot.scene().sigMouseMoved.connect(self._on_hover)
+
+        controls = QHBoxLayout()
+        controls.addWidget(self.persistence)
+        controls.addWidget(self.cursors, 1)
+        bar = QWidget()
+        bar.setLayout(controls)
+
+        self._layout.addWidget(bar)
+        self._layout.addWidget(self.plot, 1)
 
     def clear(self) -> None:
         """Remove every curve and discard anything pending."""
@@ -59,11 +83,21 @@ class ScopeView(ThrottledView):
         for curve in self._curves.values():
             self.plot.removeItem(curve)
         self._curves.clear()
+        self.trail.clear()
 
     def draw(self, traces: TraceSet) -> None:
         """Plot each captured channel against time."""
         for name in set(self._curves) - set(traces.channels):
             self.plot.removeItem(self._curves.pop(name))
+
+        if self.persistence.enabled and self._curves:
+            previous = []
+            for name, curve in self._curves.items():
+                xs, ys = curve.getData()
+                if xs is not None and len(xs):
+                    previous.append((xs, ys, CHANNEL_COLOURS.get(name, "#888888")))
+            if previous:
+                self.trail.push(previous)
 
         for name in traces.channels:
             trace = traces[name]
@@ -88,6 +122,13 @@ class ScopeView(ThrottledView):
                 all(traces[name].volts_are_absolute for name in traces.channels),
                 all(traces[name].seconds_are_absolute for name in traces.channels),
             )
+
+        self.overlay.set_curves(
+            [
+                (f"CH{name}", traces[name].seconds, traces[name].volts)
+                for name in traces.channels
+            ]
+        )
 
     def _set_axis_provenance(self, volts_absolute: bool, seconds_absolute: bool) -> None:
         if (volts_absolute, seconds_absolute) == (
@@ -118,3 +159,29 @@ class ScopeView(ThrottledView):
         )
         self.plot.setLabel("left", volts, units="V")
         self.plot.setLabel("bottom", seconds, units="s")
+
+    def _apply_persistence(self) -> None:
+        if not self.persistence.enabled:
+            self.trail.clear()
+            return
+        self.trail.configure(
+            depth=self.persistence.depth_frames,
+            fade=self.persistence.fade_enabled,
+            half_life=self.persistence.half_life_captures,
+        )
+
+    def _apply_cursors(self) -> None:
+        self.overlay.set_enabled(x=self.cursors.x_enabled, y=self.cursors.y_enabled)
+
+    def _on_hover(self, position) -> None:
+        """Show the sample under the pointer alongside the cursor readout."""
+        hovered = ""
+        if self.plot.sceneBoundingRect().contains(position):
+            point = self.plot.getPlotItem().getViewBox().mapSceneToView(position)
+            hovered = self.overlay.hover_text(point.x(), point.y())
+        self._show_readout(hovered)
+
+    def _show_readout(self, hovered: str = "") -> None:
+        """Assemble the one readout label from the cursors and the hover."""
+        parts = [part for part in (self.overlay.readout(), hovered) if part]
+        self.cursors.show_readout("   ·   ".join(parts))

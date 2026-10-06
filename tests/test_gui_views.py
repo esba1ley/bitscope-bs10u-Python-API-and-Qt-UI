@@ -252,3 +252,69 @@ class TestMainWindow:
 
     def test_the_parser_defaults_to_discovery(self):
         assert build_parser().parse_args([]).port is None
+
+
+class TestScopePersistenceAndCursors:
+    """The scope view's trail and cursor overlay."""
+
+    def test_a_frame_is_every_channel(self, view, qtbot):
+        """Depth counts frames; two channels make one frame, not two."""
+        view.persistence.persist.setChecked(True)
+        view.persistence.depth.setValue(3)
+        for _ in range(8):
+            with qtbot.waitSignal(view.framePainted, timeout=2000):
+                view.show_traces(make_traces(channels=("A", "B")))
+        assert view.trail.frames == 3
+        assert len(view.trail._items) == 6, "three frames of two channels"
+
+    def test_the_trail_keeps_each_channel_its_own_colour(self, view, qtbot):
+        """Each ghost keeps its own channel's colour, not a shared one."""
+        view.persistence.persist.setChecked(True)
+        for _ in range(3):
+            with qtbot.waitSignal(view.framePainted, timeout=2000):
+                view.show_traces(make_traces(channels=("A", "B")))
+        colours = {item.opts["pen"].color().name() for item in view.trail._items}
+        assert len(colours) == 2, f"expected one colour per channel, got {colours}"
+
+    def test_nothing_persists_while_persistence_is_off(self, view, qtbot):
+        """With persistence off, no frames accumulate in the trail."""
+        for _ in range(4):
+            with qtbot.waitSignal(view.framePainted, timeout=2000):
+                view.show_traces(make_traces(channels=("A",)))
+        assert view.trail.frames == 0
+
+    def test_the_legend_does_not_grow_with_the_trail(self, view, qtbot):
+        """Ghost curves must never register a legend entry."""
+        view.persistence.persist.setChecked(True)
+        with qtbot.waitSignal(view.framePainted, timeout=2000):
+            view.show_traces(make_traces(channels=("A", "B")))
+        before = len(view.plot.getPlotItem().legend.items)
+        for _ in range(10):
+            with qtbot.waitSignal(view.framePainted, timeout=2000):
+                view.show_traces(make_traces(channels=("A", "B")))
+        assert len(view.plot.getPlotItem().legend.items) == before
+
+    def test_the_cursor_readout_is_seconds_and_volts(self, view, qtbot):
+        """The readout names the axes' own units."""
+        with qtbot.waitSignal(view.framePainted, timeout=2000):
+            view.show_traces(make_traces(channels=("A",)))
+        view.cursors.x_cursors.setChecked(True)
+        view.cursors.y_cursors.setChecked(True)
+        text = view.cursors.readout.text()
+        assert "s" in text and "V" in text
+
+    def test_the_scope_readout_carries_a_reciprocal(self, view, qtbot):
+        """1/delta on a time axis is a frequency, which is the point of it."""
+        with qtbot.waitSignal(view.framePainted, timeout=2000):
+            view.show_traces(make_traces(channels=("A",)))
+        view.cursors.x_cursors.setChecked(True)
+        assert "1/Δ" in view.cursors.readout.text()
+
+    def test_clearing_drops_the_trail(self, view, qtbot):
+        """Clearing the view discards any accumulated trail."""
+        view.persistence.persist.setChecked(True)
+        for _ in range(3):
+            with qtbot.waitSignal(view.framePainted, timeout=2000):
+                view.show_traces(make_traces(channels=("A",)))
+        view.clear()
+        assert view.trail.frames == 0
