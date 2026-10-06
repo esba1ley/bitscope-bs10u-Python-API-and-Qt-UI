@@ -226,6 +226,66 @@ class TestSpectrum:
         x, _y = spectrum.plot.getPlotItem().getViewBox().viewRange()
         assert x == pytest.approx([100.0, 10_000.0], rel=0.01)
 
+    def test_the_cursor_readout_is_in_hertz_in_log_mode(self, spectrum, qtbot):
+        """The log axis transforms the data, not just the ticks (JOURNAL C-18).
+
+        Without the conversion a cursor over a 3 kHz peak reports 3.5 Hz,
+        which is the log10 of the frequency wearing the frequency's unit.
+        """
+        spectrum.logarithmic.setChecked(True)
+        with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+            spectrum.show_traces(tone(channels=("A",), frequency_hz=3000.0))
+        spectrum.overlay.set_enabled(x=True)
+        spectrum.overlay.set_positions(x=(1000.0, 3000.0))
+        text = spectrum.cursors.readout.text()
+        assert "3.000 kHz" in text, text
+        assert "3.477" not in text, "reported log10(Hz) as though it were Hz"
+
+    def test_the_cursor_readout_is_in_hertz_in_linear_mode(self, spectrum, qtbot):
+        """Linear mode needs no conversion, but the readout must still agree."""
+        spectrum.logarithmic.setChecked(False)
+        with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+            spectrum.show_traces(tone(channels=("A",), frequency_hz=3000.0))
+        spectrum.overlay.set_enabled(x=True)
+        spectrum.overlay.set_positions(x=(1000.0, 3000.0))
+        assert "3.000 kHz" in spectrum.cursors.readout.text()
+
+    def test_cursors_survive_a_scale_toggle(self, spectrum, qtbot):
+        """Toggling log must move the lines, not strand them off screen."""
+        with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+            spectrum.show_traces(tone(channels=("A",), frequency_hz=3000.0))
+        spectrum.overlay.set_enabled(x=True)
+        spectrum.overlay.set_positions(x=(1000.0, 3000.0))
+        spectrum.logarithmic.setChecked(not spectrum.logarithmic.isChecked())
+        first, second = spectrum.overlay.positions()["x"]
+        assert first == pytest.approx(1000.0)
+        assert second == pytest.approx(3000.0)
+
+    def test_changing_the_channel_drops_the_trail(self, spectrum, qtbot):
+        """A PSD of B behind an FFT of A is meaningless."""
+        spectrum.persistence.persist.setChecked(True)
+        for _ in range(3):
+            with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+                spectrum.show_traces(tone(channels=("A", "B")))
+        spectrum.channel.setCurrentText("B")
+        assert spectrum.trail.frames == 0
+
+    def test_changing_the_method_drops_the_trail(self, spectrum, qtbot):
+        """A Welch PSD behind an FFT of the same channel is meaningless too."""
+        spectrum.persistence.persist.setChecked(True)
+        for _ in range(3):
+            with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+                spectrum.show_traces(tone(channels=("A",)))
+        spectrum.method.setCurrentIndex(1)
+        assert spectrum.trail.frames == 0
+
+    def test_the_spectrum_readout_has_no_reciprocal(self, spectrum, qtbot):
+        """1/delta on a frequency axis is a time, and not one worth showing."""
+        with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+            spectrum.show_traces(tone(channels=("A",)))
+        spectrum.cursors.x_cursors.setChecked(True)
+        assert "1/Δ" not in spectrum.cursors.readout.text()
+
     def test_clearing_blanks_the_curve(self, spectrum, qtbot):
         with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
             spectrum.show_traces(tone())

@@ -22,7 +22,9 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QWidget
 from bitscope.analysis import estimate_frequency, psd, spectrum
 from bitscope.gui.views.axes import DecadeLogAxis
 from bitscope.gui.views.base import CHANNEL_COLOURS, DEFAULT_REFRESH_HZ, ThrottledView
-from bitscope.gui.views.controls import FrequencyRange
+from bitscope.gui.views.controls import CursorControls, FrequencyRange, PersistenceControls
+from bitscope.gui.views.cursors import CursorOverlay
+from bitscope.gui.views.persistence import PersistenceTrail
 
 if TYPE_CHECKING:
     from bitscope.scope import TraceSet
@@ -96,9 +98,33 @@ class SpectrumView(ThrottledView):
         #: The frequency the marker points at, in hertz, independent of
         #: whichever scale the axis happens to be using.
         self._dominant_hz: float | None = None
+
+        self.persistence = PersistenceControls()
+        self.persistence.changed.connect(self._apply_persistence)
+        self.cursors = CursorControls()
+        self.cursors.changed.connect(self._apply_cursors)
+
+        self.trail = PersistenceTrail(self.plot.getPlotItem())
+        # No reciprocal: 1/delta on a frequency axis is a time, and not a
+        # measurement anyone reads off a spectrum.
+        self.overlay = CursorOverlay(self.plot.getPlotItem(), x_unit="Hz", y_unit="dB")
+        self.overlay.readoutChanged.connect(lambda _text: self._show_readout())
+        self._apply_cursor_transform()
+        self.plot.scene().sigMouseMoved.connect(self._on_hover)
+
         self._apply_scale()
 
+        for combo in (self.channel, self.method):
+            combo.currentIndexChanged.connect(self.trail.clear)
+
+        second = QHBoxLayout()
+        second.addWidget(self.persistence)
+        second.addWidget(self.cursors, 1)
+        second_bar = QWidget()
+        second_bar.setLayout(second)
+
         self._layout.addWidget(bar)
+        self._layout.addWidget(second_bar)
         self._layout.addWidget(self.plot, 1)
 
     # -- state -------------------------------------------------------------
@@ -112,6 +138,7 @@ class SpectrumView(ThrottledView):
         """Blank the curve and discard anything pending."""
         super().clear()
         self._curve.setData([], [])
+        self.trail.clear()
         self._dominant_hz = None
         self._place_marker()
         self.peak.setText("--")
@@ -123,6 +150,8 @@ class SpectrumView(ThrottledView):
             # Asking for a channel that is not being captured is a normal
             # state, not an error: the user can select B before enabling it.
             self._curve.setData([], [])
+            self.trail.clear()
+            self.overlay.set_curves([])
             self._dominant_hz = None
             self._place_marker()
             self.peak.setText(f"CH{name} not captured")
@@ -142,8 +171,16 @@ class SpectrumView(ThrottledView):
         # longer the towering spike it would otherwise be -- but zero hertz
         # still has nowhere to go on a logarithmic axis.
         frequencies, levels = frequencies[1:], levels[1:]
+        if self.persistence.enabled:
+            previous_x, previous_y = self._curve.getData()
+            if previous_x is not None and len(previous_x):
+                self.trail.push(
+                    [(previous_x, previous_y, CHANNEL_COLOURS.get(name, "#888888"))]
+                )
+        levels = np.maximum(levels, FLOOR_DB)
         self._curve.setPen(pg.mkPen(CHANNEL_COLOURS.get(name, "#888888"), width=1))
-        self._curve.setData(frequencies, np.maximum(levels, FLOOR_DB))
+        self._curve.setData(frequencies, levels)
+        self.overlay.set_curves([(f"CH{name}", frequencies, levels)])
         self.frequency_range.limit(float(frequencies[-1]))
         self._apply_range()
 
@@ -178,6 +215,57 @@ class SpectrumView(ThrottledView):
         self.plot.setXRange(low, high, padding=0)
 
     def _apply_scale(self) -> None:
+        held = self.overlay.positions().get("x")
         self.plot.setLogMode(x=self.logarithmic.isChecked(), y=False)
+        self._apply_cursor_transform()
+        # Re-place from the frequencies they held, so toggling the scale moves
+        # the cursors with the axis instead of leaving them where the old
+        # coordinates put them.
+        if held is not None:
+            self.overlay.set_positions(x=held)
+        self.trail.clear()
         self._place_marker()
         self._apply_range()
+
+    def _apply_cursor_transform(self) -> None:
+        """Keep the cursors in hertz while the axis may be in decades.
+
+        pyqtgraph's log mode transforms the data, so a cursor's own coordinate
+        is log10 of the frequency (JOURNAL C-18). The overlay is given both
+        directions so that it can place a line from a frequency and report a
+        frequency from a line --- and so that toggling the scale moves the
+        cursors with it rather than stranding them off screen.
+        """
+        if self.logarithmic.isChecked():
+            self.overlay.set_transform(
+                to_plot=lambda hz: float(np.log10(hz)) if hz > 0 else 0.0,
+                from_plot=lambda decades: float(10.0**decades),
+            )
+        else:
+            self.overlay.set_transform(to_plot=float, from_plot=float)
+
+    def _apply_persistence(self) -> None:
+        if not self.persistence.enabled:
+            self.trail.clear()
+            return
+        self.trail.configure(
+            depth=self.persistence.depth_frames,
+            fade=self.persistence.fade_enabled,
+            half_life=self.persistence.half_life_captures,
+        )
+
+    def _apply_cursors(self) -> None:
+        self.overlay.set_enabled(x=self.cursors.x_enabled, y=self.cursors.y_enabled)
+
+    def _on_hover(self, position) -> None:
+        """Show the sample under the pointer alongside the cursor readout."""
+        hovered = ""
+        if self.plot.sceneBoundingRect().contains(position):
+            point = self.plot.getPlotItem().getViewBox().mapSceneToView(position)
+            hovered = self.overlay.hover_text(point.x(), point.y())
+        self._show_readout(hovered)
+
+    def _show_readout(self, hovered: str = "") -> None:
+        """Assemble the one readout label from the cursors and the hover."""
+        parts = [part for part in (self.overlay.readout(), hovered) if part]
+        self.cursors.show_readout("   ·   ".join(parts))
