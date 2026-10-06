@@ -1736,8 +1736,10 @@ from bitscope.gui.views.persistence import PersistenceTrail
 ```
 
 2. **Delete** the `self.persist` checkbox and its tooltip and `toggled`
-   connection, and delete the `GHOSTS` class attribute, `_ghosts`, `_add_ghost`,
-   `_drop_ghosts` and `_on_persist_toggled` entirely.
+   connection, **and the `controls.addWidget(self.persist)` line that puts it in
+   the first row** — deleting the widget while leaving that line raises
+   `NameError` at construction. Then delete the `GHOSTS` class attribute,
+   `_ghosts`, `_add_ghost`, `_drop_ghosts` and `_on_persist_toggled` entirely.
 
 3. In `__init__`, after the plot is created, add:
 
@@ -1784,6 +1786,11 @@ from bitscope.gui.views.persistence import PersistenceTrail
             [("A against B", np.asarray(b.volts[:width]), np.asarray(a.volts[:width]))]
         )
 ```
+
+   **Leave the `self._set_axis_provenance(a.volts_are_absolute, b.volts_are_absolute)`
+   call at the end of `draw` exactly where it is.** It was added separately, is
+   covered by its own tests, and this edit replaces only the two persistence lines
+   and the `setData` call above it.
 
 6. Update `clear` to drop the trail:
 
@@ -1850,7 +1857,9 @@ Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>"
 **Files:**
 - Modify: `bitscope/gui/views/scope.py` (`__init__` at lines 38–54; `clear` at
   56–61; `draw` at 63–90)
-- Test: `tests/test_gui_views.py` (append to the existing `TestScopeView` class)
+- Test: `tests/test_gui_views.py` (add a NEW class `TestScopePersistenceAndCursors`
+  at the end of the file; there is no `TestScopeView` class — the scope tests are split
+  across `TestThrottling`, `TestCurves` and `TestAxisHonesty`, sharing the `view` fixture)
 
 **Interfaces:**
 - Consumes: everything from Tasks 3–5.
@@ -2048,7 +2057,7 @@ Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>"
 **Files:**
 - Modify: `bitscope/gui/views/spectrum.py` (`__init__` bar at lines 64–102;
   `clear` at 111–117; `draw` at 119–150; `_apply_scale` at 180–183)
-- Test: `tests/test_gui_analysis_views.py` (append to the spectrum test class)
+- Test: `tests/test_gui_analysis_views.py` (append to `class TestSpectrum`, line 91)
 
 **Interfaces:**
 - Consumes: everything from Tasks 3–5.
