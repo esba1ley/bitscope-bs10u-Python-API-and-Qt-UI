@@ -506,27 +506,47 @@ class TestXY:
         assert xy.status.text() == ""
         assert len(plotted(xy._curve)[0]) > 0
 
-    def test_persistence_keeps_previous_figures(self, xy, qtbot):
-        xy.persist.setChecked(True)
+    def test_persistence_demotes_each_figure(self, xy, qtbot):
+        xy.persistence.persist.setChecked(True)
         for _ in range(4):
             with qtbot.waitSignal(xy.framePainted, timeout=2000):
                 xy.show_traces(tone(channels=("A", "B")))
-        assert len(xy._ghosts) == 3, "each new figure should demote the last"
+        assert xy.trail.frames == 3, "each new figure demotes the last"
 
-    def test_the_persistence_trail_is_bounded(self, xy, qtbot):
-        xy.persist.setChecked(True)
-        for _ in range(XYView.GHOSTS + 10):
+    def test_the_trail_is_bounded_by_the_depth(self, xy, qtbot):
+        xy.persistence.persist.setChecked(True)
+        xy.persistence.depth.setValue(5)
+        for _ in range(15):
             with qtbot.waitSignal(xy.framePainted, timeout=2000):
                 xy.show_traces(tone(channels=("A", "B")))
-        assert len(xy._ghosts) == XYView.GHOSTS
+        assert xy.trail.frames == 5
 
     def test_turning_persistence_off_drops_the_trail(self, xy, qtbot):
-        xy.persist.setChecked(True)
+        xy.persistence.persist.setChecked(True)
         for _ in range(3):
             with qtbot.waitSignal(xy.framePainted, timeout=2000):
                 xy.show_traces(tone(channels=("A", "B")))
-        xy.persist.setChecked(False)
-        assert xy._ghosts == []
+        xy.persistence.persist.setChecked(False)
+        assert xy.trail.frames == 0
+
+    def test_nothing_is_kept_while_persistence_is_off(self, xy, qtbot):
+        for _ in range(4):
+            with qtbot.waitSignal(xy.framePainted, timeout=2000):
+                xy.show_traces(tone(channels=("A", "B")))
+        assert xy.trail.frames == 0
+
+    def test_the_cursor_readout_is_in_volts_on_both_axes(self, xy, qtbot):
+        with qtbot.waitSignal(xy.framePainted, timeout=2000):
+            xy.show_traces(tone(channels=("A", "B")))
+        xy.cursors.x_cursors.setChecked(True)
+        assert " V" in xy.cursors.readout.text()
+
+    def test_the_xy_readout_has_no_reciprocal(self, xy, qtbot):
+        """1/delta on a voltage axis is not a frequency and is meaningless."""
+        with qtbot.waitSignal(xy.framePainted, timeout=2000):
+            xy.show_traces(tone(channels=("A", "B")))
+        xy.cursors.x_cursors.setChecked(True)
+        assert "1/Δ" not in xy.cursors.readout.text()
 
     def test_the_aspect_ratio_is_locked_by_default(self, xy):
         """An unlocked aspect turns every ellipse into the window's shape."""

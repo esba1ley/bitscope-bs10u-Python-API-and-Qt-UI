@@ -23,6 +23,9 @@ import pyqtgraph as pg
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QWidget
 
 from bitscope.gui.views.base import DEFAULT_REFRESH_HZ, ThrottledView
+from bitscope.gui.views.controls import CursorControls, PersistenceControls
+from bitscope.gui.views.cursors import CursorOverlay
+from bitscope.gui.views.persistence import PersistenceTrail
 
 if TYPE_CHECKING:
     from bitscope.scope import TraceSet
@@ -48,11 +51,6 @@ class XYView(ThrottledView):
     def __init__(self, refresh_hz: float = DEFAULT_REFRESH_HZ, parent: QWidget | None = None):
         super().__init__(refresh_hz, parent)
 
-        self.persist = QCheckBox("Persist")
-        self.persist.setToolTip(
-            "Overlay recent figures at low opacity, so drift and jitter show"
-        )
-        self.persist.toggled.connect(self._on_persist_toggled)
         self.square = QCheckBox("Equal axes")
         self.square.setChecked(True)
         self.square.setToolTip(
@@ -64,7 +62,6 @@ class XYView(ThrottledView):
         self.status = QLabel("")
 
         controls = QHBoxLayout()
-        controls.addWidget(self.persist)
         controls.addWidget(self.square)
         controls.addStretch(1)
         controls.addWidget(self.status)
@@ -79,14 +76,32 @@ class XYView(ThrottledView):
         self._absolute = {"A": False, "B": False}
         self._apply_axis_labels()
         self._curve = self.plot.plot(pen=pg.mkPen(FIGURE_COLOUR, width=1))
-        self._ghosts: list[pg.PlotDataItem] = []
+        # Whether the view has been auto-ranged against real data yet. Needed
+        # because pyqtgraph's own auto-range can get stuck part-way --- X
+        # alone, against a Y still at its [0, 1] construction-time default ---
+        # when the aspect lock is already on and the widget has never been
+        # shown; one explicit pass clears that before a cursor is ever placed.
+        self._ranged = False
         self._apply_aspect()
 
-        self._layout.addWidget(bar)
-        self._layout.addWidget(self.plot, 1)
+        self.persistence = PersistenceControls()
+        self.persistence.changed.connect(self._apply_persistence)
+        self.cursors = CursorControls()
+        self.cursors.changed.connect(self._apply_cursors)
 
-    #: How many previous figures to keep when persistence is on.
-    GHOSTS = 24
+        self.trail = PersistenceTrail(self.plot.getPlotItem())
+        self.overlay = CursorOverlay(self.plot.getPlotItem(), x_unit="V", y_unit="V")
+        self.overlay.readoutChanged.connect(self.cursors.show_readout)
+
+        second = QHBoxLayout()
+        second.addWidget(self.persistence)
+        second.addWidget(self.cursors, 1)
+        second_bar = QWidget()
+        second_bar.setLayout(second)
+
+        self._layout.addWidget(bar)
+        self._layout.addWidget(second_bar)
+        self._layout.addWidget(self.plot, 1)
 
     # -- state -------------------------------------------------------------
 
@@ -94,14 +109,15 @@ class XYView(ThrottledView):
         """Blank the figure and drop any persistence trail."""
         super().clear()
         self._curve.setData([], [])
-        self._drop_ghosts()
+        self.trail.clear()
         self.status.setText("")
+        self._ranged = False
 
     def draw(self, traces: TraceSet) -> None:
         """Plot A against B, or explain why it cannot."""
         if not {"A", "B"} <= set(traces.channels):
             self._curve.setData([], [])
-            self._drop_ghosts()
+            self.trail.clear()
             self.status.setText(NEEDS_BOTH)
             return
         self.status.setText("")
@@ -112,9 +128,20 @@ class XYView(ThrottledView):
         # rather than a short plot.
         width = min(len(a.volts), len(b.volts))
 
-        if self.persist.isChecked():
-            self._add_ghost()
+        if self.persistence.enabled:
+            previous_x, previous_y = self._curve.getData()
+            if previous_x is not None and len(previous_x):
+                self.trail.push([(previous_x, previous_y, FIGURE_COLOUR)])
+
         self._curve.setData(np.asarray(b.volts[:width]), np.asarray(a.volts[:width]))
+        if not self._ranged:
+            view = self.plot.getPlotItem().getViewBox()
+            view.autoRange()
+            view.enableAutoRange(x=True, y=True)
+            self._ranged = True
+        self.overlay.set_curves(
+            [("A against B", np.asarray(b.volts[:width]), np.asarray(a.volts[:width]))]
+        )
 
         self._set_axis_provenance(a.volts_are_absolute, b.volts_are_absolute)
 
@@ -144,25 +171,18 @@ class XYView(ThrottledView):
             suffix = "" if self._absolute[channel] else " (uncalibrated)"
             self.plot.setLabel(edge, f"channel {channel}{suffix}", units="V")
 
-    def _add_ghost(self) -> None:
-        """Demote the current figure to a faded copy behind the new one."""
-        x, y = self._curve.getData()
-        if x is None or len(x) == 0:
+    def _apply_persistence(self) -> None:
+        if not self.persistence.enabled:
+            self.trail.clear()
             return
-        ghost = self.plot.plot(x, y, pen=pg.mkPen(FIGURE_COLOUR, width=1, alpha=40))
-        ghost.setOpacity(0.25)
-        self._ghosts.append(ghost)
-        while len(self._ghosts) > self.GHOSTS:
-            self.plot.removeItem(self._ghosts.pop(0))
+        self.trail.configure(
+            depth=self.persistence.depth_frames,
+            fade=self.persistence.fade_enabled,
+            half_life=self.persistence.half_life_captures,
+        )
 
-    def _drop_ghosts(self) -> None:
-        for ghost in self._ghosts:
-            self.plot.removeItem(ghost)
-        self._ghosts.clear()
-
-    def _on_persist_toggled(self, enabled: bool) -> None:
-        if not enabled:
-            self._drop_ghosts()
+    def _apply_cursors(self) -> None:
+        self.overlay.set_enabled(x=self.cursors.x_enabled, y=self.cursors.y_enabled)
 
     def _apply_aspect(self) -> None:
         """Lock or release the 1:1 aspect ratio.
