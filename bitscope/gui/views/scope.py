@@ -93,7 +93,12 @@ class ScopeView(ThrottledView):
         if self.persistence.enabled and self._curves:
             previous = []
             for name, curve in self._curves.items():
-                xs, ys = curve.getData()
+                # getOriginalDataset(), not getData(): harmless here since
+                # this view never enables a pyqtgraph axis transform, but
+                # getData() returns the DISPLAY dataset and would silently
+                # double-transform a ghost the day this view gains one
+                # (Finding 1, final review --- see spectrum.py, which did).
+                xs, ys = curve.getOriginalDataset()
                 if xs is not None and len(xs):
                     previous.append((xs, ys, CHANNEL_COLOURS.get(name, "#888888")))
             if previous:

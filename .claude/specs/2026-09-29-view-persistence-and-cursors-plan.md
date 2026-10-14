@@ -2291,8 +2291,14 @@ In `bitscope/gui/views/spectrum.py`:
         self._apply_range()
 ```
 
-   The `trail.clear()` is there because the ghosts were drawn in the old
-   coordinates and pyqtgraph does not re-transform existing data.
+   The `trail.clear()` is there by deliberate choice, not because of a gap in
+   pyqtgraph: `PlotItem.setLogMode` DOES re-transform every existing item, so a
+   trail left in place would in fact resolve to the correct positions under
+   the new axis. It is cleared anyway because a trail captured under the
+   other axis is confusing sitting behind a live trace in this one (corrected
+   2026-10-14, final whole-branch review, Finding 1 --- the original wording
+   here was the false belief that let the spectrum ghost-doubling bug through
+   unnoticed).
 
 5. In `clear`, add `self.trail.clear()`.
 

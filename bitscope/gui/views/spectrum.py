@@ -172,7 +172,12 @@ class SpectrumView(ThrottledView):
         # still has nowhere to go on a logarithmic axis.
         frequencies, levels = frequencies[1:], levels[1:]
         if self.persistence.enabled:
-            previous_x, previous_y = self._curve.getData()
+            # getOriginalDataset(), not getData(): in log mode getData()
+            # returns the DISPLAY dataset, already log10(f). Pushing that
+            # onto the trail and letting PlotItem.addItem apply the plot's
+            # log mode a second time collapses every ghost into the
+            # low-frequency corner (Finding 1, final review).
+            previous_x, previous_y = self._curve.getOriginalDataset()
             if previous_x is not None and len(previous_x):
                 self.trail.push(
                     [(previous_x, previous_y, CHANNEL_COLOURS.get(name, "#888888"))]
@@ -217,6 +222,13 @@ class SpectrumView(ThrottledView):
     def _apply_scale(self) -> None:
         self.plot.setLogMode(x=self.logarithmic.isChecked(), y=False)
         self._apply_cursor_transform()
+        # pyqtgraph DOES re-transform existing items: PlotItem.setLogMode
+        # walks every item on the plot and re-maps its data, so the ghosts are
+        # not stale here, they are merely at a different frequency band from
+        # whatever the user was last looking at. Clearing is a deliberate
+        # choice, not a correctness requirement: a trail captured under the
+        # other axis is confusing sitting behind a live trace in the new one,
+        # even though both would in fact resolve to correct positions.
         self.trail.clear()
         self._place_marker()
         self._apply_range()

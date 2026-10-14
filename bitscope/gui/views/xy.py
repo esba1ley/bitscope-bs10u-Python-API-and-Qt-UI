@@ -123,7 +123,12 @@ class XYView(ThrottledView):
         width = min(len(a.volts), len(b.volts))
 
         if self.persistence.enabled:
-            previous_x, previous_y = self._curve.getData()
+            # getOriginalDataset(), not getData(): harmless here since this
+            # view never enables a pyqtgraph axis transform, but getData()
+            # returns the DISPLAY dataset and would silently double-transform
+            # a ghost the day this view gains one (Finding 1, final review
+            # --- see spectrum.py, which did).
+            previous_x, previous_y = self._curve.getOriginalDataset()
             if previous_x is not None and len(previous_x):
                 self.trail.push([(previous_x, previous_y, FIGURE_COLOUR)])
 

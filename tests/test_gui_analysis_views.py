@@ -280,6 +280,29 @@ class TestSpectrum:
         spectrum.method.setCurrentIndex(1)
         assert spectrum.trail.frames == 0
 
+    def test_ghosts_are_not_log_transformed_twice(self, spectrum, qtbot):
+        """Finding 1, final whole-branch review.
+
+        ``PlotDataItem.getData()`` returns the DISPLAY dataset, already
+        ``log10(f)`` in log mode (the default here). Pushing that onto the
+        trail and letting ``PlotItem.addItem`` apply the plot's log mode a
+        second time collapsed every ghost into the low-frequency corner --- a
+        ghost at 2 Hz where the live curve sat at 100 Hz. The three trail
+        tests that existed before this one asserted only ``trail.frames``,
+        which is why it got through; this one checks where the ghost actually
+        is.
+        """
+        assert spectrum.logarithmic.isChecked()
+        spectrum.persistence.persist.setChecked(True)
+        for _ in range(2):
+            with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+                spectrum.show_traces(tone(channels=("A",), frequency_hz=1000.0))
+        assert spectrum.trail.frames == 1
+        live_x, _live_y = plotted(spectrum._curve)
+        ghost_x, ghost_y = spectrum.trail._items[0].getData()
+        assert ghost_x == pytest.approx(live_x), "the ghost is at a different scale"
+        assert ghost_y == pytest.approx(_live_y)
+
     def test_the_spectrum_readout_has_no_reciprocal(self, spectrum, qtbot):
         """1/delta on a frequency axis is a time, and not one worth showing."""
         with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
