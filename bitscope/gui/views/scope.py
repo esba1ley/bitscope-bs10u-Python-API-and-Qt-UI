@@ -84,6 +84,7 @@ class ScopeView(ThrottledView):
             self.plot.removeItem(curve)
         self._curves.clear()
         self.trail.clear()
+        self.overlay.set_curves([])
 
     def draw(self, traces: TraceSet) -> None:
         """Plot each captured channel against time."""

@@ -345,6 +345,18 @@ class TestSpectrum:
         assert len(plotted(spectrum._curve)[0]) == 0
         assert spectrum.peak.text() == "--"
 
+    def test_clearing_drops_the_hover_index(self, spectrum, qtbot):
+        """Finding 3, final whole-branch review.
+
+        ``clear()`` dropped the curve and the trail but never the overlay's
+        search index, so hovering a blank plot kept reporting a sample from
+        before the clear.
+        """
+        with qtbot.waitSignal(spectrum.framePainted, timeout=2000):
+            spectrum.show_traces(tone())
+        spectrum.clear()
+        assert spectrum.overlay.hover_text(0.0, 0.0) == ""
+
 
 class TestDecadeAxis:
     """Only powers of ten are labelled on the log frequency axis."""
@@ -619,6 +631,31 @@ class TestXY:
             xy.show_traces(tone(channels=("A", "B")))
         assert xy.status.text() == ""
         assert len(plotted(xy._curve)[0]) > 0
+
+    def test_dropping_to_one_channel_clears_the_hover_index(self, xy, qtbot):
+        """Finding 3, final whole-branch review.
+
+        Unlike ``SpectrumView.draw``'s "channel not captured" branch, this
+        early return left the overlay's search index holding the last
+        two-channel figure, so hovering a plot that says "needs both"
+        reported a stale sample rather than nothing.
+        """
+        xy.plot.setXRange(0.0, 3.5, padding=0)
+        xy.plot.setYRange(0.0, 3.5, padding=0)
+        with qtbot.waitSignal(xy.framePainted, timeout=2000):
+            xy.show_traces(tone(channels=("A", "B")))
+        with qtbot.waitSignal(xy.framePainted, timeout=2000):
+            xy.show_traces(tone(channels=("A",)))
+        assert xy.status.text() == NEEDS_BOTH
+        assert xy.overlay.hover_text(1.0, 1.0) == ""
+
+    def test_clearing_drops_the_hover_index(self, xy, qtbot):
+        xy.plot.setXRange(0.0, 3.5, padding=0)
+        xy.plot.setYRange(0.0, 3.5, padding=0)
+        with qtbot.waitSignal(xy.framePainted, timeout=2000):
+            xy.show_traces(tone(channels=("A", "B")))
+        xy.clear()
+        assert xy.overlay.hover_text(1.0, 1.0) == ""
 
     def test_persistence_demotes_each_figure(self, xy, qtbot):
         xy.persistence.persist.setChecked(True)

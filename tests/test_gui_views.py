@@ -343,3 +343,15 @@ class TestScopePersistenceAndCursors:
                 view.show_traces(make_traces(channels=("A",)))
         view.clear()
         assert view.trail.frames == 0
+
+    def test_clearing_drops_the_hover_index(self, view, qtbot):
+        """Finding 3, final whole-branch review.
+
+        ``clear()`` dropped the curves and the trail but never the overlay's
+        search index, so hovering a blank plot kept reporting a sample from
+        before the clear.
+        """
+        with qtbot.waitSignal(view.framePainted, timeout=2000):
+            view.show_traces(make_traces(channels=("A",)))
+        view.clear()
+        assert view.overlay.hover_text(0.0, 0.0) == ""

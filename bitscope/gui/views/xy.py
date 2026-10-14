@@ -105,6 +105,7 @@ class XYView(ThrottledView):
         super().clear()
         self._curve.setData([], [])
         self.trail.clear()
+        self.overlay.set_curves([])
         self.status.setText("")
 
     def draw(self, traces: TraceSet) -> None:
@@ -112,6 +113,7 @@ class XYView(ThrottledView):
         if not {"A", "B"} <= set(traces.channels):
             self._curve.setData([], [])
             self.trail.clear()
+            self.overlay.set_curves([])
             self.status.setText(NEEDS_BOTH)
             return
         self.status.setText("")

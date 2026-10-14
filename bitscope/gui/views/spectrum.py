@@ -140,6 +140,7 @@ class SpectrumView(ThrottledView):
         super().clear()
         self._curve.setData([], [])
         self.trail.clear()
+        self.overlay.set_curves([])
         self._dominant_hz = None
         self._place_marker()
         self.peak.setText("--")
