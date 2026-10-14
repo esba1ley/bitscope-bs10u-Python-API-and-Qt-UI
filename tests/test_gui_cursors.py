@@ -92,11 +92,17 @@ class TestLogTransform:
     """pyqtgraph log mode transforms the DATA, so positions need converting.
 
     JOURNAL C-18. Without this a cursor over a 3 kHz peak reports 3.5 Hz.
+
+    These drive the transform through :meth:`CursorOverlay.retarget` rather
+    than the removed ``set_transform`` (Finding 4, final review): no cursor
+    position is held at the point the transform is set in any of these
+    cases, so the two are equivalent here, and ``retarget`` is the one
+    production code actually uses.
     """
 
     def test_positions_are_reported_in_data_units_under_a_transform(self, plot):
         overlay = CursorOverlay(plot.getPlotItem(), x_unit="Hz", y_unit="dB")
-        overlay.set_transform(
+        overlay.retarget(
             to_plot=lambda hz: float(np.log10(hz)),
             from_plot=lambda decades: float(10.0**decades),
         )
@@ -132,7 +138,7 @@ class TestHover:
     def test_the_hover_reports_hertz_under_a_log_transform(self, plot):
         """The pointer arrives in plot coordinates and must be converted back."""
         overlay = CursorOverlay(plot.getPlotItem(), x_unit="Hz", y_unit="dB")
-        overlay.set_transform(
+        overlay.retarget(
             to_plot=lambda hz: float(np.log10(hz)),
             from_plot=lambda decades: float(10.0**decades),
         )
@@ -141,12 +147,12 @@ class TestHover:
         # Pointer at log10 = 3.01, i.e. just above 1 kHz.
         assert "1.000 kHz" in overlay.hover_text(3.01, -0.5)
 
-    def test_set_transform_after_curves_rebuilds_the_search_index(self, plot):
+    def test_retargeting_after_curves_rebuilds_the_search_index(self, plot):
         """The spectrum view sets curves, then toggles log mode on later."""
         overlay = CursorOverlay(plot.getPlotItem(), x_unit="Hz", y_unit="dB")
         frequencies = np.array([100.0, 1000.0, 10000.0])
         overlay.set_curves([("CHA", frequencies, np.array([-10.0, 0.0, -20.0]))])
-        overlay.set_transform(
+        overlay.retarget(
             to_plot=lambda hz: float(np.log10(hz)),
             from_plot=lambda decades: float(10.0**decades),
         )
@@ -164,7 +170,7 @@ class TestHoverPlotSpaceSearch:
 
     def test_it_picks_the_bin_under_the_pointer_not_the_hertz_nearest_one(self, plot):
         overlay = CursorOverlay(plot.getPlotItem(), x_unit="Hz", y_unit="dB")
-        overlay.set_transform(
+        overlay.retarget(
             to_plot=lambda hz: float(np.log10(hz)),
             from_plot=lambda decades: float(10.0**decades),
         )
@@ -247,7 +253,7 @@ class TestPositionsSurviveOverflow:
 
     def test_positions_does_not_raise_on_an_extreme_plot_value(self, overlay):
         """``10**2000`` overflows a float; the readout must not raise for it."""
-        overlay.set_transform(
+        overlay.retarget(
             to_plot=lambda hz: float(np.log10(hz)) if hz > 0 else 0.0,
             from_plot=lambda decades: float(10.0**decades),
         )

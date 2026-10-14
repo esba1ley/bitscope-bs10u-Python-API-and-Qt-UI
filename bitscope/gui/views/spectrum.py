@@ -241,13 +241,13 @@ class SpectrumView(ThrottledView):
         is log10 of the frequency (JOURNAL C-18). The overlay is given both
         directions so that it can place a line from a frequency and report a
         frequency from a line --- and the swap goes through
-        :meth:`~bitscope.gui.views.cursors.CursorOverlay.retarget` rather than
-        :meth:`~bitscope.gui.views.cursors.CursorOverlay.set_transform`, so
-        that the transform and the lines' own coordinates change as one
-        operation. Done as two separate steps, a line signal arriving between
-        them reads a raw hertz value through the new ``10**decades`` mapping
-        and overflows a float --- reproducible on every toggle with cursors
-        enabled, and the reason this is a method call rather than inline code.
+        :meth:`~bitscope.gui.views.cursors.CursorOverlay.retarget`, which
+        replaces the transform and re-places the lines in the new coordinates
+        as one operation rather than as two separate steps. Done as two steps,
+        a line signal arriving between them reads a raw hertz value through
+        the new ``10**decades`` mapping and overflows a float ---
+        reproducible on every toggle with cursors enabled, and the reason this
+        is a method call rather than inline code.
         """
         if self.logarithmic.isChecked():
             self.overlay.retarget(
