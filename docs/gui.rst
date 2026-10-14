@@ -57,6 +57,24 @@ over a faint trail. The fade is exponential rather than a ramp across the depth
 so that the two controls stay independent --- changing the depth does not
 re-scale the brightness of everything already on screen.
 
+.. figure:: _static/gui_m5_persistence.png
+   :alt: Twenty-four overlapping sine traces at random phases, fading with age
+   :width: 100%
+
+   Twenty-four frames of a 1 kHz sine, fading with age --- the newest solid, the
+   oldest nearly gone. The traces walk because **the trigger is set above the
+   signal**: the level is 4.00 V against a peak near 3.3 V, so nothing ever
+   triggers, Auto returns each capture anyway, and every frame starts at
+   whatever phase it happened to catch. The status bar counts them as
+   untriggered.
+
+   That is deliberate, and it is the condition persistence exists for. A stable
+   triggered trace of a crystal-derived generator overlays itself exactly, frame
+   on frame, and its trail is invisible --- which is the honest reason the other
+   figures on this page show a ``Persist`` control and no visible trail. What a
+   trail makes visible is movement: jitter, drift, a glitch that fires once in
+   fifty captures, and an untriggered capture is simply the loudest example.
+
 **Cursors** places two draggable lines on each axis you enable, and reads out
 both positions and their separation. On the scope, where the horizontal axis is
 time, it also shows 1/Δ --- the frequency corresponding to the interval, which

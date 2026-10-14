@@ -388,8 +388,14 @@ without a GUI change.
 
 **Work.** A PySide6 + pyqtgraph application giving what the vendor's
 `bitscope-dso` did, plus three displays it never had: FFT/PSD, a waterfall, and
-a persistence display accumulating many triggers as a density heatmap. Scope
-and stack decisions are D-0014.
+a persistence display accumulating many triggers. Scope and stack decisions are
+D-0014.
+
+*Amended.* Persistence was planned here as a **density heatmap**; D-0015
+replaced that with a line overlay at low opacity after the heatmap was built and
+found to couple its fidelity to the zoom level. The original intent is left
+visible rather than rewritten away --- the M5 row and outcome below are what was
+actually built.
 
 Not covered: logic analyzer and protocol decode, both of which need logic
 capture (D-0009, Phase 6); and chart/logging, which is straightforward but

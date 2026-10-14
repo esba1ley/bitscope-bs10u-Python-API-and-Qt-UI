@@ -80,9 +80,15 @@ class Figure:
     #: Set partway through, to put a visible step in the waterfall's history.
     then_frequency_hz: float | None = None
     then_captures: int = 0
-    #: X/Y only: ``(depth, fade, half_life)`` for its persistence trail, or
-    #: ``None`` to leave persistence switched off.
+    #: ``(depth, fade, half_life)`` for the view's persistence trail, or
+    #: ``None`` to leave persistence switched off. Applied to whichever view
+    #: the figure shows: the X/Y dock when one is open, else the scope.
     persistence: tuple[int, bool, float] | None = None
+    #: Whether channel B is captured. Off for a figure about one trace.
+    channel_b: bool = True
+    #: Trigger level. The panel's own default except where a figure wants the
+    #: trigger deliberately unreachable --- see the persistence figure.
+    trigger_level_v: float = 1.65
 
 
 FIGURES = (
@@ -143,6 +149,26 @@ FIGURES = (
         captures=30,
         persistence=(24, True, 8.0),
     ),
+    Figure(
+        name="persistence",
+        filename="gui_m5_persistence.png",
+        size=(1200, 700),
+        duration="2 ms",
+        samples=2000,
+        waveform="Sine",
+        frequency_hz=1000.0,
+        window_v=(-0.5, 4.0),
+        # One channel: B is grounded and contributes nothing to a figure about
+        # what a trail looks like.
+        channel_b=False,
+        # Deliberately above the signal's peak, so nothing ever triggers and
+        # Auto returns each capture at whatever phase it happened to start on.
+        # That is the whole figure: a crystal-stable generator behind a working
+        # trigger overlays every frame exactly, and the trail is then invisible.
+        trigger_level_v=4.0,
+        captures=30,
+        persistence=(24, True, 8.0),
+    ),
 )
 
 
@@ -191,13 +217,17 @@ def _apply(window: MainWindow, figure: Figure) -> None:
     window.timebase.duration.setCurrentText(figure.duration)
     window.timebase.samples.setValue(figure.samples)
 
-    window.channels.channel_b.setChecked(True)
+    window.channels.channel_b.setChecked(figure.channel_b)
     if figure.window_v is not None:
         low, high = figure.window_v
         # High first: the panel pushes an inverted window apart, and coming
         # from a narrower selection the low would otherwise drag the high up.
         window.channels.high_v.setValue(high)
         window.channels.low_v.setValue(low)
+
+    # After the window: the window bounds the trigger level, so a level set
+    # first would be pulled back inside whatever window preceded it.
+    window.trigger.level_v.setValue(figure.trigger_level_v)
 
     window.generator.waveform.setCurrentText(figure.waveform)
     window.generator.frequency_hz.setValue(figure.frequency_hz)
@@ -207,10 +237,11 @@ def _apply(window: MainWindow, figure: Figure) -> None:
     # would throw away a trail configured before it.
     if figure.persistence is not None:
         depth, fade, half_life = figure.persistence
-        window.xy.persistence.persist.setChecked(True)
-        window.xy.persistence.depth.setValue(depth)
-        window.xy.persistence.fade.setChecked(fade)
-        window.xy.persistence.half_life.setValue(half_life)
+        view = window.extra_views[figure.dock] if figure.dock else window.view
+        view.persistence.persist.setChecked(True)
+        view.persistence.depth.setValue(depth)
+        view.persistence.fade.setChecked(fade)
+        view.persistence.half_life.setValue(half_life)
 
 
 def shoot(window: MainWindow, figure: Figure, out: Path) -> Path:
