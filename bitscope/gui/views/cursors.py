@@ -179,6 +179,7 @@ class CursorOverlay(QObject):
         """
         self._curves = list(curves)
         self._rebuild_search_curves()
+        self._restrand()
 
     # -- state -------------------------------------------------------------
 
@@ -326,6 +327,39 @@ class CursorOverlay(QObject):
         span = high - low
         for key, fraction in zip((f"{axis}1", f"{axis}2"), INITIAL_FRACTIONS, strict=True):
             self._lines[key].setPos(low + span * fraction)
+
+    def _restrand(self) -> None:
+        """Re-place a pair whose held positions have drifted entirely off screen.
+
+        A pair is placed once, at first show, at a fraction of whatever view
+        range exists at that moment --- which on a view with no data yet (a
+        ``ScopeView`` ticked on before the first capture) is an arbitrary
+        default range. The first real capture then auto-ranges the plot to the
+        data, and a pair placed under the old range can land nowhere near the
+        new one, with no recovery but a manual zoom (Finding 6, final review).
+        Redraw is the only reliable moment to notice, since it runs after the
+        view has auto-ranged against the newest data --- so this is called
+        from :meth:`set_curves` rather than from :meth:`set_enabled`.
+
+        A pair already partly on screen is left alone: only a pair entirely
+        outside the current range counts as stranded.
+        """
+        view = self._plot.getViewBox()
+        (left, right), (bottom, top) = view.viewRange()
+        bounds = {"x": (left, right), "y": (bottom, top)}
+        moved = False
+        for axis in ("x", "y"):
+            if not self._enabled[axis] or not self._placed[axis]:
+                continue
+            low, high = bounds[axis]
+            first = self._lines[f"{axis}1"].value()
+            second = self._lines[f"{axis}2"].value()
+            span_low, span_high = min(first, second), max(first, second)
+            if span_high < low or span_low > high:
+                self._place_initially(axis)
+                moved = True
+        if moved:
+            self._emit_readout()
 
     def _emit_readout(self) -> None:
         self.readoutChanged.emit(self.readout())

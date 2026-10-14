@@ -285,6 +285,45 @@ class TestPrefixedAxes:
         assert "412.0 µV" in overlay.readout()
 
 
+class TestStrandedCursors:
+    """A pair placed under a stale view range must not be lost (Finding 6).
+
+    ``ScopeView`` sets no initial range: a pair ticked on before the first
+    capture is placed at 1/3 and 2/3 of whatever default range pyqtgraph
+    happens to hold, and a real capture then auto-ranges the view to the
+    data --- stranding both lines off screen with no recovery but a manual
+    zoom.
+    """
+
+    def test_a_pair_entirely_off_screen_is_re_placed(self, overlay, plot):
+        overlay.set_enabled(x=True)
+        first, second = overlay.positions()["x"]
+        assert (first, second) == pytest.approx((1.0 / 3.0, 2.0 / 3.0))
+
+        # The equivalent of a 2 ms capture auto-ranging a view that used to
+        # run 0..1: both held positions are now far outside the new range.
+        plot.setXRange(0.0, 0.002, padding=0)
+        overlay.set_curves([("CHA", np.array([0.0, 0.001, 0.002]), np.array([0.0, 1.0, 0.0]))])
+
+        first, second = overlay.positions()["x"]
+        assert 0.0 <= first <= 0.002
+        assert 0.0 <= second <= 0.002
+        assert first != second
+
+    def test_a_pair_partly_on_screen_is_left_alone(self, overlay, plot):
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(0.1, 0.9))
+        plot.setXRange(0.5, 1.5, padding=0)  # 0.9 is still inside
+        overlay.set_curves([("CHA", np.array([0.5, 1.0]), np.array([0.0, 1.0]))])
+        assert overlay.positions()["x"] == pytest.approx((0.1, 0.9))
+
+    def test_a_disabled_axis_is_not_restranded(self, overlay, plot):
+        """Nothing to re-place if the axis was never shown."""
+        plot.setXRange(0.0, 0.002, padding=0)
+        overlay.set_curves([("CHA", np.array([0.0, 0.002]), np.array([0.0, 1.0]))])
+        assert "x" not in overlay.positions()
+
+
 class TestHoverDegenerateView:
     """A collapsed view range must not raise (Finding 4)."""
 
