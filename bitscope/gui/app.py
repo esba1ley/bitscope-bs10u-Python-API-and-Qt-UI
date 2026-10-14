@@ -217,9 +217,16 @@ class MainWindow(QMainWindow):
         input window, and the trigger source is restricted to channels that are
         actually being captured. Both are invalid combinations the driver would
         otherwise reject mid-run, stopping acquisition over a setting.
+
+        Every view is cleared too. A display holding frames captured under the
+        previous settings --- a persistence trail at a different timebase, say
+        --- is not merely stale but wrong: the old frames are drawn at a
+        different scale from the new ones and nothing on screen says so.
         """
         self.trigger.set_window(*self.channels.window_v)
         self.trigger.restrict_sources(self.channels.channels)
+        for view in (self.view, *self.extra_views.values()):
+            view.clear()
         self.controller.configure(self.current_settings())
 
     # -- slots, all on the GUI thread --------------------------------------

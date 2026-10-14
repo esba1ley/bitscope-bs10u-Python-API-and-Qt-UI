@@ -245,6 +245,31 @@ class TestMainWindow:
         )
         assert window.calibration_label.text() == ""
 
+    def test_changing_the_timebase_clears_the_views(self, window, qtbot):
+        """A trail drawn at one timebase under a live trace at another is wrong.
+
+        Nothing on screen says the ghosts are at a different scale, so they
+        read as data. The settings change is the moment the old frames stop
+        meaning anything.
+        """
+        window.view.persistence.persist.setChecked(True)
+        for _ in range(3):
+            with qtbot.waitSignal(window.view.framePainted, timeout=2000):
+                window.view.show_traces(make_traces(channels=("A",)))
+        assert window.view.trail.frames > 0
+
+        window.timebase.samples.setValue(4000)
+        assert window.view.trail.frames == 0
+
+    def test_changing_the_window_clears_the_views(self, window, qtbot):
+        """Changing the input window clears all accumulated trail frames."""
+        window.view.persistence.persist.setChecked(True)
+        for _ in range(3):
+            with qtbot.waitSignal(window.view.framePainted, timeout=2000):
+                window.view.show_traces(make_traces(channels=("A",)))
+        window.channels.low_v.setValue(-0.75)
+        assert window.view.trail.frames == 0
+
     def test_the_parser_accepts_a_port_and_capture_settings(self):
         args = build_parser().parse_args(["/dev/cu.usbserial-X", "--samples", "2048"])
         assert args.port == "/dev/cu.usbserial-X"
