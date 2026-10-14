@@ -121,8 +121,8 @@ def nearest_point(
 
     Parameters
     ----------
-    curves : sequence of (str, ndarray, ndarray)
-        ``(label, xs, ys)`` per curve. Empty curves are skipped.
+    curves : sequence of tuple
+        One ``(label, xs, ys)`` per curve. Empty curves are skipped.
     x, y : float
         Pointer position, in data coordinates.
     x_per_pixel, y_per_pixel : float
@@ -130,9 +130,9 @@ def nearest_point(
 
     Returns
     -------
-    tuple of (str, float, float) or None
-        The label and coordinates of the nearest sample, or ``None`` if there
-        are no samples at all.
+    tuple or None
+        ``(label, x, y)`` for the nearest sample, or ``None`` if there are no
+        samples at all.
 
     Raises
     ------

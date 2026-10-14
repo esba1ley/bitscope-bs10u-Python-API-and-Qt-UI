@@ -33,12 +33,13 @@ DEFAULT_DEPTH = 24
 #: Captures over which a ghost halves in brightness, by default.
 DEFAULT_HALF_LIFE = 8.0
 
-#: The deepest trail offered. Measured 2026-09-28: 128 frames of 12 000 points
-#: on two channels costs 7.1 ms a frame against a 33 ms budget, so the ceiling
-#: is set by memory rather than by frame time. See the design spec.
+#: The deepest trail offered. Measured on 2026-09-28, 128 frames of 12 000
+#: points on two channels cost 7.1 ms a frame against a 33 ms budget, so the
+#: ceiling is set by memory rather than by frame time --- see ARCHITECTURE.md
+#: under "Displays".
 MAXIMUM_DEPTH = 200
 
-#: One frame: a sequence of ``(xs, ys, colour)``.
+#: One frame --- a sequence of ``(xs, ys, colour)`` tuples, one per curve.
 Frame = Sequence[tuple["NDArray[np.floating]", "NDArray[np.floating]", str]]
 
 
@@ -114,8 +115,8 @@ class PersistenceTrail:
 
         Parameters
         ----------
-        items : sequence of (ndarray, ndarray, str)
-            ``(xs, ys, colour)`` for each curve in the frame.
+        items : sequence of tuple
+            One ``(xs, ys, colour)`` per curve in the frame.
         """
         ghosts = []
         for xs, ys, colour in items:

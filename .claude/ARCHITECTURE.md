@@ -1201,6 +1201,52 @@ The optional three live in `QDockWidget`s, hidden until switched on from the
 View menu. Docks rather than tabs: a spectrum is most useful while watching the
 waveform it came from.
 
+**Persistence and cursors are per view, and only on the curve views.**
+`ScopeView`, `SpectrumView` and `XYView` each own a `PersistenceTrail`
+(`views/persistence.py`) and a `CursorOverlay` (`views/cursors.py`), driven by
+`PersistenceControls` and `CursorControls` from `views/controls.py` in a control
+bar row of their own --- `ScopeView`'s first bar, the other two's second. The
+fade curve (`views/fade.py`) and the readout maths (`views/readout.py`) import
+no Qt, so the opacity law, the SI formatting and the nearest-sample search are
+tested without constructing a plot. The waterfall has neither, deliberately
+(D-0025).
+
+A trail stores **frames**, not curves: one frame is a capture's worth of curves,
+so a depth means the same thing with one channel enabled or two and trimming
+never leaves half a frame behind. Opacity is `0.5 · 2^(-age/half_life)` with
+fade on, a flat 0.25 with it off. A ghost is created without a `name=`, so a
+full trail adds no legend rows, and at `zValue(-1)`, so it paints *behind* the
+live curves however many of those the view adds later --- every pyqtgraph item
+defaults to zValue 0 and would otherwise stack in insertion order, putting the
+newest ghost on top of the very trace the trail exists to frame.
+
+Measured 2026-09-28, native platform with `repaint()` forcing rasterisation,
+two channels: 128 frames of 12 000 points costs **7.1 ms a frame** against a
+33 ms budget at 30 Hz, where no trail at all costs 3.1 ms. The cost is in
+*having* a trail, not in its depth --- pyqtgraph does not re-tessellate a
+`PlotDataItem` whose data has not changed --- so the 200-frame ceiling is set by
+memory (200 x 12 000 x 2 channels x 8 bytes, about 38 MB per axis array) rather
+than by frame time.
+
+**The drag cursors never snap to samples; the hover readout always does.** The
+first measure the plane and must go exactly where they are put; the second
+inspects the data and must name a sample that was really taken. Both write into
+one label, joined by a separator, so each view carries a single readout.
+
+**A trail is dropped when the data's meaning changes, never when its appearance
+does.** `MainWindow.push_settings` clears every view, since frames captured
+under another timebase are drawn at a different scale from the live trace and
+nothing on screen would say so; `SpectrumView` clears on its own channel or
+method change; `ThrottledView.clear` still clears for every existing reason.
+Changing depth, fade or half-life restyles in place.
+
+`CursorOverlay.retarget` swaps the coordinate transform and re-places the lines
+as one operation, with the lines' own signals blocked. In separate steps the
+transform disagrees with the line coordinates for a moment, and `from_plot`
+being `10**decades` while a line still holds a raw hertz value raises
+`OverflowError` --- inside a signal handler, where Qt swallows it (`JOURNAL.md`
+C-36).
+
 **Axis provenance is per axis, and the two views answer differently.**
 `ScopeView` has one Y axis carrying every channel, so it takes the conservative
 answer over all of them --- one untraceable channel qualifies the axis.

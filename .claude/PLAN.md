@@ -404,8 +404,33 @@ widens the first milestone.
 | **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | ✅ complete |
 | **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | ✅ complete |
 | **M4** | Spectrum, waterfall and X/Y | ✅ complete |
-| **M5** | Persistence display --- line overlay at low opacity, not a heatmap (D-0015) | next |
-| **M6** | `[gui]` extra, `bitscope-scope` entry point, docs | |
+| **M5** | Persistence and cursors on the curve views --- line overlay at low opacity, not a heatmap (D-0015) | ✅ complete |
+| **M6** | `[gui]` extra, `bitscope-scope` entry point, docs | next |
+
+### M5 outcome
+
+Persistence landed as D-0015 specified --- overlaid lines at low opacity, not a
+density heatmap --- on all three curve views, with the depth and the fade rate
+exposed as controls rather than baked into `XYView`'s source. Cursors were added
+to the milestone at the bench owner's request (2026-09-28) because they belong
+in the same control bar. The shape of both, and what the trail costs per frame,
+are in `ARCHITECTURE.md` under "Displays"; the two choices that had real
+alternatives are D-0025.
+
+**Exit criteria not met, deliberately.** The waterfall has neither persistence
+nor cursors: it is already a history display, and its data is an image rather
+than a curve, so a cursor there needs a second implementation against pixels.
+Recorded in D-0025 rather than left as an omission.
+
+**A known limitation, left in.** A capture already in flight when the settings
+change is still drawn after the views have been cleared, because
+`AcquisitionWorker._capture_once` reads the settings once and then blocks for
+the whole capture. One frame at the old scale lands, and with persistence on it
+becomes one ghost that lingers until it ages out. Fixing it needs a settings
+generation stamped onto each capture and checked by the views, which changes the
+`traceReady` contract all four views depend on --- too much structure to move
+for one stale frame out of a trail of twenty-four, and it is left for whoever
+next has reason to touch that contract.
 
 ### M4 outcome
 

@@ -30,6 +30,20 @@ bitscope.gui.views
    :members:
    :show-inheritance:
 
+.. automodule:: bitscope.gui.views.fade
+   :members:
+
+.. automodule:: bitscope.gui.views.readout
+   :members:
+
+.. automodule:: bitscope.gui.views.persistence
+   :members:
+   :show-inheritance:
+
+.. automodule:: bitscope.gui.views.cursors
+   :members:
+   :show-inheritance:
+
 .. automodule:: bitscope.gui.views.scope
    :members:
    :show-inheritance:

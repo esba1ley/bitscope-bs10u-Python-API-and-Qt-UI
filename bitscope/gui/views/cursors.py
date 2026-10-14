@@ -26,8 +26,9 @@ from bitscope.gui.views.readout import axis_readout, format_si, nearest_point
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-#: Pen for the cursors. Deliberately not a channel colour: a cursor belongs to
-#: the plot, not to a trace, and colouring it like one would imply that it did.
+#: Pen for the cursors, deliberately not a channel colour --- a cursor belongs
+#: to the plot rather than to a trace, and colouring it like one would imply
+#: that it did not.
 CURSOR_COLOUR = "#8a8a8a"
 
 #: Where a pair lands when first shown, as fractions of the visible range.
@@ -130,9 +131,9 @@ class CursorOverlay(QObject):
         coordinates for a moment, and any signal arriving in that window reads a
         frequency as a decade exponent --- ``from_plot`` already being
         ``10**decades`` while a line still holds a raw hertz value is exactly
-        the shape of the :data:`OverflowError` this guards against (JOURNAL
+        the shape of the ``OverflowError`` this guards against (JOURNAL
         C-18). The lines' own signals are blocked for the swap so that moving
-        them cannot re-enter :meth:`_emit_readout` in that window; one readout
+        them cannot re-enter ``_emit_readout`` in that window; one readout
         is emitted at the end instead.
 
         Parameters
@@ -188,8 +189,8 @@ class CursorOverlay(QObject):
 
         Parameters
         ----------
-        curves : sequence of (str, ndarray, ndarray)
-            ``(label, xs, ys)`` in **data** units.
+        curves : sequence of tuple
+            One ``(label, xs, ys)`` per curve, in **data** units.
         """
         self._curves = list(curves)
         self._rebuild_search_curves()

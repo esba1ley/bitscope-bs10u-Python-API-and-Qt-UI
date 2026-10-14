@@ -80,6 +80,9 @@ class Figure:
     #: Set partway through, to put a visible step in the waterfall's history.
     then_frequency_hz: float | None = None
     then_captures: int = 0
+    #: X/Y only: ``(depth, fade, half_life)`` for its persistence trail, or
+    #: ``None`` to leave persistence switched off.
+    persistence: tuple[int, bool, float] | None = None
 
 
 FIGURES = (
@@ -135,6 +138,10 @@ FIGURES = (
         frequency_hz=1000.0,
         window_v=(-0.5, 4.0),
         dock="X/Y",
+        # Long enough to fill the 24-frame trail, so the figure shows a full
+        # trail rather than a partial one being built.
+        captures=30,
+        persistence=(24, True, 8.0),
     ),
 )
 
@@ -195,6 +202,15 @@ def _apply(window: MainWindow, figure: Figure) -> None:
     window.generator.waveform.setCurrentText(figure.waveform)
     window.generator.frequency_hz.setValue(figure.frequency_hz)
     window.generator.enabled.setChecked(True)
+
+    # Last: changing a panel pushes settings, which clears every view and so
+    # would throw away a trail configured before it.
+    if figure.persistence is not None:
+        depth, fade, half_life = figure.persistence
+        window.xy.persistence.persist.setChecked(True)
+        window.xy.persistence.depth.setValue(depth)
+        window.xy.persistence.fade.setChecked(fade)
+        window.xy.persistence.half_life.setValue(half_life)
 
 
 def shoot(window: MainWindow, figure: Figure, out: Path) -> Path:

@@ -61,6 +61,7 @@ nitpick_ignore = [
     ("py:class", "PySide6.QtWidgets.QGroupBox"),
     # pyqtgraph publishes no objects.inv either.
     ("py:class", "pyqtgraph.graphicsItems.AxisItem.AxisItem"),
+    ("py:class", "pyqtgraph.PlotItem"),
     ("py:class", "PySide6.QtWidgets.QMainWindow"),
     ("py:class", "QObject"),
     ("py:class", "QThread"),

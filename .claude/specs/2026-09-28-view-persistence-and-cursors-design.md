@@ -1,6 +1,8 @@
 # View persistence and cursors — design
 
-**Status:** proposed · 2026-09-28
+**Status:** implemented · 2026-10-14 --- superseded by D-0025 and by
+`ARCHITECTURE.md` under "Displays", which carry what is now true. Kept for the
+cost measurements below, which nothing else records in full.
 **Milestone:** M5 (`PLAN.md`), extended with cursors
 **Supersedes nothing.** Implements D-0015's rendering choice and generalises the
 ad-hoc persistence `XYView` already carries.

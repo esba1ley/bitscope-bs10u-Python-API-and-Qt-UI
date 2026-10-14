@@ -1,10 +1,11 @@
 The real-time GUI
 =================
 
-An optional Qt front end: a live oscilloscope, and --- once later milestones
-land --- spectrum, waterfall and persistence displays. It is an **extra**, not
-part of the driver. Importing ``bitscope`` does not import Qt, so the
-headless driver keeps working on a machine with no GUI stack at all.
+An optional Qt front end: a live oscilloscope, with spectrum, waterfall and X/Y
+displays beside it, a persistence trail and measurement cursors on each of the
+curve displays. It is an **extra**, not part of the driver. Importing
+``bitscope`` does not import Qt, so the headless driver keeps working on a
+machine with no GUI stack at all.
 
 .. code-block:: sh
 
@@ -27,8 +28,9 @@ What is built
 The GUI is being delivered in milestones, listed in ``.claude/PLAN.md``. A
 usable oscilloscope is there now: both channels, timebase and sample count,
 input window, trigger source, level, edge and position, the built-in generator,
-and per-channel measurements --- plus three optional displays. The persistence
-display follows.
+and per-channel measurements --- plus three optional displays, and persistence
+and cursors on every display that draws a curve. What is left of the GUI
+milestones is packaging and documentation.
 
 The input window opens on ``-1 … +4.5 V`` and stays there when an instrument
 connects; **Widest** stretches it to the device's full range. That is worth
@@ -36,6 +38,52 @@ knowing before reading a number off the screen: the widest window cannot clip,
 but its bottom sits in the converter's saturation knee and it reads several
 percent out --- enough to show a signal that never leaves the positive rail
 dipping below zero. :doc:`using` has the measurements.
+
+.. _gui-persistence:
+
+Persistence and cursors
+-----------------------
+
+Every display that draws a curve --- the scope, the spectrum and X/Y --- carries
+a row of controls for **persistence** and **cursors**. The waterfall does not:
+it is already a history display, and its data is an image rather than a curve.
+
+**Persist** keeps recent frames on screen behind the live trace, which is how
+jitter, drift and a glitch that fires once in fifty captures become visible at
+all. **Depth** sets how many frames are kept. **Fade** dims the older ones, and
+**half-life** says how fast: a frame halves in brightness every that many
+captures, so a short half-life over a deep history gives a bright recent core
+over a faint trail. The fade is exponential rather than a ramp across the depth
+so that the two controls stay independent --- changing the depth does not
+re-scale the brightness of everything already on screen.
+
+**Cursors** places two draggable lines on each axis you enable, and reads out
+both positions and their separation. On the scope, where the horizontal axis is
+time, it also shows 1/Δ --- the frequency corresponding to the interval, which
+is how a period is measured off a screen. The cursors are continuous: they go
+exactly where you put them and never snap to a sample, because a measurement
+quantised to the sample grid would change with the sample rate, and the same gap
+between the same two features would then read differently at 2 MSa/s and at
+200 kSa/s.
+
+Hovering anywhere over a plot reports the **nearest sample** and the channel it
+belongs to, in the same readout. That one does snap, because it names a
+measurement that was really taken rather than measuring the plane. Nearest is
+judged by distance on screen rather than in data units --- the two axes carry
+different quantities of wildly different magnitude, so a data-space distance
+would be dominated by whichever axis happened to hold the larger numbers.
+
+A settings change clears every display. Frames captured under a different
+timebase are drawn at a different scale from the live trace, and nothing on
+screen would say so. Changing the depth, the fade or the half-life does not
+clear: adjusting how a trail looks should not destroy it.
+
+.. note::
+
+   A capture already in flight when the settings change is still drawn after the
+   clear, because the worker reads the settings once and then blocks for the
+   whole capture. With persistence on, that leaves a single ghost at the old
+   scale, which ages out of the trail on its own.
 
 Optional displays
 -----------------
@@ -116,6 +164,12 @@ showing an empty box if only one is captured.
    is constant and the figure is a vertical line. A Lissajous needs a signal on
    *both* channels --- feed the generator to both, or bring in an external
    source, and the phase relationship becomes the shape of the figure.
+
+   Persistence is on, twenty-four frames deep and fading. A figure that does not
+   move lays its trail on top of itself, so here the trail *is* the width of the
+   line: every pale pixel either side of the bright core is a past frame, and
+   that spread is the noise on the grounded channel made visible. See
+   :ref:`gui-persistence`.
 
    Each axis is labelled from its own channel, so one may carry the
    uncalibrated qualifier while the other does not.
