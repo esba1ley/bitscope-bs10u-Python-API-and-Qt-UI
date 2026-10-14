@@ -2484,6 +2484,58 @@ Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>"
 
 ### Task 10: Documentation, decision record, and the figures
 
+**This task's prescribed text below was written before Tasks 6--9 ran, and is
+now incomplete.** Tasks 6--9 changed what is true, and the documentation must
+record what the code does now, not what the plan expected. Fold these in:
+
+- **The hover readout is wired, and shares one label with the cursors.** No task
+  originally connected `hover_text` to a mouse signal; all three views now
+  connect `scene().sigMouseMoved` and join the two readouts with a separator.
+  The design's split still holds and is worth stating: the drag cursors never
+  snap because they measure the plane, the hover always snaps because it names a
+  real sample.
+- **Ghosts sit behind the live curves at `zValue(-1)`.** They were painting over
+  them, contradicting `persistence.py`'s own docstring.
+- **`CursorOverlay.retarget` swaps the coordinate transform atomically.** The
+  spectrum's log toggle changed the transform while the cursor lines still held
+  the old coordinates, and a signal arriving in that window raised
+  `OverflowError` --- Qt swallows exceptions in signal handlers, so the suite
+  stayed green while stderr collected a traceback on every toggle.
+- **A known limitation to record, deliberately not fixed:** a capture already in
+  flight when the settings change is still drawn after the views are cleared,
+  because `AcquisitionWorker._capture_once` reads the settings once and then
+  blocks for the whole capture. One frame at the old scale lands, and with
+  persistence on it becomes one ghost that lingers until it ages out. Fixing it
+  needs a settings generation stamped onto each capture and checked by the
+  views, which changes the `traceReady` contract three views depend on. Put it
+  in `PLAN.md`'s M5 outcome as an exit criterion deliberately not met, the way
+  this repository records the others.
+
+**Figure sizes are confirmed good.** The second control row renders cleanly and
+unclipped at both 1200x700 and 1500x900 --- checked on hardware before this task
+was dispatched, so the layout risk the spec flagged did not materialise. Do not
+resize the figures.
+
+**Two corrections for `JOURNAL.md`'s log**, both of which cost real time and are
+the kind this repository keeps:
+
+- **C-35** --- a fix whose stated cause its own evidence refuted. An implementer
+  added a one-shot `autoRange()` to `XYView` to make a cursor test pass, blaming
+  the aspect lock. With the aspect lock *off* the range was stuck too, so the
+  real condition was "never shown"; and because `clear()` reset its flag, Task 9
+  then made it fire on every settings change, discarding the user's zoom in one
+  view out of three. The repo already had the right answer: its own test fixture
+  sets an explicit range on an un-shown widget. Reusable lesson: a workaround in
+  production code to satisfy a test-environment artifact earns its scrutiny, and a
+  comment asserting a mechanism should be checked against the measurement.
+- **C-36** --- a bug six tests and a full review walked past, because Qt swallows
+  it. The `OverflowError` above raised on every linear-to-log toggle and the
+  suite stayed green. It surfaced only from driving the control by hand with
+  `sys.excepthook` installed. Reusable lesson: a Qt signal handler is a place
+  where exceptions go to die, so a test that exercises one proves less than it
+  appears to; assert on an installed excepthook when the path matters.
+
+
 **Files:**
 - Modify: `.claude/ARCHITECTURE.md` ("Displays" section)
 - Modify: `.claude/DECISIONS.md` (new D-0025, newest first, above D-0024)
