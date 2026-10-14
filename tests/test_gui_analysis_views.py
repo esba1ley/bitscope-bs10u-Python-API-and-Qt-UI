@@ -696,7 +696,10 @@ class TestXY:
         with qtbot.waitSignal(xy.framePainted, timeout=2000):
             xy.show_traces(tone(channels=("A", "B")))
         xy.cursors.x_cursors.setChecked(True)
-        assert " V" in xy.cursors.readout.text()
+        xy.cursors.y_cursors.setChecked(True)
+        text = xy.cursors.readout.text()
+        assert text.startswith("X") and " V" in text
+        assert "Y" in text and text.count(" V") >= 2
 
     def test_the_xy_readout_has_no_reciprocal(self, xy, qtbot):
         """1/delta on a voltage axis is not a frequency and is meaningless."""

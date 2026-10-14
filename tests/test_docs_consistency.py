@@ -110,6 +110,7 @@ def test_no_page_claims_unbuilt_features_that_now_exist():
         "analog capture is not built",
         "Phase 1 of 5",
         "Phase 5 of 5",
+        "The persistence display follows",
     ]
     offenders = [
         f"{page.relative_to(ROOT)}: {phrase!r}"
