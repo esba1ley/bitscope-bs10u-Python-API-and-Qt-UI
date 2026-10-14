@@ -726,9 +726,170 @@ describes the condition rather than a particular afternoon's reason for it.
 
 **Next:** unchanged — a scoped re-review and merge.
 
+## 2026-10-14 — Persistence and cursors on every curve view
+
+**M5 at last.** `PLAN.md` had been carrying "persistence display" since
+2026-09-13 with D-0015 already deciding how it should be drawn — overlaid lines
+at low opacity, not a density heatmap — while the only persistence in the
+program was `XYView`'s, with `GHOSTS = 24` and an opacity of 0.25 baked into the
+source and reachable from nothing. The scope view, where a glitch that fires
+once in fifty captures is exactly what you want a trail for, had none. Cursors
+were added to the same milestone from the bench (2026-09-28): no view could
+answer "what is the value *there*", and both features want the same place, a
+control row beside the plot.
+
+Built as four modules rather than the two the design named, because the design
+promised that the opacity law and the readout formatting would be "tested
+without Qt" and `persistence.py` and `cursors.py` both import pyqtgraph.
+`views/fade.py` and `views/readout.py` hold the arithmetic and import no Qt at
+all; the opacity curve, the SI formatting and the pixel-space nearest-sample
+search are tested as functions. What that bought is visible in the suite: the
+nearest-sample search is pinned against two overlapping channels and an
+anisotropically zoomed view without a plot existing.
+
+The shape is in `ARCHITECTURE.md` under "Displays" and the two choices that had
+real alternatives are D-0025. In short: each view owns its trail and its
+overlay, the trail stores **frames** rather than curves so a depth means the
+same thing with one channel or two, and the fade is exponential by half-life so
+that changing the depth does not re-scale the brightness of everything already
+on screen.
+
+**Four defects the review found, and none of them failed a test.** Each is worth
+its line because each is a different way of being invisible:
+
+- A ghost painted *over* the live curve. Every pyqtgraph item defaults to
+  `zValue` 0, so the trail stacked in insertion order — newest ghost on top of
+  the trace it exists to frame — contradicting the design and `persistence.py`'s
+  own docstring, which says "behind". One `setZValue(-1)`.
+- The hover readout was never connected. `CursorOverlay.hover_text` existed, and
+  the search index behind it was built and rebuilt on every capture, and nothing
+  anywhere connected `sigMouseMoved`. No task in the plan had owned the wiring,
+  so each assumed another had. All three views now connect it, and the cursor
+  readout and the hover readout share one label joined by a separator rather
+  than each wiping the other's text.
+- `test_the_xy_readout_has_no_reciprocal` passed with the overlay disconnected,
+  because an empty readout also contains no `1/Δ`. It now requires a `Δ` to be
+  present before asserting what is absent — the same shape as C-33, a test that
+  cannot fail for the reason it exists.
+- A one-shot `autoRange()` added to `XYView` to satisfy a test fixture, blaming
+  a cause its own evidence refuted. C-35.
+
+**And one the review walked past twice.** Toggling the spectrum's log axis with
+cursors enabled raised `OverflowError` on every transition, and the suite stayed
+green through six tests and a full review, because the exception was raised
+inside a Qt signal handler. It surfaced only from driving the control by hand
+with `sys.excepthook` installed. C-36.
+
+**Clearing, which turned out to be the point.** `MainWindow.push_settings` had
+never cleared anything — harmless with one live trace, actively misleading with
+a trail, since frames captured at another timebase are drawn at a different
+scale from the live one and nothing on screen says so. It now clears every view.
+What it cannot catch is a capture already in flight: the worker reads the
+settings once and then blocks, so one frame at the old scale lands after the
+clear and becomes one ghost that ages out on its own. Fixing that needs a
+settings generation stamped onto each capture and checked by the views, which
+moves the `traceReady` contract all four views depend on. Left in, and written
+down in `PLAN.md`'s M5 outcome and in `docs/gui.rst`, rather than left to be
+rediscovered.
+
+**Then the figures, re-shot against the instrument.** All four showed a window
+with no second control row, and the X/Y figure still showed the old single
+`Persist` checkbox. `spike/shoot_gui_figures.py` grew a `persistence` field so
+the X/Y shot runs with a full 24-frame fading trail. The result is honest and
+slightly surprising: with channel B grounded the figure does not move, so the
+trail lies on top of itself and shows as the *width* of the line — a saturated
+core with pale pixels either side, which is the noise on the grounded channel
+made visible. That is persistence doing exactly its job on the least dramatic
+signal available, and the caption now says so. The second control row is
+unclipped and legible at both 1200x700 and 1500x900, which retires the layout
+risk the design flagged.
+
+**Adding the four new modules to `docs/api/gui.rst` cost four docstring fixes**,
+all found by the nitpicky build rather than by reading: numpydoc splits a type
+like `sequence of (str, ndarray, ndarray)` into tokens and then tries to resolve
+`(str`; a colon inside a module constant's `#:` comment makes numpydoc read
+everything before it as a name and everything after as a type; and two roles
+pointed at things that are not documented — `:data:` at a builtin exception and
+`:meth:` at a private method. `pyqtgraph.PlotItem` joins the explicit
+`nitpick_ignore` list, which is how this repository handles a library that
+publishes no inventory.
+
+Green across 3.11/3.12/3.13, the hardware tier, the GUI tier and the GUI
+hardware tier; `make -C docs strict` warning-free.
+
+**Next:** M6 — packaging and the published documentation.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-36 · A bug six tests and a full review walked past, because Qt ate it
+
+Toggling the spectrum between a linear and a logarithmic frequency axis, with
+cursors enabled, raised `OverflowError` on **every** transition. Six tests
+covered that path. A full review read the code. The suite was green throughout.
+
+The cause is C-18 again — pyqtgraph's log mode transforms the *data*, so the
+overlay carries a transform pair and `from_plot` is `10**decades`.
+`SpectrumView._apply_scale` called `set_transform` and then `set_positions`, two
+calls, and in between them the transform said "decades" while the cursor lines
+still held hertz. A `sigPositionChanged` arriving in that window read 3000 as a
+decade exponent, and `10**3000` is not a float.
+
+**Why nothing noticed.** Qt swallows exceptions raised inside a signal handler:
+it prints a traceback to stderr and carries on. Under pytest, stderr from a
+passing test is captured and discarded. So the failure mode was a green suite
+and a growing pile of tracebacks nobody was reading. It surfaced from driving
+the control by hand with `sys.excepthook` installed, which is the only thing
+that made it speak.
+
+The fix is `CursorOverlay.retarget`, which does the whole swap as one operation
+inside the object that owns both halves — block the lines' signals, read their
+positions in the old units, swap the transform, re-place them in the new
+coordinates, unblock, emit one readout. Plus defence in depth: `positions()` no
+longer lets an `OverflowError` out of a line dragged to an extreme, falling back
+to a signed infinity that the readout already renders as `--`.
+
+**The reusable part.** A Qt signal handler is a place where exceptions go to
+die, so a test that merely *exercises* one proves much less than it appears to:
+it proves the code ran, not that it worked. Where the path matters, assert on an
+installed excepthook rather than on the absence of a failure. And the second
+lesson is C-31's: two calls that must agree about a shared invariant are a
+window, and the fix is to make them one call in the object that owns both, not
+to order them more carefully.
+
+### C-35 · A fix whose stated cause its own evidence refuted
+
+`XYView` gained a one-shot `autoRange()`, guarded by a `_ranged` flag, to make a
+cursor test pass. The comment beside it blamed the view's aspect-ratio lock for
+leaving the range stuck.
+
+Two things were wrong with that, in increasing order of cost.
+
+**The stated cause was not the cause.** With the aspect lock off the range is
+stuck too. The real condition is that the widget was never shown — pyqtgraph does
+not auto-range a view that has had no resize event — which is a property of the
+test environment, not of the aspect lock. The comment asserted a mechanism that
+one further measurement contradicts, and nobody made that measurement because
+the fix worked.
+
+**And it was not a no-op in production.** `clear()` resets `_ranged`, and Task 9
+then made `push_settings` clear every view, so a timebase or window change would
+have silently thrown away the user's zoom — in one view out of three, since
+`ScopeView` has no such code. A workaround installed for a test environment had
+become a behaviour difference between two views at the bench.
+
+The repository already had the right answer in its own fixtures:
+`tests/test_gui_cursors.py` sets an explicit range on an un-shown widget, which
+is the honest way to say "this test needs a known viewport". The two X/Y cursor
+tests now do the same and the production code went back to not managing ranging
+it was never asked to own.
+
+**The reusable part.** Production code written to satisfy an artefact of the
+test environment earns scrutiny by construction: the environment is the thing
+that is unusual, so the fix belongs there. And a comment stating a mechanism is
+a claim — check it against a measurement before it hardens into the reason
+nobody looks again.
 
 ### C-34 · A default chosen by a method whose name says it only constrains
 
