@@ -29,8 +29,17 @@ the whole trail, so changing the depth would re-scale the brightness of
 everything already on screen --- a control that silently reaches into a
 measurement already being looked at. The cost is that the curve asymptotes: the
 oldest frame is never quite invisible, and what removes it is the depth. Fade
-*off* reproduces the flat 0.25 exactly, so the display this replaced is still
-reachable.
+*off* sets every ghost to the flat 0.25.
+
+**Amendment (2026-10-14).** The sentence above originally continued "...so the
+display this replaced is still reachable", comparing the new flat opacity only
+to its own default rather than to what `XYView._add_ghost` actually drew
+before persistence became configurable: `pg.mkPen(..., alpha=40)` *and*
+`setOpacity(0.25)` together, an effective opacity near 0.039
+(`(40 / 255) * 0.25`). Fade off is about six times brighter than that, not a
+reproduction of it. The brighter trail is almost certainly the better choice
+--- 0.039 was barely visible --- but the record must not assert a
+non-regression that was never checked.
 
 Nothing went into `ThrottledView`, which stays a small contract that does not
 import pyqtgraph --- the waterfall would otherwise inherit machinery it must not

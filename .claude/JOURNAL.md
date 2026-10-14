@@ -819,9 +819,115 @@ hardware tier; `make -C docs strict` warning-free.
 
 **Next:** M6 — packaging and the published documentation.
 
+## 2026-10-14 — Final whole-branch review: seven findings fixed
+
+A whole-branch review of the persistence-and-cursors work (above) found seven
+more defects, none of them caught by the ten tasks' own reviews because each
+one is invisible from inside the task that introduced it. Fixed in one pass on
+`ft/esbailey/realtime-gui`.
+
+**The one that matters most: a ghost log-transformed twice.** C-38.
+
+**`format_si` prefixed decibels.** Spectrum levels are relative to the peak, so
+the most-hovered region reads `-0.42 dB` as `"-420.0 mdB"` --- a category error,
+prefixing a unit that is already logarithmic. `format_si` and `axis_readout`
+gained `prefixed: bool = True`; `CursorOverlay` threads it per axis as
+`x_prefixed`/`y_prefixed`, and the spectrum's Y axis is the one caller that
+passes `False`.
+
+**The hover index outlived the data it indexed.** `clear()` in all three views
+dropped the curves and the trail but never `CursorOverlay`'s own search index,
+so hovering a blank plot kept reporting a sample from before the clear ---
+reachable in ordinary use once `push_settings` started clearing every view.
+`SpectrumView.draw`'s "channel not captured" branch already cleared it;
+`XYView.draw`'s `NEEDS_BOTH` branch did not. All three views and both branches
+now call `overlay.set_curves([])` alongside their other clearing.
+
+**`CursorOverlay.set_transform` was production-dead**, and its docstring did
+not mention `retarget`, which exists specifically because calling
+`set_transform` and then `set_positions` as two steps is C-36's bug. Deleted
+rather than annotated: nothing called it, and every test that exercised it did
+so with no cursor position yet held, so moving the same assertions onto
+`retarget` changed nothing about what they prove.
+
+**D-0025 asserted a non-regression it never checked.** "Fade off reproduces the
+flat 0.25 exactly" compared the new opacity to its own default, not to what
+`XYView._add_ghost` actually drew before persistence became configurable:
+`alpha=40` *and* `setOpacity(0.25)` together, near 0.039. The new flat opacity
+is about six times brighter. Likely the better choice --- 0.039 was barely
+visible --- but the record is now amended to say so rather than to claim
+otherwise.
+
+**A pair can be stranded off screen.** `ScopeView` sets no initial view range,
+so a pair ticked on before the first capture lands at 1/3 and 2/3 of whatever
+default range pyqtgraph happens to hold; the first real capture then
+auto-ranges the view to the data, and a pair placed under the old range can end
+up nowhere near the new one, with no recovery but a manual zoom.
+`CursorOverlay.set_curves` --- called on every redraw, after the view has had
+its chance to auto-range --- now re-places a pair whose held positions fall
+**entirely** outside the current range, and leaves alone a pair that is still
+partly on screen.
+
+**Small things, fixed together:** `ARCHITECTURE.md`'s "Displays" section
+restated D-0025's snap/no-snap rationale almost verbatim; trimmed to the rule
+plus a citation. `test_docs_consistency.py`'s stale-phrase list gained "The
+persistence display follows", the phrase this milestone retired from two pages.
+`SpectrumView.__init__` called `_apply_cursor_transform` directly and again
+through `_apply_scale`; the direct call is gone.
+`test_the_cursor_readout_is_in_volts_on_both_axes` enabled only `x_cursors`,
+so its own `y_unit` claim went unchecked; it now enables both.
+
+**Next:** unchanged --- M6, packaging and the published documentation.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-38 · A ghost at the wrong end of the axis, because a getter returns two different things
+
+`SpectrumView.draw` demoted the previous curve to a ghost with
+`self._curve.getData()`. That is wrong whenever the plot is in log mode, which
+is this view's default: `PlotDataItem.getData()` returns the **display**
+dataset, already `log10(f)`, and `PlotItem.addItem` applies the plot's log
+mode to every new item it is given --- including a ghost built from
+`plot.plot(xs, ys)`. The ghost's already-logged x values got logged a second
+time.
+
+Measured: a live curve at `[100, 200, 300, 400]` Hz displays at
+`[2, 2.301, 2.477, 2.602]`. Pushed through `getData()` and re-plotted, the
+ghost's own display values came out `[0.301, 0.362, 0.394, 0.415]` --- three to
+four decades below where the live curve actually was. Every ghost on this view
+collapsed into the low-frequency corner, silently, because nothing on screen
+says a ghost is at the wrong scale; it just looks like a trail that happens to
+sit in the corner.
+
+**Why it passed its own task's review.** `getData()` and
+`getOriginalDataset()` are both public, both return `(x, y)`, and only one of
+them is safe to feed back into `plot.plot()` under a transform the caller does
+not control. Nothing about the call site looks wrong; it looks exactly like
+the equivalent line in `ScopeView` and `XYView`, which happen to be correct
+only because neither enables a pyqtgraph axis transform. The three regression
+tests that existed for this view's trail (`test_changing_the_channel_drops_the_trail`
+and friends) all asserted `trail.frames`, a count that is identical whether the
+ghosts are in the right place or not.
+
+**The belief that excused the `trail.clear()` beside it was also false.** A
+comment reasoned that the trail had to be cleared on a scale toggle because
+"pyqtgraph does not re-transform existing data." It does:
+`PlotItem.setLogMode` walks every item on the plot and re-maps it, so a trail
+left in place under a toggle would in fact land at the correct new positions.
+Clearing it anyway is still the right call, but for a different reason: a
+trail captured under the other axis is confusing sitting behind a live trace
+in this one, not incorrect.
+
+**The fix and the reusable part.** `getOriginalDataset()` throughout, which
+returns the data as given regardless of the plot's own transform. Applied to
+`ScopeView` and `XYView` too, even though `getData()` is harmless there today
+--- the alternative was a comment at each explaining why it was safe, which is
+a debt the next person to add a log option there inherits either way. The
+general shape: a getter whose two names both sound like "the data" but answer
+different questions is a trap for exactly the call site that reuses a pattern
+from a sibling view without re-deriving which one applies.
 
 ### C-36 · A bug six tests and a full review walked past, because Qt ate it
 

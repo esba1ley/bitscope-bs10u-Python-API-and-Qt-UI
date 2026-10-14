@@ -1228,10 +1228,8 @@ two channels: 128 frames of 12 000 points costs **7.1 ms a frame** against a
 memory (200 x 12 000 x 2 channels x 8 bytes, about 38 MB per axis array) rather
 than by frame time.
 
-**The drag cursors never snap to samples; the hover readout always does.** The
-first measure the plane and must go exactly where they are put; the second
-inspects the data and must name a sample that was really taken. Both write into
-one label, joined by a separator, so each view carries a single readout.
+**The drag cursors never snap to samples; the hover readout always does, and
+both write into one label, joined by a separator** --- see D-0025 for why.
 
 **A trail is dropped when the data's meaning changes, never when its appearance
 does.** `MainWindow.push_settings` clears every view, since frames captured
