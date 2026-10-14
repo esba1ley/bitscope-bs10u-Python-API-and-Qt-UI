@@ -107,9 +107,10 @@ class SpectrumView(ThrottledView):
         self.trail = PersistenceTrail(self.plot.getPlotItem())
         # No reciprocal: 1/delta on a frequency axis is a time, and not a
         # measurement anyone reads off a spectrum.
-        self.overlay = CursorOverlay(self.plot.getPlotItem(), x_unit="Hz", y_unit="dB")
+        self.overlay = CursorOverlay(
+            self.plot.getPlotItem(), x_unit="Hz", y_unit="dB", y_prefixed=False
+        )
         self.overlay.readoutChanged.connect(lambda _text: self._show_readout())
-        self._apply_cursor_transform()
         self.plot.scene().sigMouseMoved.connect(self._on_hover)
 
         self._apply_scale()

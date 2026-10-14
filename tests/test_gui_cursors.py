@@ -257,6 +257,28 @@ class TestPositionsSurviveOverflow:
         assert math.isinf(second) and second > 0
 
 
+class TestPrefixedAxes:
+    """An axis can opt out of the SI prefix (Finding 2, final review)."""
+
+    def test_an_unprefixed_axis_has_no_prefix_in_the_readout(self, plot):
+        overlay = CursorOverlay(plot.getPlotItem(), x_unit="Hz", y_unit="dB", y_prefixed=False)
+        overlay.set_enabled(y=True)
+        overlay.set_positions(y=(-0.9, -0.4))
+        text = overlay.readout()
+        assert "mdB" not in text
+        assert "-0.900 dB" in text and "-0.400 dB" in text
+
+    def test_an_unprefixed_axis_has_no_prefix_on_hover(self, plot):
+        overlay = CursorOverlay(plot.getPlotItem(), x_unit="Hz", y_unit="dB", y_prefixed=False)
+        overlay.set_curves([("CHA", np.array([100.0, 200.0]), np.array([-0.9, -0.4]))])
+        assert "mdB" not in overlay.hover_text(150.0, -0.6)
+
+    def test_prefixed_is_the_default(self, overlay):
+        overlay.set_enabled(y=True)
+        overlay.set_positions(y=(0.000412, 3.298))
+        assert "412.0 µV" in overlay.readout()
+
+
 class TestHoverDegenerateView:
     """A collapsed view range must not raise (Finding 4)."""
 

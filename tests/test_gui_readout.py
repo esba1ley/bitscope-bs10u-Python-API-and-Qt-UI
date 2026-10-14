@@ -34,6 +34,24 @@ class TestFormatSi:
         """Better a dash than "nan V" on screen, or a formatting exception."""
         assert format_si(value, "V") == "--"
 
+    def test_prefixed_is_the_default(self):
+        """Nothing that already passes two positional args changes behaviour."""
+        assert format_si(2000.2, "Hz") == format_si(2000.2, "Hz", prefixed=True)
+
+    def test_an_unprefixed_unit_is_shown_plainly(self):
+        """Finding 2, final whole-branch review.
+
+        A decibel axis is already logarithmic; prefixing it read as
+        "-420.0 mdB", which is not a unit any bench instrument shows.
+        """
+        assert format_si(-0.42, "dB", prefixed=False) == "-0.420 dB"
+
+    def test_an_unprefixed_value_still_reports_unknown(self):
+        assert format_si(float("nan"), "dB", prefixed=False) == "--"
+
+    def test_an_unprefixed_zero_is_shown_plainly(self):
+        assert format_si(0.0, "dB", prefixed=False) == "0.000 dB"
+
 
 class TestAxisReadout:
     """One line per enabled axis: both cursors, the delta, sometimes 1/delta."""
@@ -67,6 +85,13 @@ class TestAxisReadout:
         """1/0 is not a frequency, and must not raise on screen."""
         line = axis_readout("X", 0.5, 0.5, "s", reciprocal=True)
         assert "1/Δ --" in line
+
+    def test_an_unprefixed_axis_is_shown_plainly(self):
+        """Finding 2, final whole-branch review: no mdB on a spectrum's Y axis."""
+        line = axis_readout("Y", -0.4, -0.9, "dB", prefixed=False)
+        assert "mdB" not in line
+        assert "-0.400 dB" in line and "-0.900 dB" in line
+        assert "Δ 0.500 dB" in line
 
 
 class TestNearestPoint:

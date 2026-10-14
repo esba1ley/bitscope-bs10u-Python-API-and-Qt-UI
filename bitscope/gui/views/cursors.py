@@ -52,6 +52,11 @@ class CursorOverlay(QObject):
     reciprocal : bool, optional
         Whether the X readout carries ``1/Δ``. True only where the X axis
         is time, and the reciprocal of an interval is therefore a frequency.
+    x_prefixed, y_prefixed : bool, optional
+        Whether each axis's readings take an SI prefix. True by default. A
+        decibel axis must opt out --- it is already logarithmic, and a prefix
+        on it reads as "millidecibels", which is not a unit any bench
+        instrument shows.
     parent : QObject, optional
 
     Attributes
@@ -70,12 +75,15 @@ class CursorOverlay(QObject):
         x_unit: str,
         y_unit: str,
         reciprocal: bool = False,
+        x_prefixed: bool = True,
+        y_prefixed: bool = True,
         parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._plot = plot
         self._units = {"x": x_unit, "y": y_unit}
         self._reciprocal = reciprocal
+        self._prefixed = {"x": x_prefixed, "y": y_prefixed}
         self._curves: list[tuple[str, NDArray[np.floating], NDArray[np.floating]]] = []
         self._search_curves: list[tuple[str, NDArray[np.floating], NDArray[np.floating]]] = []
         self._to_plot: Callable[[float], float] = _identity
@@ -96,29 +104,6 @@ class CursorOverlay(QObject):
             self._lines[key] = line
 
     # -- configuration -----------------------------------------------------
-
-    def set_transform(
-        self, to_plot: Callable[[float], float], from_plot: Callable[[float], float]
-    ) -> None:
-        """Convert between data units and the plot's own coordinates.
-
-        pyqtgraph's log mode transforms the *data*, so on a logarithmic
-        frequency axis a line placed at 3000 lands at 3000 decades, far off
-        screen, and a line read back over a 3 kHz peak reports 3.477
-        (JOURNAL C-18). Both directions are needed: one to place a cursor, one
-        to report where it is.
-
-        Parameters
-        ----------
-        to_plot : callable
-            Data units to plot coordinates.
-        from_plot : callable
-            Plot coordinates back to data units.
-        """
-        self._to_plot, self._from_plot = to_plot, from_plot
-        # The spectrum view toggles log mode after curves are already loaded;
-        # a transform set later must not leave a stale identity-space index.
-        self._rebuild_search_curves()
 
     def retarget(
         self, to_plot: Callable[[float], float], from_plot: Callable[[float], float]
@@ -253,6 +238,7 @@ class CursorOverlay(QObject):
                     second,
                     self._units[axis],
                     reciprocal=self._reciprocal and axis == "x",
+                    prefixed=self._prefixed[axis],
                 )
             )
         return "    ".join(lines)
@@ -290,8 +276,8 @@ class CursorOverlay(QObject):
         label, plot_x, sample_y = found
         sample_x = self._data_x_for(label, plot_x, sample_y)
         return (
-            f"{label}   {format_si(sample_x, self._units['x'])}"
-            f"   {format_si(sample_y, self._units['y'])}"
+            f"{label}   {format_si(sample_x, self._units['x'], prefixed=self._prefixed['x'])}"
+            f"   {format_si(sample_y, self._units['y'], prefixed=self._prefixed['y'])}"
         )
 
     # -- internals ---------------------------------------------------------

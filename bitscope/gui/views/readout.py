@@ -23,7 +23,7 @@ UNKNOWN = "--"
 _PREFIXES = ((-4, "p"), (-3, "n"), (-2, "µ"), (-1, "m"), (0, ""), (1, "k"), (2, "M"), (3, "G"))
 
 
-def format_si(value: float, unit: str, digits: int = 4) -> str:
+def format_si(value: float, unit: str, digits: int = 4, *, prefixed: bool = True) -> str:
     """Format *value* with an SI prefix and *unit*.
 
     Parameters
@@ -34,6 +34,12 @@ def format_si(value: float, unit: str, digits: int = 4) -> str:
         Unit symbol, without a prefix --- ``"s"``, ``"V"``, ``"Hz"``.
     digits : int, optional
         Significant digits to show.
+    prefixed : bool, optional
+        Whether to scale *value* and choose an SI prefix. False for a unit
+        that is already logarithmic, such as decibels --- a prefix on dB
+        reads as "millidecibels", which is not a reading any bench instrument
+        shows. With this false, *value* is shown plainly to ``digits - 1``
+        decimal places.
 
     Returns
     -------
@@ -43,6 +49,8 @@ def format_si(value: float, unit: str, digits: int = 4) -> str:
     """
     if not math.isfinite(value):
         return UNKNOWN
+    if not prefixed:
+        return f"{value:.{digits - 1}f} {unit}"
     if value == 0.0:
         return f"{0.0:.{digits - 1}f} {unit}"
 
@@ -66,6 +74,7 @@ def axis_readout(
     *,
     reciprocal: bool = False,
     reciprocal_unit: str = "Hz",
+    prefixed: bool = True,
 ) -> str:
     """Build one axis's line of the cursor readout.
 
@@ -83,6 +92,11 @@ def axis_readout(
         a voltage axis.
     reciprocal_unit : str, optional
         Unit for that reciprocal.
+    prefixed : bool, optional
+        Whether *first*, *second* and the delta take an SI prefix --- see
+        :func:`format_si`. False for an axis already logarithmic, such as
+        decibels. The reciprocal, where shown, always takes its own prefix:
+        it is never asked for on an axis that would also set this false.
 
     Returns
     -------
@@ -91,9 +105,9 @@ def axis_readout(
     delta = abs(second - first)
     parts = [
         name,
-        format_si(first, unit),
-        format_si(second, unit),
-        f"Δ {format_si(delta, unit)}",
+        format_si(first, unit, prefixed=prefixed),
+        format_si(second, unit, prefixed=prefixed),
+        f"Δ {format_si(delta, unit, prefixed=prefixed)}",
     ]
     if reciprocal:
         # A zero delta is an ordinary state -- the cursors start together and
