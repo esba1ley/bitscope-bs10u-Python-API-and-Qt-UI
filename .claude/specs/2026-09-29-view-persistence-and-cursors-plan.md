@@ -2428,22 +2428,37 @@ In `bitscope/gui/app.py`, `push_settings` currently ends by calling
 `self.controller.configure(self.current_settings())`. Add the clear **before**
 that call:
 
+This is the COMPLETE method after the change. The two `self.trigger.*` lines
+already in it are the couplings `ARCHITECTURE.md` documents --- the trigger level
+bounded by the input window, the trigger source restricted to captured channels.
+**They must stay.** Dropping them lets an invalid combination reach the driver,
+which rejects it mid-run and stops acquisition over a setting; two existing
+`TestMainWindow` tests fail if they go.
+
 ```python
     def push_settings(self) -> None:
-        """Fold every panel's state together and send it to the worker.
+        """Send the controls' combined state to the worker.
 
-        Every view is cleared first. A display holding frames captured under
-        the previous settings --- a persistence trail at a different timebase,
-        say --- is not merely stale but wrong: the old frames are drawn at a
+        The panels are deliberately ignorant of one another, so the two places
+        they interact are resolved here: the trigger level is bounded by the
+        input window, and the trigger source is restricted to channels that are
+        actually being captured. Both are invalid combinations the driver would
+        otherwise reject mid-run, stopping acquisition over a setting.
+
+        Every view is cleared too. A display holding frames captured under the
+        previous settings --- a persistence trail at a different timebase, say
+        --- is not merely stale but wrong: the old frames are drawn at a
         different scale from the new ones and nothing on screen says so.
         """
+        self.trigger.set_window(*self.channels.window_v)
+        self.trigger.restrict_sources(self.channels.channels)
         for view in (self.view, *self.extra_views.values()):
             view.clear()
         self.controller.configure(self.current_settings())
 ```
 
-Keep whatever else the existing body does; only the loop is new, and the
-docstring gains its second paragraph.
+Only the two-line loop and the docstring's new paragraph are additions; nothing
+existing is removed.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
