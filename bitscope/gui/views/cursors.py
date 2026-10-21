@@ -341,21 +341,40 @@ class CursorOverlay(QObject):
         view has auto-ranged against the newest data --- so this is called
         from :meth:`set_curves` rather than from :meth:`set_enabled`.
 
-        A pair already partly on screen is left alone: only a pair entirely
-        outside the current range counts as stranded.
+        A pair is stranded when **neither** line is inside the current range.
+        That covers both a pair shifted wholly to one side and a pair that
+        brackets the view with one line beyond each edge --- which is what a
+        real ``ScopeView`` produces, since a pair ticked on before any data
+        sits either side of zero and the first capture shrinks the view to
+        microseconds between them. A pair with one line still visible is left
+        alone; it is reachable.
+
+        **An axis the operator has zoomed is left alone too, however far off
+        screen its cursors are.** This recovers from the view moving by
+        itself; a zoom is not that. The operator may have parked a cursor as a
+        reference and zoomed elsewhere to look at something, and snapping it
+        back on the next capture would undo a deliberate act --- the same rule
+        that makes the drag cursors refuse to snap to samples. pyqtgraph turns
+        auto-range off for an axis the user has zoomed or panned, which is what
+        tells the two cases apart. Note it reports that state as ``True``,
+        ``False`` *or a float* (the auto-range fraction), so this tests
+        truthiness rather than identity.
         """
         view = self._plot.getViewBox()
         (left, right), (bottom, top) = view.viewRange()
         bounds = {"x": (left, right), "y": (bottom, top)}
+        auto = view.autoRangeEnabled()
+        ranging = {"x": bool(auto[0]), "y": bool(auto[1])}
         moved = False
         for axis in ("x", "y"):
             if not self._enabled[axis] or not self._placed[axis]:
                 continue
+            if not ranging[axis]:
+                continue
             low, high = bounds[axis]
             first = self._lines[f"{axis}1"].value()
             second = self._lines[f"{axis}2"].value()
-            span_low, span_high = min(first, second), max(first, second)
-            if span_high < low or span_low > high:
+            if not any(low <= value <= high for value in (first, second)):
                 self._place_initially(axis)
                 moved = True
         if moved:

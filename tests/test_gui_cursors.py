@@ -302,7 +302,12 @@ class TestStrandedCursors:
 
         # The equivalent of a 2 ms capture auto-ranging a view that used to
         # run 0..1: both held positions are now far outside the new range.
+        # setXRange is only a way to get a deterministic range here --- it
+        # also switches auto-range off, which is the signal for an operator's
+        # zoom, so it is switched back on to leave the state a real
+        # auto-range would.
         plot.setXRange(0.0, 0.002, padding=0)
+        plot.getPlotItem().getViewBox().enableAutoRange(x=True)
         overlay.set_curves([("CHA", np.array([0.0, 0.001, 0.002]), np.array([0.0, 1.0, 0.0]))])
 
         first, second = overlay.positions()["x"]
@@ -314,6 +319,9 @@ class TestStrandedCursors:
         overlay.set_enabled(x=True)
         overlay.set_positions(x=(0.1, 0.9))
         plot.setXRange(0.5, 1.5, padding=0)  # 0.9 is still inside
+        # Auto-range back on, so this tests the overlap rule rather than
+        # passing for the same reason the deliberate-zoom test does.
+        plot.getPlotItem().getViewBox().enableAutoRange(x=True)
         overlay.set_curves([("CHA", np.array([0.5, 1.0]), np.array([0.0, 1.0]))])
         assert overlay.positions()["x"] == pytest.approx((0.1, 0.9))
 
@@ -322,6 +330,63 @@ class TestStrandedCursors:
         plot.setXRange(0.0, 0.002, padding=0)
         overlay.set_curves([("CHA", np.array([0.0, 0.002]), np.array([0.0, 1.0]))])
         assert "x" not in overlay.positions()
+
+    def test_a_pair_bracketing_the_view_is_re_placed(self, overlay, plot):
+        """Neither line visible counts as stranded, even on opposite sides.
+
+        This is what a real ``ScopeView`` produces: a pair ticked on before
+        any data sits at 1/3 and 2/3 of a +/-0.5 default range, and the first
+        capture shrinks the view to microseconds *between* them. Both lines
+        are then off screen and unreachable, but neither is on the same side
+        of the view as the other, so a test for "entirely to one side" misses
+        it. Found by driving the real view rather than this fixture.
+        """
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(-0.5, 0.5))
+        plot.setXRange(-0.001, 0.001, padding=0)
+        plot.getPlotItem().getViewBox().enableAutoRange(x=True)
+
+        overlay.set_curves([("CHA", np.array([-0.001, 0.001]), np.array([0.0, 1.0]))])
+        first, second = overlay.positions()["x"]
+        assert -0.001 <= first <= 0.001
+        assert -0.001 <= second <= 0.001
+
+    def test_a_deliberate_zoom_does_not_move_a_parked_cursor(self, overlay, plot):
+        """A cursor the operator put somewhere stays there, even off screen.
+
+        Re-placing a stranded pair is a recovery from the view moving by
+        itself. A zoom the operator performed is not that: they may have
+        parked a cursor as a reference and zoomed elsewhere to look at
+        something, and snapping it back on the next capture would undo a
+        deliberate act. It is the same rule that makes the drag cursors
+        refuse to snap to samples --- they go exactly where they are put.
+
+        pyqtgraph turns auto-range off for an axis the user has zoomed, which
+        is what tells the two cases apart.
+        """
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(0.1, 0.2))
+        # A manual zoom well clear of both lines. setXRange disables
+        # auto-range on x, which is exactly the signal that this was the
+        # operator's doing rather than the view re-ranging itself.
+        plot.setXRange(0.5, 0.9, padding=0)
+        assert not plot.getPlotItem().getViewBox().autoRangeEnabled()[0]
+
+        overlay.set_curves([("CHA", np.array([0.5, 0.9]), np.array([0.0, 1.0]))])
+        assert overlay.positions()["x"] == pytest.approx((0.1, 0.2))
+
+    def test_an_auto_ranged_axis_still_restrands(self, overlay, plot):
+        """The recovery still works when the view moved on its own."""
+        overlay.set_enabled(x=True)
+        overlay.set_positions(x=(0.1, 0.2))
+        plot.setXRange(0.5, 0.9, padding=0)
+        # Put the axis back under auto-range, which is the state a capture
+        # that re-ranged the view would leave it in.
+        plot.getPlotItem().getViewBox().enableAutoRange(x=True)
+
+        overlay.set_curves([("CHA", np.array([0.5, 0.9]), np.array([0.0, 1.0]))])
+        first, second = overlay.positions()["x"]
+        assert 0.5 <= first <= 0.9 and 0.5 <= second <= 0.9
 
 
 class TestHoverDegenerateView:
