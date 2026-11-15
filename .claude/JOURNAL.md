@@ -1002,12 +1002,14 @@ amended to say so.
   that claims sub-millivolt exactness the readings do not have. It is now the
   larger of that and the reading spread, and the spec is amended in place
   (`ac480f6`).
-- **Re-anchoring silently staled the other channel's gain.** `voltage` mode on
+- ~~**Re-anchoring silently staled the other channel's gain.** `voltage` mode on
   channel X sets `channel_x_gain` to 1.0 by construction, but the other
   channel's gain was measured against the previous anchor. The script now warns
   and prints the command to re-measure it, where its printout had said the
   gains "survive this as documented" (`ac480f6`). No page in `docs/` or
-  ARCHITECTURE repeated the claim.
+  ARCHITECTURE repeated the claim.~~ **Wrong, and reverted after the final
+  review:** the printout it replaced was right, and the "1.0 by construction"
+  rule it rested on was the defect. C-42.
 - **Looking the serial up after opening the port leaked it.** pyserial's
   enumeration can raise on Linux when a sysfs attribute vanishes mid-scan; with
   the lookup after `serial.Serial(...)`, the exception left the port open. The
@@ -1017,6 +1019,38 @@ amended to say so.
   above the new constant. Found by reading the writer's output on both ruamel
   versions rather than trusting the round-trip test; the trailing comment is
   now detached and reattached at the new end.
+
+### The final review, and its fix pass
+
+A whole-branch review of both branches before the bench session. Its one
+critical finding: `voltage` mode wrote the anchor channel's gain as 1.0, which
+discarded that channel's measured gain --- with a channel gain of 1.01, the
+anchor channel then read 2.4753 V for 2.5 V applied (C-42). Fixed in one pass:
+
+- **Voltage mode writes only the five converter constants**, and prints again
+  that the channel gains survive; the spec's anchor-channel rule is struck and
+  amended. The test is now a round trip: after a write, the resolved model's
+  converter and each channel's existing correction map the same counts back to
+  the applied volts, on both channels. One consequence the 1.0 write had
+  hidden: a new unit's gains stay `typical` after the anchor, so the bring-up
+  procedure (`docs/calibration.rst`) now measures **both** channels' gains with
+  `channel` mode after it, and the script names any gain still untrusted.
+- **The converter's absolute flag needs its scale, offset and bottom limit
+  trusted**, not the scale alone; D-0032 amended in place, the hardware tier's
+  expectation computed by the same rule.
+- **The spike prints the provenance actually in force** instead of asserting
+  "already MEASURED", which was false for any unit on `TYPICAL` constants.
+- **`Scope` closes a link it opened when construction fails** (a malformed
+  units file used to leak the port); an injected `vm` is left to its owner.
+- The docs no longer suggest `vm.model(refresh=True)` after editing the units
+  file --- an open `Scope` keeps what it built --- but reopening the `Scope`.
+- GUI: an unlabelled unit's serial is shown once, and the uncalibrated badge
+  starts hidden and is shown only once an instrument says what it is.
+- The hardware tier fails naming the port when it is not enumerated, instead
+  of a bare `StopIteration`; serial-less listings say `no serial`, not `None`.
+- On the clock-fixture branch: the transfer script aborts on a stalled mark
+  stream, records the actual span and the fit's standard error, and no longer
+  overwrites an earlier evidence file.
 
 ### Methods that paid off
 
@@ -1035,6 +1069,43 @@ re-shooting the GUI figures --- then merge to `develop`.
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-42 · A correct printout replaced with a wrong warning, by ruling
+
+**What happened.** `spike/calibrate_absolute.py`'s `voltage` mode printed,
+correctly, that the `channel_*_gain` constants survive a re-anchor: since C-32,
+`k = unapply(applied) / unapply(reported)` backs the measuring channel's gain
+and offset out of both sides, so `k` carries nothing of either channel and
+rescaling the five shared converter constants by it leaves every channel's
+correction valid. The approved spec nevertheless told `--write` to record the
+anchor channel's gain as `1.0`, `derived`, "by construction", reasoning from
+unit 1's `channel_b_gain` being 1.0. A review in the implementation's fix round
+then noticed the printout and the write disagreed, and the controller's ruling
+resolved it the wrong way: the printout was replaced with a WARNING that the
+*other* channel's gain was now stale and must be re-measured (`ac480f6`), the
+docs gained a warning box saying the same, and a test pinned the warning. With
+a channel gain of 1.01 the anchor channel then read 2.4753 V for 2.5 V applied
+--- a ~1 % error introduced by the step meant to calibrate it.
+
+**How it surfaced.** The final whole-branch review evaluated the arithmetic:
+substitute `k` into the converter, apply the channel's existing correction, and
+see whether the applied volts come back. They do with the gains untouched; they
+do not with the anchor's gain forced to 1.0.
+
+**The fix.** Voltage mode writes only the converter constants; the "gains
+survive" text is restored; the warning, its docs box and its test are gone; the
+spec's rule is struck and amended. The test that replaced them is the round
+trip that would have caught this: counts produced by a simulated converter
+error, read through the written model and each channel's own correction, must
+return the applied volts on **both** channels.
+
+**The reusable part.** This is C-32 again: a change to calibration arithmetic
+made on a reading of the prose, not an evaluation of the expression --- and
+this time the error was in the approved spec, so implementing it faithfully
+reproduced it, and a review that saw the contradiction picked the side with
+the spec behind it. When a printout and a write disagree about arithmetic,
+settle it by computing the round trip, not by which document has more
+authority. A spec is a statement of intent; it is not evidence about algebra.
 
 ### C-41 · A test that compared a value with its own definition
 
