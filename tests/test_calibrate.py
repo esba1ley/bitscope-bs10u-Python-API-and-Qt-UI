@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from pathlib import Path
 
 import pytest
 
@@ -15,8 +16,18 @@ from bitscope.calibrate import (
     corrections_for,
 )
 from bitscope.models import identify
+from bitscope.units import load_units, resolve_model
 
-CAL = calibration_for(identify("BS001003"))
+# Unit 1's calibration, resolved from the bench file by explicit path (the same
+# resolution the ``unit1_model`` fixture performs); the revision's own model
+# carries only TYPICAL constants. Module scope keeps the many tests below terse.
+CAL = calibration_for(
+    resolve_model(
+        identify("BS001003"),
+        "BSVXIUHK",
+        load_units(Path(__file__).parent.parent / "bench" / "units.yaml"),
+    )
+)
 
 
 def test_the_model_carries_a_calibration():
@@ -211,8 +222,8 @@ def test_apply_and_unapply_round_trip():
         assert correction.unapply(correction.apply([volt])[0]) == pytest.approx(volt)
 
 
-def test_corrections_are_built_for_both_channels():
-    corrections = corrections_for(identify("BS001003"))
+def test_corrections_are_built_for_both_channels(unit1_model):
+    corrections = corrections_for(unit1_model)
     assert sorted(corrections) == ["A", "B"]
     assert corrections["A"].gain == pytest.approx(1.00080)
     assert corrections["B"].gain == pytest.approx(1.0)

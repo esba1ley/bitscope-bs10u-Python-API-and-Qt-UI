@@ -128,7 +128,9 @@ def test_a_virtual_machine_can_be_injected():
     scope = Scope(vm=VirtualMachine(Transport(link)))
     assert scope.port == "<injected>"
     assert scope.revision == "BS001003"
-    assert scope.calibration.is_absolute is True
+    # No serial is known and the units file is empty, so the revision's TYPICAL
+    # constants apply: the volts axis is not anchored to anything.
+    assert scope.calibration.is_absolute is False
     assert link.exhausted
 
 
@@ -321,7 +323,7 @@ def test_a_scope_exposes_a_correction_per_channel():
     assert scope.correction("a").gain == scope.correction("A").gain
 
 
-def test_one_uncalibrated_channel_does_not_speak_for_the_other():
+def test_one_uncalibrated_channel_does_not_speak_for_the_other(unit1_model):
     """Each channel's ``is_absolute`` is independent, not shared by the device.
 
     A device-level flag would have let one uncalibrated channel mark the other
@@ -330,12 +332,13 @@ def test_one_uncalibrated_channel_does_not_speak_for_the_other():
     ``test_a_dual_capture_applies_each_channels_correction_independently`` for
     the same guarantee carried through an actual capture.
     """
-    from bitscope.calibrate import ChannelCorrection
+    from bitscope.calibrate import ChannelCorrection, corrections_for
     from bitscope.transport import FakeLink, Transport
     from bitscope.vm import VirtualMachine
 
     link = FakeLink([(b"?", [b"?\rBS001003\r"])])
     scope = Scope(vm=VirtualMachine(Transport(link)))
+    scope._corrections["A"] = corrections_for(unit1_model)["A"]  # a calibrated unit's channel
     scope._corrections["B"] = ChannelCorrection()  # as an unknown model would be
     assert scope.correction("A").is_absolute is True
     assert scope.correction("B").is_absolute is False
@@ -394,7 +397,7 @@ def test_capturing_no_channels_says_so():
         _plain_scope().capture(channels=())
 
 
-def _scope_with_fabricated_capture(monkeypatch, counts=(0, 64, 128, 255)):
+def _scope_with_fabricated_capture(monkeypatch, counts=(0, 64, 128, 255), model=None):
     """Build a Scope whose ``capture()`` runs the real conversion path.
 
     Unlike ``_spying_scope``, the injected ``capture`` returns a fabricated
@@ -410,6 +413,9 @@ def _scope_with_fabricated_capture(monkeypatch, counts=(0, 64, 128, 255)):
         Raw counts every requested channel reports, identically -- so any
         difference between two channels' resulting volts is attributable only
         to their corrections, not to their input.
+    model : DeviceModel, optional
+        Calibrate the scope from this model instead of the unidentified
+        revision's TYPICAL constants (e.g. the ``unit1_model`` fixture).
     """
     from bitscope.capture import CAPTURE_MODES, Capture, CapturePlan, CaptureSet
     from bitscope.transport import FakeLink, Transport
@@ -417,6 +423,11 @@ def _scope_with_fabricated_capture(monkeypatch, counts=(0, 64, 128, 255)):
 
     link = FakeLink([(b"?", [b"?\rBS001003\r"])])
     scope = Scope(vm=VirtualMachine(Transport(link)))
+    if model is not None:
+        from bitscope.calibrate import calibration_for, corrections_for
+
+        scope._calibration = calibration_for(model)
+        scope._corrections = corrections_for(model)
 
     mode = CAPTURE_MODES[2]  # Analog: one byte per sample, so full_scale == 255
     plan = CapturePlan(
@@ -448,7 +459,9 @@ def _scope_with_fabricated_capture(monkeypatch, counts=(0, 64, 128, 255)):
     return scope
 
 
-def test_a_dual_capture_applies_each_channels_correction_independently(monkeypatch):
+def test_a_dual_capture_applies_each_channels_correction_independently(
+    monkeypatch, unit1_model
+):
     """Per-channel ``is_absolute`` and per-channel gain both reach the ``Trace``.
 
     A single device-level flag, or converting only through the shared
@@ -456,7 +469,7 @@ def test_a_dual_capture_applies_each_channels_correction_independently(monkeypat
     """
     from bitscope.calibrate import ChannelCorrection
 
-    scope = _scope_with_fabricated_capture(monkeypatch)
+    scope = _scope_with_fabricated_capture(monkeypatch, model=unit1_model)
     scope._corrections["A"] = ChannelCorrection(gain=2.0, offset_v=0.0, is_absolute=True)
     scope._corrections["B"] = ChannelCorrection(gain=1.0, offset_v=0.0, is_absolute=False)
 

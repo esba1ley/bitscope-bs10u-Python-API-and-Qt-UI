@@ -53,14 +53,21 @@ def test_require_refuses_an_inherited_value():
         model.require("awg_wavetable_size")
 
 
-def test_the_primary_clock_rate_is_measured_not_inherited():
+def test_unit1_primary_clock_rate_is_measured_not_inherited(unit1_model):
     """Settled on the bench against an NTP-traceable reference, 2026-09-20.
 
     It was upstream's BS05 figure until then, and the whole time axis rests on
-    it. See ARCHITECTURE.md, "Primary clock".
+    it. See ARCHITECTURE.md, "Primary clock". The measured value is unit 1's,
+    so it comes from the units file, not from the revision's model.
     """
+    assert unit1_model.require("primary_clock_rate_hz") == pytest.approx(40.0027e6, rel=1e-4)
+
+
+def test_unidentified_unit_is_typical_everywhere():
     model = identify("BS001003")
-    assert model.require("primary_clock_rate_hz") == pytest.approx(40.0027e6, rel=1e-4)
+    for name in sorted(UNIT_CONSTANTS):
+        assert model.constants[name].provenance is Provenance.TYPICAL, name
+    assert model.constants["primary_clock_rate_hz"].value == 40_000_000
 
 
 def test_require_refuses_an_unknown_value():
@@ -134,31 +141,31 @@ def test_provisional_values_are_not_trusted():
         model.require("made_up")
 
 
-def test_the_voltage_scale_is_referred_to_an_external_reference():
+def test_the_voltage_scale_is_referred_to_an_external_reference(unit1_model):
     """It rested on the AWG's own assumed amplitude, which was circular.
 
     Now referred to an Arduino's 3.3 V rail --- good to about 2%, that being
     the rail's tolerance rather than anything this driver can improve. See
     ARCHITECTURE, "Absolute voltage scale".
     """
-    model = identify("BS001003")
+    model = unit1_model
     assert model.require("converter_scale_v") == pytest.approx(18.5108)
     assert model.require("counts_per_volt") == pytest.approx(4533.1)
 
 
-def test_each_channel_carries_its_own_zero():
+def test_each_channel_carries_its_own_zero(unit1_model):
     """Each channel keeps its own measured zero.
 
     One constant stood in for both, and its note recorded two different
     measurements: 22496 on A, 22464 on B.
     """
-    model = identify("BS001003")
+    model = unit1_model
     assert model.require("channel_a_zero_counts") == 22496
     assert model.require("channel_b_zero_counts") == 22464
     assert "zero_volt_counts" not in model.constants
 
 
-def test_each_channel_carries_its_own_gain():
+def test_each_channel_carries_its_own_gain(unit1_model):
     """Each channel keeps its own gain, and they are not equally evidenced.
 
     Channel B's 1.0 is by construction, not by measurement: the regulator
@@ -166,7 +173,7 @@ def test_each_channel_carries_its_own_gain():
     1.00080 came from substitution --- the same source on each channel in
     turn.
     """
-    model = identify("BS001003")
+    model = unit1_model
     assert model.require("channel_a_gain") == pytest.approx(1.00080)
     assert model.require("channel_b_gain") == pytest.approx(1.0)
     assert model.constants["channel_a_gain"].provenance is Provenance.MEASURED

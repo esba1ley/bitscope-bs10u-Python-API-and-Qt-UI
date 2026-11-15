@@ -27,11 +27,21 @@ from bitscope.units import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
+REPO = Path(__file__).parent.parent
 
 
 def test_unit1_constants_are_frozen():
+    """The resolved unit-1 model reproduces every pre-migration constant exactly.
+
+    Compares the model *resolved* from ``bench/units.yaml``, since the revision's
+    own constants are now TYPICAL. ``set(frozen) == UNIT_CONSTANTS`` keeps the
+    fixture complete: a constant added to the unit-level set must be frozen too.
+    """
     frozen = json.loads((FIXTURES / "unit_BSVXIUHK_constants.json").read_text())
-    model = identify("BS001003")
+    assert set(frozen) == UNIT_CONSTANTS
+    model = resolve_model(
+        identify("BS001003"), "BSVXIUHK", load_units(REPO / "bench" / "units.yaml")
+    )
     for name, entry in frozen.items():
         c = model.constants[name]
         value = list(c.value) if isinstance(c.value, tuple) else c.value
@@ -39,7 +49,7 @@ def test_unit1_constants_are_frozen():
             entry["value"],
             entry["provenance"],
             entry["note"],
-        )
+        ), name
 
 
 # --- loading, validation and resolution (bitscope.units) ------------------------
@@ -436,20 +446,6 @@ REPO = Path(__file__).parent.parent
 def _bench_unit1():
     units = load_units(REPO / "bench/units.yaml")
     return resolve_model(identify("BS001003"), "BSVXIUHK", units)
-
-
-def test_bench_units_reproduce_the_frozen_constants():
-    frozen = json.loads((FIXTURES / "unit_BSVXIUHK_constants.json").read_text())
-    resolved = _bench_unit1()
-    assert set(frozen) == set(UNIT_CONSTANTS)
-    for name, entry in frozen.items():
-        c = resolved.constants[name]
-        value = list(c.value) if isinstance(c.value, tuple) else c.value
-        assert (value, c.provenance.value, c.note) == (
-            entry["value"],
-            entry["provenance"],
-            entry["note"],
-        ), name
 
 
 def test_bench_units_carry_evidence():

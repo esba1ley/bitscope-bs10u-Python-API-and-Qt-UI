@@ -12,10 +12,13 @@ import pathlib
 
 import pytest
 
+from bitscope.models import DeviceModel, identify
 from bitscope.transport import FakeLink, Transport
+from bitscope.units import load_units, resolve_model
 from bitscope.vm import VirtualMachine
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+REPO = pathlib.Path(__file__).parent.parent
 
 #: Device node for the hardware tier. Overridden with --port.
 DEFAULT_PORT = "/dev/cu.usbserial-BSVXIUHK"
@@ -44,6 +47,29 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "calibration checks; incompatible with the loopback wiring"
         ),
     )
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_units(request, monkeypatch):
+    """Point ``BITSCOPE_UNITS`` at an empty units file, so no test sees the bench's.
+
+    Hardware tests are exempt: they run against the real unit and select the
+    real file themselves.
+    """
+    if request.node.get_closest_marker("hardware"):
+        return
+    monkeypatch.setenv("BITSCOPE_UNITS", str(FIXTURES / "units" / "none.yaml"))
+
+
+@pytest.fixture
+def unit1_model() -> DeviceModel:
+    """Return unit 1 (``BSVXIUHK``) resolved from ``bench/units.yaml``.
+
+    Reads the file by explicit path, not through the environment, so it is
+    unaffected by the hermetic fixture.
+    """
+    units = load_units(REPO / "bench" / "units.yaml")
+    return resolve_model(identify("BS001003"), "BSVXIUHK", units)
 
 
 class FrozenClock:

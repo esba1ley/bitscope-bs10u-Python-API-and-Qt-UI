@@ -244,6 +244,7 @@ def _bs001003() -> DeviceModel:
     derived = Provenance.DERIVED
     inherited = Provenance.INHERITED
     unknown = Provenance.UNKNOWN
+    typical = Provenance.TYPICAL
 
     power_on = "power-on register snapshot, tests/fixtures/power_on_registers.txt"
 
@@ -279,19 +280,18 @@ def _bs001003() -> DeviceModel:
             "pll_prescale_n": Constant(3, measured, f"PrimaryClockN, {power_on}"),
             "pll_multiplier_m": Constant(40, measured, f"PrimaryClockM, {power_on}"),
             "primary_clock_rate_hz": Constant(
-                40_002_700,
-                measured,
-                "measured 2026-09-20 against a 10 kHz square wave from an Arduino "
-                "crystal, itself transferred from the host's NTP-disciplined clock. "
-                "+67 ppm from the 40 MHz inherited from upstream, which it confirms "
-                "rather than overturns; combined uncertainty ~25 ppm (+/- 1000 Hz), "
-                "dominated by the reference crystal's thermal drift. Rounded to the "
-                "hundred: the measurement does not support more figures. See "
-                "ARCHITECTURE.md, 'Primary clock'",
+                40_000_000,
+                typical,
+                "nominal, not measured: the vendor documents the master clock as "
+                "'nominally 40 MHz' (reference/bitscope-vm-docs/"
+                "the-bitscope-virtual-machine.txt:513) and rates the timebase at "
+                "100 ppm (timebase_tolerance_ppm). BSVXIUHK's own measured value "
+                "lives in bench/units.yaml",
             ),
             "channel_a_gain": Constant(
                 1.00080,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "channel A's gain relative to the shared converter scale, by "
                 "substitution 2026-09-20: the same 3.3 V regulator on each "
                 "channel in turn, 40 s apart against a rail drifting ~0.25 mV "
@@ -300,7 +300,8 @@ def _bs001003() -> DeviceModel:
             ),
             "channel_b_gain": Constant(
                 1.0,
-                derived,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "1.0 **by construction, not by measurement**: the regulator "
                 "anchor was taken on channel B, so the shared converter scale "
                 "is already B's and its correction is definitionally identity. "
@@ -309,18 +310,21 @@ def _bs001003() -> DeviceModel:
             ),
             "channel_a_zero_counts": Constant(
                 22496,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "channel A tied to its adjacent ground pin",
             ),
             "channel_b_zero_counts": Constant(
                 22464,
-                derived,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "inferred from a sine minimum, **not** a grounded input. "
                 "Re-measure in the next bench pass",
             ),
             "channel_a_offset_v": Constant(
                 -0.0049,
-                derived,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "from channel_a_zero_counts: a grounded channel A read "
                 "+0.0049 V, so the correction removes it. Taken at a different "
                 "moment and calibration state from the gains, against a "
@@ -328,20 +332,23 @@ def _bs001003() -> DeviceModel:
             ),
             "channel_b_offset_v": Constant(
                 0.0063,
-                derived,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "from channel_b_zero_counts: a grounded channel B read "
                 "-0.0063 V. Same caveat as channel_a_offset_v",
             ),
             "counts_per_volt": Constant(
                 4533.1,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "a reciprocal, so it scales as 1/k where the volts-valued constants "
                 "scale as k -- multiplying it would double the error rather than "
                 "correct it. Same reference and uncertainty as converter_scale_v",
             ),
             "converter_window_v": Constant(
                 (-4.9556, 9.5007),
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "derived from the retired zero_volt_counts (22490) and "
                 "counts_per_volt, and **not recomputed** when that constant was "
                 "split per channel on 2026-09-21 -- the per-channel zeros, 22496 "
@@ -351,7 +358,8 @@ def _bs001003() -> DeviceModel:
             ),
             "converter_scale_v": Constant(
                 18.5108,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "volts per unit of ConverterLo/ConverterHi, and the anchor every other "
                 "voltage constant is referred to. Both registers were swept and found "
                 "to share this slope within 0.39% with cross-coupling below 0.2%; that "
@@ -368,14 +376,16 @@ def _bs001003() -> DeviceModel:
             ),
             "converter_offset_v": Constant(
                 -7.6186,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "volts at a converter register value of zero; the two registers agree "
                 "within 0.26%. Moves with converter_scale_v or the window mapping stops "
                 "agreeing with itself. Same reference and uncertainty",
             ),
             "converter_lo_min": Constant(
                 0.1292,
-                derived,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "where the fitted line meets the measured floor of -5.22 V, so the "
                 "model stays continuous. The real transition is a smooth knee, not a "
                 "step: the bottom is fully pinned below about 0.08 and approaches the "
@@ -385,14 +395,16 @@ def _bs001003() -> DeviceModel:
             ),
             "converter_hi_max": Constant(
                 0.95,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "highest ConverterHi exercised without trouble. Upstream clamps a BS05 "
                 "at 0.88, so the BS10 usable range extends further -- though 0.95 is "
                 "the highest tried, not a demonstrated limit",
             ),
             "converter_bottom_limit_v": Constant(
                 -5.2259,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "window bottom once ConverterLo is clamped. Same reference and "
                 "uncertainty as converter_scale_v",
             ),
