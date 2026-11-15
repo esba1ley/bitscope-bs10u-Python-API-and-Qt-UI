@@ -19,8 +19,10 @@ allowed to trust.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
+from types import MappingProxyType
 from typing import Any
 
 
@@ -53,12 +55,66 @@ class Provenance(Enum):
     **not** trusted: the assumption it rests on is named in the note.
     """
 
+    TYPICAL = "typical"
+    """Representative of the model, not established on this unit.
+
+    A vendor nominal, or another unit's measurement. Lets an uncalibrated unit
+    convert counts to volts and ticks to seconds while saying plainly that
+    nothing about *it* has been measured. Not trusted.
+    """
+
     UNKNOWN = "unknown"
     """Not yet established. The value is ``None``."""
 
 
 #: Provenances whose values may be relied upon for this specific unit.
 TRUSTED = frozenset({Provenance.MEASURED, Provenance.DERIVED, Provenance.DOCUMENTED})
+
+
+#: The constants that differ from one physical unit to the next.
+UNIT_CONSTANTS = frozenset(
+    {
+        "primary_clock_rate_hz",
+        "converter_scale_v",
+        "converter_offset_v",
+        "converter_lo_min",
+        "converter_hi_max",
+        "converter_bottom_limit_v",
+        "counts_per_volt",
+        "converter_window_v",
+        "channel_a_gain",
+        "channel_b_gain",
+        "channel_a_offset_v",
+        "channel_b_offset_v",
+        "channel_a_zero_counts",
+        "channel_b_zero_counts",
+    }
+)
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """Structured evidence behind a constant that came from a units file.
+
+    Parameters
+    ----------
+    date : str or None, optional
+        When the measurement was made.
+    uncertainty : Any, optional
+        The stated uncertainty, in whatever form the source gives it.
+    reference : str or None, optional
+        The external reference the measurement was made against.
+    method : str or None, optional
+        How it was measured.
+    source : str or None, optional
+        Where the full record lives, e.g. a path under ``bench/evidence/``.
+    """
+
+    date: str | None = None
+    uncertainty: Any = None
+    reference: str | None = None
+    method: str | None = None
+    source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,11 +130,14 @@ class Constant:
         How the value was established.
     note : str, optional
         Evidence, inference, or the reason it is still unknown.
+    evidence : Evidence or None, optional
+        Structured evidence, present only for constants read from a units file.
     """
 
     value: Any
     provenance: Provenance
     note: str = ""
+    evidence: Evidence | None = None
 
     @property
     def trusted(self) -> bool:
@@ -100,13 +159,27 @@ class DeviceModel:
         The revision string the device reports, e.g. ``'BS001003'``.
     name : str
         Human-readable model name.
-    constants : dict of str to Constant
-        Named constants with their provenance.
+    constants : mapping of str to Constant
+        Named constants with their provenance. Frozen into a read-only
+        mapping on construction.
+    serial : str or None, optional
+        The unit's serial number, when known.
+    units_source : str or None, optional
+        ``"<path>#<serial>"`` when a units-file entry was applied.
+    label : str or None, optional
+        A human-readable name for the unit.
     """
 
     revision: str
     name: str
-    constants: dict[str, Constant]
+    constants: Mapping[str, Constant]
+    serial: str | None = None
+    units_source: str | None = None
+    label: str | None = None
+
+    def __post_init__(self) -> None:
+        """Freeze ``constants`` into a read-only mapping."""
+        object.__setattr__(self, "constants", MappingProxyType(dict(self.constants)))
 
     def __getitem__(self, key: str) -> Any:
         """Return a constant's value, without regard to provenance."""
@@ -147,7 +220,11 @@ class DeviceModel:
     def summary(self) -> str:
         """Render a table of constants, values and provenance."""
         width = max(len(k) for k in self.constants) if self.constants else 0
-        lines = [f"{self.name} ({self.revision})", ""]
+        lines = [
+            f"{self.name} ({self.revision})",
+            f"serial: {self.serial or 'unknown'} ({self.units_source or 'no units entry'})",
+            "",
+        ]
         for key in sorted(self.constants):
             entry = self.constants[key]
             mark = " " if entry.trusted else "?"
@@ -179,7 +256,21 @@ def _bs001003() -> DeviceModel:
             "analog_channels": Constant(2, documented, "vendor product page"),
             "logic_channels": Constant(8, documented, "vendor product page"),
             "analog_bandwidth_hz": Constant(100e6, documented, "vendor product page"),
-            "max_sample_rate_sa_per_s": Constant(40e6, documented, "vendor product page"),
+            "max_logic_sample_rate_sa_per_s": Constant(
+                40e6, documented, "vendor product page (archived 2025-02-01)"
+            ),
+            "max_analog_sample_rate_sa_per_s": Constant(
+                20e6,
+                documented,
+                "Data Dynamics BS10 specification sheet "
+                "(reference/BS10_Specifications_PS4SV_datadynamics.html)",
+            ),
+            "timebase_tolerance_ppm": Constant(
+                100,
+                documented,
+                "Data Dynamics BS10 specification sheet "
+                "(reference/BS10_Specifications_PS4SV_datadynamics.html)",
+            ),
             "capture_buffer_bytes": Constant(
                 12288,
                 documented,

@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from bitscope.models import MODELS, Constant, DeviceModel, Provenance, identify
+from bitscope.models import (
+    MODELS,
+    UNIT_CONSTANTS,
+    Constant,
+    DeviceModel,
+    Evidence,
+    Provenance,
+    identify,
+)
 
 
 def test_this_unit_is_known():
@@ -170,3 +178,41 @@ def test_provisional_is_distinct_from_derived():
     assert Provenance.PROVISIONAL is not Provenance.DERIVED
     assert Constant(1, Provenance.DERIVED).trusted
     assert not Constant(1, Provenance.PROVISIONAL).trusted
+
+
+def test_typical_is_not_trusted():
+    assert not Constant(1, Provenance.TYPICAL).trusted
+
+
+def test_evidence_is_frozen_and_optional():
+    entry = Constant(1, Provenance.MEASURED, evidence=Evidence(date="2026-09-20", method="m"))
+    assert entry.evidence.method == "m"
+    assert Constant(1, Provenance.MEASURED).evidence is None
+    with pytest.raises(AttributeError):
+        entry.evidence.date = "x"
+
+
+def test_model_constants_cannot_be_mutated():
+    with pytest.raises(TypeError):
+        identify("BS001003").constants["x"] = Constant(1, Provenance.MEASURED)
+
+
+def test_unit_constants_are_all_present():
+    assert set(identify("BS001003").constants) >= UNIT_CONSTANTS
+    assert len(UNIT_CONSTANTS) == 14
+
+
+def test_sample_rates_are_split():
+    model = identify("BS001003")
+    assert model["max_logic_sample_rate_sa_per_s"] == 40e6
+    assert model["max_analog_sample_rate_sa_per_s"] == 20e6
+    assert model.constants["max_logic_sample_rate_sa_per_s"].provenance is Provenance.DOCUMENTED
+    assert model["timebase_tolerance_ppm"] == 100
+    assert "max_sample_rate_sa_per_s" not in model.constants
+
+
+def test_summary_names_the_serial():
+    model = DeviceModel("R", "N", {}, serial="X", units_source="f#X")
+    assert "X" in model.summary()
+    assert "f#X" in model.summary()
+    assert "unknown" in DeviceModel("R", "N", {}).summary()

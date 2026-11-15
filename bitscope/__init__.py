@@ -68,7 +68,15 @@ from bitscope.generator import (
     tone_sum_table,
     triangle_table,
 )
-from bitscope.models import MODELS, Constant, DeviceModel, Provenance, identify
+from bitscope.models import (
+    MODELS,
+    UNIT_CONSTANTS,
+    Constant,
+    DeviceModel,
+    Evidence,
+    Provenance,
+    identify,
+)
 from bitscope.registers import REGISTERS, Register, register
 from bitscope.scope import NoDeviceError, Scope, Trace, TraceSet
 from bitscope.transport import FakeLink, Link, RecordingLink, SerialLink, Transport
@@ -81,6 +89,7 @@ __all__ = [
     "FULL_SCALE_COUNTS",
     "MODELS",
     "REGISTERS",
+    "UNIT_CONSTANTS",
     "WINDOWS",
     "BitScopeError",
     "BufferMode",
@@ -96,6 +105,7 @@ __all__ = [
     "DeviceModel",
     "DumpMode",
     "EchoMismatchError",
+    "Evidence",
     "FakeLink",
     "KitchenSinkA",
     "KitchenSinkB",
