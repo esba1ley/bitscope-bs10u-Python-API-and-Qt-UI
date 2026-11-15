@@ -79,7 +79,7 @@ from bitscope.models import (
     identify,
 )
 from bitscope.registers import REGISTERS, Register, register
-from bitscope.scope import NoDeviceError, Scope, Trace, TraceSet
+from bitscope.scope import AmbiguousDeviceError, NoDeviceError, Scope, Trace, TraceSet
 from bitscope.transport import FakeLink, Link, RecordingLink, SerialLink, Transport
 from bitscope.units import default_units_path, load_units, resolve_model
 from bitscope.vm import VirtualMachine, encode_read, encode_writes
@@ -93,6 +93,7 @@ __all__ = [
     "REGISTERS",
     "UNIT_CONSTANTS",
     "WINDOWS",
+    "AmbiguousDeviceError",
     "BitScopeError",
     "BufferMode",
     "CalibrationError",

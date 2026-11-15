@@ -53,19 +53,6 @@ class FakeCalibration:
     is_absolute = True
 
 
-class FakeConstant:
-    """Just the attribute InstrumentInfo reads."""
-
-    trusted = False
-
-
-class FakeModel:
-    """Just the mapping InstrumentInfo reads."""
-
-    def __init__(self):
-        self.constants = {"primary_clock_rate_hz": FakeConstant()}
-
-
 class FakeScope:
     """Records the thread it was built and used on, and how it was called."""
 
@@ -74,7 +61,7 @@ class FakeScope:
     #: The device-level answer, which is what the worker must report. It
     #: disagrees with ``calibration.is_absolute`` on purpose; see there.
     volts_are_absolute = False
-    model = FakeModel()
+    seconds_are_absolute = False
 
     def __init__(self, failures=0, channels=("A",), triggered=True):
         self.built_on = threading.get_ident()

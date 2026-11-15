@@ -8,14 +8,28 @@ hardware tier is opt-in via ``-m hardware``.
 from __future__ import annotations
 
 import ast
+import itertools
+import math
 import pathlib
+from typing import TYPE_CHECKING
 
 import pytest
 
+from bitscope.capture import (
+    DumpMode,
+    KitchenSinkA,
+    KitchenSinkB,
+    SpockOption,
+    TraceStatus,
+    plan_capture,
+)
 from bitscope.models import DeviceModel, identify
 from bitscope.transport import FakeLink, Transport
 from bitscope.units import load_units, resolve_model
-from bitscope.vm import VirtualMachine
+from bitscope.vm import VirtualMachine, encode_writes
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 REPO = pathlib.Path(__file__).parent.parent
@@ -147,6 +161,174 @@ def vm_from_script(script, **kwargs) -> tuple[VirtualMachine, FakeLink]:
     link = FakeLink(script)
     transport = Transport(link, reset_settle=0.1, **kwargs)
     return VirtualMachine(transport), link
+
+
+def script_capture(
+    *,
+    revision: str | None = "BS001003",
+    samples: Sequence[int],
+    model: DeviceModel | None = None,
+    channels: Sequence[str] = ("A",),
+    period_s: float = 1e-3,
+    nsamples: int = 1000,
+    trigger: str | None = None,
+    trigger_level: float = 0.5,
+    trigger_falling: bool = False,
+    trigger_position: float = 0.25,
+    timeout_s: float | None = None,
+    converter_lo: float | None = None,
+    converter_hi: float | None = None,
+    awg_running: bool = False,
+    analog_filter: bool = True,
+    cause: TraceStatus = TraceStatus.Done,
+    timestamp: int = 0,
+) -> list[tuple[bytes, list[bytes]]]:
+    """Build a :class:`FakeLink` script for one complete capture exchange.
+
+    Replays, register for register, what ``bitscope.capture._capture_once``
+    sends: the configuration batch compiled by
+    :func:`~bitscope.vm.encode_writes` with ``>UD`` folded in, the trace status
+    and buffer address replies, then per channel the dump-register batch with
+    ``>`` and the binary ``A`` dump. Keyword arguments after ``model`` are
+    those of :func:`bitscope.capture.capture`, so a dict of the arguments a
+    ``Scope`` passed to it can be splatted straight in.
+
+    The register sequence is a **copy**, not a call into the code under test:
+    a change to ``_capture_once``'s writes makes a script built here stop
+    matching, which is the point.
+
+    Parameters
+    ----------
+    revision : str or None
+        Prepend the ``?`` identification step answering with this revision, as
+        constructing a ``Scope`` issues it. ``None`` omits it --- for a second
+        capture on the same link, since the virtual machine caches its model.
+    samples : sequence of int
+        Raw counts each channel's dump returns, cycled to fill the dump. Values
+        are taken modulo the sample width (one byte in the fast modes, two in
+        the macro modes, which are offset-binary here as on the wire).
+    model : DeviceModel, optional
+        The model the capture will be planned against --- its clock decides the
+        timebase registers. Defaults to ``identify(revision)``.
+    cause : TraceStatus
+        Why the trace stopped. Must not be ``Wait``.
+    timestamp : int
+        Device timestamp reported with the status.
+
+    Returns
+    -------
+    list of tuple
+        ``(expected_write, response_chunks)`` steps.
+
+    Notes
+    -----
+    A dual-channel capture entered from a single-channel one is taken twice
+    (JOURNAL C-13); script that by appending a second exchange built with
+    ``revision=None``.
+    """
+    if cause is TraceStatus.Wait:
+        raise ValueError("the final status of a trace cannot be Wait")
+    if model is None:
+        model = identify(revision or "BS001003")
+    requested = sorted(c.upper() for c in channels)
+    trigger_channel = (trigger or requested[0]).upper()
+    plan = plan_capture(
+        model,
+        period_s=period_s,
+        nsamples=nsamples,
+        analog_channels=len(requested),
+        trigger_position=trigger_position,
+    )
+    if converter_lo is None:
+        converter_lo = model.get("converter_lo_power_on", 0.0757598876953125)
+    if converter_hi is None:
+        converter_hi = model.get("converter_hi_power_on", 0.924224853515625)
+    if trigger_channel == "A":
+        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceA
+        trigger_logic = 0x80
+        kitchen_a = KitchenSinkA.ChannelAComparatorEnable
+    else:
+        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceB
+        trigger_logic = 0x40
+        kitchen_a = KitchenSinkA.ChannelBComparatorEnable
+    if trigger_falling:
+        spock |= SpockOption.TriggerInvert
+    kitchen_b = KitchenSinkB.AnalogFilterEnable if analog_filter else 0
+    if awg_running:
+        kitchen_b |= KitchenSinkB.WaveformGeneratorEnable
+    timeout_ticks = 0
+    if timeout_s is not None:
+        clock_rate = model.get("primary_clock_rate_hz")
+        tail_samples = plan.trigger_intro + plan.trigger_outro + plan.trace_outro + 2
+        tail_s = tail_samples * plan.clock_ticks * plan.clock_scale / clock_rate
+        timeout_ticks = math.ceil((tail_s + timeout_s) / (256 / clock_rate))
+
+    script: list[tuple[bytes, list[bytes]]] = []
+    if revision is not None:
+        script.append((b"?", [b"?\r" + revision.encode("ascii") + b"\r"]))
+    configure = (
+        encode_writes(
+            {
+                "TraceMode": plan.mode.trace_mode,
+                "BufferMode": plan.mode.buffer_mode,
+                "SampleAddress": 0,
+                "ClockTicks": plan.clock_ticks,
+                "ClockScale": plan.clock_scale,
+                "TriggerLevel": trigger_level,
+                "TriggerLogic": trigger_logic,
+                "TriggerMask": 0xFF ^ trigger_logic,
+                "TraceIntro": plan.trace_intro,
+                "TraceOutro": plan.trace_outro,
+                "TraceDelay": 0,
+                "Timeout": timeout_ticks,
+                "TriggerIntro": plan.trigger_intro // 2,
+                "TriggerOutro": plan.trigger_outro // 2,
+                "Prelude": 0,
+                "SpockOption": spock,
+                "ConverterLo": converter_lo,
+                "ConverterHi": converter_hi,
+                "KitchenSinkA": kitchen_a,
+                "KitchenSinkB": kitchen_b,
+                "AnalogEnable": sum(1 << (ord(c) - ord("A")) for c in requested),
+                "DigitalEnable": 0x00,
+            }
+        )
+        + b">UD"
+    )
+    # The buffer address the trace ends at; one record past zero keeps the dump's
+    # start address at zero. Dual captures align it down to even, as the driver does.
+    address = plan.nsamples
+    status = f"{int(cause):x}\r{timestamp:x}\r{address:x}\r".encode("ascii")
+    script.append((configure, [configure, status]))
+
+    width = plan.mode.sample_width
+    buffer_width = model.get("capture_buffer_bytes") // width
+    per_channel = plan.nsamples // len(requested)
+    aligned = address - address % 2 if len(requested) == 2 else address
+    counts = list(itertools.islice(itertools.cycle(samples), per_channel))
+    if width == 1:
+        data = bytes(c & 0xFF for c in counts)
+    else:
+        # decode_samples reads big-endian signed and adds 32768.
+        data = b"".join(((c - 32768) & 0xFFFF).to_bytes(2, "big") for c in counts)
+    for dump_channel in range(len(requested)):
+        dump = (
+            encode_writes(
+                {
+                    "SampleAddress": (aligned - plan.nsamples) % buffer_width,
+                    "DumpMode": DumpMode.Native if width == 2 else DumpMode.Raw,
+                    "DumpChan": dump_channel,
+                    "DumpCount": per_channel,
+                    "DumpRepeat": 1,
+                    "DumpSend": 1,
+                    "DumpSkip": 0,
+                }
+            )
+            + b">"
+        )
+        script.append((dump, [dump]))
+        script.append((b"A", [b"A", data]))
+    return script
 
 
 @pytest.fixture

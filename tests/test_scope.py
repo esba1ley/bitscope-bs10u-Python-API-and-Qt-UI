@@ -110,9 +110,195 @@ def test_a_set_reports_its_channels():
 
 
 def test_no_device_raises_a_helpful_error(monkeypatch):
-    monkeypatch.setattr("bitscope.scope.SerialLink.discover", staticmethod(list))
+    monkeypatch.setattr("bitscope.scope.SerialLink.ports", staticmethod(list))
     with pytest.raises(NoDeviceError, match=r"/dev/cu\.usbserial"):
         Scope()
+
+
+def _bitscope_port(serial):
+    from bitscope.transport import PortInfo
+
+    return PortInfo(
+        device=f"/dev/cu.usbserial-{serial}",
+        serial_number=serial,
+        manufacturer="METACHIP",
+        product=None,
+        description=None,
+    )
+
+
+class _OpenedError(Exception):
+    """Raised by the stand-in SerialLink to report which port Scope opened."""
+
+    def __init__(self, port):
+        super().__init__(port)
+        self.port = port
+
+
+def _rig(monkeypatch, *serials):
+    """Present ``serials`` as attached BitScopes; opening one raises _OpenedError."""
+
+    class StandInLink:
+        @staticmethod
+        def ports():
+            return [_bitscope_port(serial) for serial in serials]
+
+        def __init__(self, port):
+            raise _OpenedError(port)
+
+    monkeypatch.setattr("bitscope.scope.SerialLink", StandInLink)
+
+
+def test_two_bitscopes_and_no_choice_is_refused_rather_than_guessed(monkeypatch):
+    from bitscope import AmbiguousDeviceError
+
+    _rig(monkeypatch, "U1", "U2")
+    with pytest.raises(AmbiguousDeviceError) as err:
+        Scope()
+    message = str(err.value)
+    assert "/dev/cu.usbserial-U1 (U1)" in message
+    assert "/dev/cu.usbserial-U2 (U2)" in message
+    # Existing ``except NoDeviceError`` handlers still catch it.
+    assert isinstance(err.value, NoDeviceError)
+
+
+def test_a_serial_selects_its_port(monkeypatch):
+    _rig(monkeypatch, "U1", "U2")
+    with pytest.raises(_OpenedError) as opened:
+        Scope(serial="U2")
+    assert opened.value.port == "/dev/cu.usbserial-U2"
+
+
+def test_a_lone_bitscope_needs_no_choice(monkeypatch):
+    _rig(monkeypatch, "U1")
+    with pytest.raises(_OpenedError) as opened:
+        Scope()
+    assert opened.value.port == "/dev/cu.usbserial-U1"
+
+
+def test_a_missing_serial_names_the_serials_found(monkeypatch):
+    _rig(monkeypatch, "U1", "U2")
+    with pytest.raises(NoDeviceError, match=r"U9.*U1.*U2"):
+        Scope(serial="U9")
+
+
+def test_a_missing_serial_with_nothing_attached_says_so(monkeypatch):
+    _rig(monkeypatch)
+    with pytest.raises(NoDeviceError, match=r"U9.*no BitScope"):
+        Scope(serial="U9")
+
+
+def test_the_links_serial_reaches_the_scope():
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])], serial_number="U1")
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    assert scope.serial == "U1"
+    # No units entry for U1, so the serial is the best name there is.
+    assert scope.unit_label == "U1"
+    assert repr(scope) == "<Scope BS001003 \u00b7 U1 on <injected>>"
+
+
+def test_a_scope_with_no_serial_is_unidentified():
+    scope = _plain_scope()
+    assert scope.serial is None
+    assert scope.unit_label == "unidentified"
+    assert repr(scope) == "<Scope BS001003 \u00b7 unidentified on <injected>>"
+
+
+def _units_file(tmp_path, serial, clock_hz=40_004_000):
+    path = tmp_path / "units.yaml"
+    path.write_text(
+        "schema: bitscope-units/1\n"
+        "units:\n"
+        f"  {serial}:\n"
+        "    revision: BS001003\n"
+        "    label: unit 9\n"
+        "    constants:\n"
+        "      primary_clock_rate_hz:\n"
+        f"        value: {clock_hz}\n"
+        "        provenance: measured\n"
+        "        method: a test\n"
+        "        date: 2026-11-15\n"
+        "        reference: a test reference\n"
+        "        uncertainty: 1000\n"
+    )
+    return path
+
+
+def test_a_labelled_unit_reports_itself(tmp_path):
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])], serial_number="U9")
+    vm = VirtualMachine(Transport(link), units_path=_units_file(tmp_path, "U9"))
+    scope = Scope("/dev/cu.usbserial-U9", vm=vm)
+    assert scope.unit_label == "unit 9"
+    assert repr(scope) == "<Scope BS001003 \u00b7 U9 (unit 9) on /dev/cu.usbserial-U9>"
+
+
+def test_an_unknown_serial_is_absolute_on_neither_axis(tmp_path):
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])], serial_number="UNLISTED")
+    vm = VirtualMachine(Transport(link), units_path=_units_file(tmp_path, "U9"))
+    scope = Scope(vm=vm)
+    assert scope.serial == "UNLISTED"
+    assert scope.volts_are_absolute is False
+    assert scope.seconds_are_absolute is False
+
+
+def test_a_capture_uses_the_units_clock(tmp_path, monkeypatch):
+    """End to end: the units file's clock reaches a real capture's time axis.
+
+    Nothing is monkeypatched in the capture itself; the exchange is scripted
+    byte for byte. Only the register values the scope chooses for the window
+    and trigger are taken from a first, spied call, because they are not what
+    this test is about.
+    """
+    from bitscope.capture import plan_capture
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+    from tests.conftest import script_capture
+
+    clock_hz = 40_004_000
+    units_path = _units_file(tmp_path, "U9", clock_hz)
+
+    def scope_over(script):
+        link = FakeLink(script, serial_number="U9")
+        return Scope(vm=VirtualMachine(Transport(link), units_path=units_path)), link
+
+    spied, _ = scope_over([(b"?", [b"?\rBS001003\r"])])
+    seen: dict = {}
+
+    def spy(_vm, **kwargs):
+        seen.update(kwargs)
+        raise _CaptureReachedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr("bitscope.scope.capture", spy)
+        with pytest.raises(_CaptureReachedError):
+            spied.capture()
+    model = spied.model
+    assert model.get("primary_clock_rate_hz") == clock_hz
+
+    scope, link = scope_over(script_capture(samples=[30_000, 35_000], model=model, **seen))
+    trace = scope.capture()["A"]
+    assert link.exhausted
+
+    plan = plan_capture(model, period_s=seen["period_s"], nsamples=seen["nsamples"])
+    expected_hz = clock_hz / (plan.clock_ticks * plan.clock_scale)
+    assert trace.sample_rate_hz == pytest.approx(expected_hz, rel=1e-12)
+    # 100 ppm from the 40 MHz fallback, far beyond the tolerance above.
+    assert trace.sample_rate_hz != pytest.approx(
+        40_000_000 / (plan.clock_ticks * plan.clock_scale), rel=1e-6
+    )
+    post = trace.seconds[trace.trigger_index :]
+    assert np.diff(post) == pytest.approx(1 / expected_hz, rel=1e-9)
+    assert trace.seconds_are_absolute is True
+    assert scope.seconds_are_absolute is True
 
 
 def test_a_virtual_machine_can_be_injected():
@@ -313,11 +499,15 @@ def test_a_split_trace_spans_only_the_post_trigger_part():
 
 
 def test_a_scope_exposes_a_correction_per_channel():
+    """Unit 1's own gains reach the scope through its serial and the bench file."""
     from bitscope.transport import FakeLink, Transport
     from bitscope.vm import VirtualMachine
+    from tests.conftest import REPO
 
-    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
-    scope = Scope(vm=VirtualMachine(Transport(link)))
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])], serial_number="BSVXIUHK")
+    vm = VirtualMachine(Transport(link), units_path=REPO / "bench" / "units.yaml")
+    scope = Scope(vm=vm)
+    assert scope.correction("A").is_absolute is True
     assert scope.correction("A").gain == pytest.approx(1.00080)
     assert scope.correction("B").gain == pytest.approx(1.0)
     assert scope.correction("a").gain == scope.correction("A").gain

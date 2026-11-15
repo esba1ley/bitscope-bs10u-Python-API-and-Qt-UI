@@ -325,9 +325,7 @@ class AcquisitionWorker(QObject):
                 port=self._scope.port,
                 widest_window_v=self._scope.widest_window_v,
                 volts_are_absolute=self._scope.volts_are_absolute,
-                seconds_are_absolute=self._scope.model.constants[
-                    "primary_clock_rate_hz"
-                ].trusted,
+                seconds_are_absolute=self._scope.seconds_are_absolute,
             )
         )
 
