@@ -140,7 +140,7 @@ class SerialLink:
             for p in list_ports.comports():
                 if os.path.realpath(p.device) == want:
                     return p.serial_number
-        except Exception:  # noqa: BLE001
+        except Exception:
             # Deliberately broad: the serial is optional metadata, and pyserial's
             # enumeration can raise nearly anything (e.g. TypeError when a Linux
             # sysfs attribute vanishes mid-scan). It must never stop a port opening.
