@@ -27,6 +27,17 @@ repository at `bench/units.yaml` and selected with the environment variable.
 reports both flags `False`. The calibration spike writes the file rather than
 printing lines to paste. Detailed design is Phase 8's spec.
 
+**Amendment (2026-11-14), the same day.** The library is **ruamel.yaml**
+(`>=0.18`, `YAML(typ="rt")` only), not PyYAML as first written below. The file
+is curated by hand and edited by the calibration spike, and PyYAML's dump drops
+every comment on a rewrite; ruamel.yaml round-trips them, and rejects duplicate
+keys by default (`DuplicateKeyError`), which PyYAML silently resolves to the
+last value. The loader converts its `CommentedMap`/`ScalarFloat` results to
+plain types before building constants, so no ruamel type reaches
+`DeviceModel`. Comments are welcome in the file, but evidence the driver
+checks still belongs in fields. Verified on 0.18.14 and 0.19.1, the versions in
+the three test environments.
+
 **Consequences:** PyYAML becomes a dependency. Evidence that today lives in
 free-text notes gains structured fields, and stays in git. A user without a
 units file --- including the bench owner without the variable set --- sees
