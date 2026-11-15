@@ -269,6 +269,21 @@ curl -s 'http://web.archive.org/cdx/search/cdx?url=bitscope.com/download/files/&
 - **BitScope, "The BitScope Virtual Machine"**, <https://docs.bitscope.com/LYK5QKSL/>
   --- the vendor's own protocol documentation, archived at
   `reference/bitscope-vm-docs/` (retrieved 2026-09-13; CC BY-NC-ND 4.0)
+- **BitScope, "BitScope Circuit Design"**,
+  <https://web.archive.org/web/20250113122132/http://bitscope.com/design/hardware/>
+  --- schematics (`Bs11-1..5.PDF`) and walkthrough of **the original BitScope**
+  (BS300 era: RS-232 serial link, discrete logic analyzer), by the page's own
+  statement. Not the BS10U's circuit, which is a dsPIC33 with an FT245RL and an
+  ADC1173 (`.claude/ARCHITECTURE.md`, "The board"); family lineage only. Cited,
+  not archived. The POD-interface sub-page (`?p=pod`) failed to load
+  2026-11-14.
+- **Data Dynamics (Japan), "BS10 Specifications (PS4SV)"**,
+  <https://www.datadynamics.co.jp/Bitscope/images/BS10Specifications.htm> ---
+  a distributor's page, itself saved from a published Google Sheet; undated.
+  Archived at `reference/BS10_Specifications_PS4SV_datadynamics.html`
+  (retrieved 2026-11-14; SHA-256 `ea637577…0131a2`; no licence stated). A
+  secondary source: its figures are `DOCUMENTED`, and the ones used are in
+  `.claude/ARCHITECTURE.md` under "Electrical ratings, documented".
 - sigrok — [BitScope BS10](https://sigrok.org/wiki/BitScope_BS10),
   [BS10/Info (USB descriptors)](https://www.sigrok.org/wiki/BitScope_BS10/Info)
 - [jonathanhogg/scopething](https://github.com/jonathanhogg/scopething)

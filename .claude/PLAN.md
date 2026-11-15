@@ -6,6 +6,8 @@ criteria hold.
 
 Scope of v1.0 is **analog capture only** (D-0009). Logic capture, the waveform
 generator as a first-class feature, clock generation and streaming are v1.1+.
+v1.1 work (Phases 8--11) proceeds on branches while v1.0 stays untagged
+(D-0009 amendment, D-0027).
 
 ---
 
@@ -367,15 +369,23 @@ lost to the generator.
 
 Not scheduled. In rough order of expected value:
 
-- **Logic capture** (8 channels) — the distinctive capability of this instrument;
-  adds trace modes and a second decode path.
+- ~~**Logic capture** (8 channels) — the distinctive capability of this instrument;
+  adds trace modes and a second decode path.~~ Scheduled as Phase 9 (D-0027).
 - **Waveform generator** as a first-class feature rather than a calibration aid.
-- **GPI / GPO and the 3.3 V rail.** These have no obvious representation in
+- ~~**GPI / GPO and the 3.3 V rail.** These have no obvious representation in
   `bitlib.h`. They may hang off `LogicControl` or the `Map0..Map7` peripheral
-  pin-select registers. Genuinely unknown — needs investigation, not assumption.
+  pin-select registers. Genuinely unknown — needs investigation, not assumption.~~
+  Scheduled as Phase 10.
 - **`STREAM` mode**, pending a throughput measurement that may or may not
   justify a native inner loop.
 - **sigrok / PulseView** driver or bridge, once the protocol layer is proven.
+  *Partly met by Phase 9's VCD export (D-0028); a live driver remains here.*
+- **A `bitscope-calibrate` command**, promoting `spike/calibrate_absolute.py`
+  once Phase 8 makes it write the units file --- anyone with a unit needs it.
+- **The 12-bit path on D0..D3.** The pin map offers `ANALG` on D0..D3 only, and
+  the distributor's spec says resolution is "8/12 bits (switchable)": a slow,
+  high-resolution input the driver does not know exists. Unexplored.
+- **A GUI logic view**, once Phase 9's driver API exists (D-0027).
 
 ---
 
@@ -398,8 +408,8 @@ visible rather than rewritten away --- the M5 row and outcome below are what was
 actually built.
 
 Not covered: logic analyzer and protocol decode, both of which need logic
-capture (D-0009, Phase 6); and chart/logging, which is straightforward but
-widens the first milestone.
+capture (D-0009, ~~Phase 6~~ Phase 9; the GUI view is a later milestone, D-0027);
+and chart/logging, which is straightforward but widens the first milestone.
 
 ### Milestones
 
@@ -565,6 +575,131 @@ Two results constrain the UI design:
 - Analysis tier green on 3.11/3.12/3.13; GUI tier green offscreen; hardware tier
   green. Docs build clean.
 - `import bitscope` still pulls in no Qt.
+
+---
+
+## Phase 8 — Per-unit calibration
+
+**Entry:** `develop` current (merged 2026-11-14). No bench needed. **Must land
+before the second unit is plugged in.** Issue 1.
+
+**Work.** Constants keyed by FTDI serial in a units file (D-0029): a
+`bitscope/units.py` loader, validator, resolver and writer; identity carried
+from `SerialLink` through `Transport` into a model the `VirtualMachine` caches,
+so `capture.py` and `generator.py` --- which read constants through
+`vm.model()` --- see the right unit with no change of their own; a fallback
+provenance for an unrecognised unit that is not trusted; ambiguous discovery
+raising instead of taking `found[0]`; unit 1 migrated to `bench/units.yaml`;
+`calibrate_absolute.py --write`; the serial in the GUI status bar. Also rebuild
+the Arduino clock-reference sketch and transfer script, which were never
+committed. Design and task list: `.claude/specs/`, written and approved first.
+
+### Exit criteria
+
+- A test proves unit 1's migrated constants are identical in value, provenance
+  and note to the ones they replace.
+- An unrecognised serial reports `volts_are_absolute` and `seconds_are_absolute`
+  both `False`, and still captures.
+- The hardware tier on unit 1 passes with the units file selected (flags
+  `True`) and without it (flags `False`).
+- No test, spike or page names unit 1's port as a default.
+- Matrix, lint and `make -C docs strict` green.
+
+### When the second unit arrives
+
+1. Not before this phase is on `develop`.
+2. Snapshot its registers immediately after power-up and diff against unit 1's
+   `tests/fixtures/power_on_registers.txt`. Any model-level constant that
+   differs becomes unit-level.
+3. Record the `?` reply and `python -m serial.tools.list_ports -v`; photograph
+   the board.
+4. Add a stub entry; confirm the GUI and the hardware tier report it
+   uncalibrated.
+5. Calibrate grounded zeros, the rail on B, A by substitution, and the clock,
+   each written to the units file. Run the hardware tier against it.
+
+### Outcome
+
+Not started.
+
+---
+
+## Phase 9 — Logic capture, UART decode and VCD export
+
+**Entry:** Phase 8. The Arduino Uno on the bench. Issue 2.
+
+**Work.** A first bench session answers what the vendor documentation leaves
+open --- the logic dump's bit order, `DigitalEnable`'s effect, `TriggerMask`
+polarity in logic mode (the code's encoding matches the vendor's example and
+contradicts its prose), the logic clock limits, and whether a running AWG
+really takes L4 (asserted in Phase 5's bench notes, never measured). Then: logic
+modes in the capture planner, only those measured; `Scope.capture_logic`
+returning a `LogicTrace`; a UART decoder written from the protocol definition
+(D-0028); VCD export; the Uno as an automated fixture, its sketch committed and
+uploaded with `arduino-cli`. Mixed analog-and-logic capture last, after its
+trigger-bit overlap is understood. Every Uno line passes a 1 kΩ series
+resistor; L0..L3 also get a divider until 5 V on them is confirmed, since the
+pin map's `ANALG` (D0..D3 only) suggests those reach analog-capable pins.
+
+### Exit criteria
+
+- Hardware tests decode exact known bytes from the Uno at 9600--115200 baud in
+  8N1, 8E1 and 8N2.
+- PulseView decodes UART from an exported VCD (manual; recorded in JOURNAL).
+- Each logic mode admitted to the planner has its rate measured.
+- Matrix, lint and docs green.
+
+### Outcome
+
+Not started.
+
+---
+
+## Phase 10 — GPI/GPO and pin-map investigation
+
+**Entry:** Phase 9's logic capture, to observe pins. Issue 3.
+
+**Work.** An investigation; it may produce no product code. Test the hypothesis
+that GPO and GPI are the POD serial port (vendor registers `[12]`, `[13]`,
+`[3d]`--`[3f]`; DECISIONS open questions). Route `OC1`, then `C1OUT`/`C2OUT`
+and `OC4` through `vpMap` to a logic pin and see what appears. If the
+comparator output reaches a pin, unit 1 has a trigger-out and Phase 11's shared
+edge can come from it (D-0026). Measure the D6/D7 adjustable threshold. Never
+`w` or `~`; one register at a time, restored; every exchange recorded.
+
+### Exit criteria
+
+- An ARCHITECTURE section on GPI/GPO and the pin map, with evidence, including
+  what did *not* work.
+- `docs/status.rst` moves the GPI/GPO question to Settled.
+
+### Outcome
+
+Not started.
+
+---
+
+## Phase 11 — Two-unit shared-trigger capture
+
+**Entry:** Phase 8; the second unit calibrated in the units file; Phase 9's
+logic trigger. Issue 4.
+
+**Work.** Shared-trigger capture (D-0026): a helper arming both units, one
+thread per unit, then firing the shared edge; the device's trace timestamps
+exposed on each trace; each trace on its own unit's clock. Measure the skew
+between units and the drift across a buffer, and cross-check unit 2's clock by
+the ratio of the two units' timestamps over a shared periodic edge.
+
+### Exit criteria
+
+- Skew and drift measured and recorded in ARCHITECTURE with their evidence.
+- The helper refuses an uncalibrated unit unless told otherwise.
+- Hardware tests run against two named units.
+- Matrix, lint and docs green.
+
+### Outcome
+
+Not started.
 
 ---
 

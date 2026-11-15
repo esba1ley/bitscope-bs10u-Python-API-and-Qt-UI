@@ -1,6 +1,16 @@
 The instrument
 ==============
 
+.. figure:: _static/BitScope_BS10_sigrok.png
+   :alt: Front panel of the BitScope BS10U: a 26-pin header with the CHA and
+         CHB LEDs to its left and the Logic LED to its right
+   :width: 70%
+
+   The BS10U. All I/O is on the front header. The panel labels the logic
+   inputs D0..D7, which this documentation calls L0..L7. Photograph by Bert,
+   from the `sigrok wiki <https://sigrok.org/wiki/File:BitScope_BS10.png>`__,
+   CC BY-SA 3.0.
+
 Identification
 --------------
 
@@ -71,6 +81,48 @@ BNC-terminated probes.
    vocabulary, not the hardware. The vendor's own ``report.c`` discovers sources
    by attempting ``BL_Select(BL_SELECT_SOURCE, j)`` and keeping only what the
    device acknowledges. Probe; do not assume.
+
+The board
+---------
+
+.. figure:: _static/BitScope_BS10_PCB_top_sigrok.jpg
+   :alt: Top side of a BS10U circuit board, Rev 2.1, with the dsPIC
+         microcontroller, FTDI USB chip, ADC, a 20 MHz crystal and two green
+         trimmer capacitors
+   :width: 90%
+
+   A BS10U board, silkscreened Rev 2.1. Photograph by Bert, from the
+   `sigrok wiki <https://sigrok.org/wiki/File:BitScope_BS10_PCB_top.jpg>`__,
+   CC BY-SA 3.0. This is not necessarily the revision of every unit.
+
+Identified from the markings in that photograph:
+
+.. list-table::
+   :widths: 12 38 50
+   :header-rows: 1
+
+   * - Ref
+     - Part
+     - Role
+   * - U1
+     - Microchip dsPIC33FJ128GP804
+     - Runs the BitScope virtual machine
+   * - U2
+     - FTDI FT245RL
+     - USB bridge
+   * - U9
+     - National Semiconductor ADC1173
+     - 8-bit analog-to-digital converter
+   * - Y1
+     - 20.000 MHz crystal
+     - Doubled by the microcontroller's PLL to the 40 MHz primary clock
+   * - UC1, UC2
+     - Trimmer capacitors
+     - Input attenuator compensation; factory set, do not adjust
+
+The 8-bit converter is why the fast capture modes return one byte per sample.
+The primary clock comes from a crystal, not an oscillator module, so two units
+cannot be driven from a shared clock without modifying the board.
 
 Specification
 -------------

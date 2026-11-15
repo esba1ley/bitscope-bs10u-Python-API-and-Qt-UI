@@ -71,6 +71,63 @@ and checking whether the selection took; a real BS05 answers for `POD` only,
 reporting four ranges (9.20 / 5.20 / 3.50 / 1.10 V). Use the same probe-and-observe
 approach in Phase 2 rather than trusting any table.
 
+### The board
+
+`reference/pcb_pics/BitScope_BS10_PCB_{top,bottom}.jpg`: sigrok wiki
+photographs (2013, CC BY-SA 3.0, `THIRD_PARTY_NOTICES.md`) of **someone else's
+BS10U**, not unit 1. Silkscreen "BS10U", "Rev2.1", "© 2011 MetaChip"; label
+"RoHS WT-08-12". Unit 1's own revision is unrecorded --- the case has not been
+opened (D-0026). Read from the markings at full resolution:
+
+| Ref | Part | Confidence |
+|---|---|---|
+| U1 | Microchip dsPIC33FJ128GP804-I/PT | marking legible |
+| U2 | FTDI FT245RL | marking legible |
+| U9 | National Semiconductor ADC1173CIMTC --- 8-bit, rated 15 MSPS | marking legible; rating from memory of the datasheet |
+| Y1 | 20.000 MHz crystal, HC-49 | marking legible |
+| UC1, UC2 | trimmer capacitors | inferred from the "UC" designator and body style |
+| — | ON Semiconductor SOT-223 marked `27533`, likely an MC33275 3.3 V LDO | guess |
+| X1 | unpopulated 6-hole row beside U1 and Y1, likely the PIC's ICSP header | guess |
+| — | two rows of resistors beside CN1, coded `01B` and `01D` (EIA-96: 1.00 kΩ and 100 kΩ) | codes ambiguous at the photo angle |
+
+What follows from it:
+
+- **One-byte samples come from the 8-bit ADC1173.** The advertised 20 MSa/s
+  analog rate is above that part's 15 MSPS rating. The "12-bit" of the
+  distributor's spec is presumably the dsPIC's own converter, reached through
+  `ANALG` on D0..D3 (Phase 6).
+- **The primary clock is Y1 doubled by the PLL.** Unit 1's measured +67 ppm
+  (below) is its crystal's error. A crystal, not an oscillator module, is why
+  a shared clock across units would need board work (D-0026).
+- **The trimmers are capacitors**, so they set the input attenuators'
+  high-frequency compensation, not the DC scale. They bear on step response and
+  on "Loopback frequency response" (below), not on the calibrated volts. Leave
+  them as set.
+- **Logic inputs are a series resistor and a 100 kΩ pulldown into the dsPIC**,
+  if the resistor codes are read right --- consistent with the documented
+  100 kΩ input impedance below, and with no buffer IC.
+- U7, U11 (`MLAC X68C`) and the small SOT parts (U3--U6, U8, U12--U14) are
+  unidentified.
+
+### Electrical ratings, documented
+
+From the Data Dynamics "BS10 Specifications (PS4SV)" sheet, a secondary source
+(RESEARCH_RESULTS.md §7). `DOCUMENTED`, not measured:
+
+| Property | Value |
+|---|---|
+| Logic inputs | 3.3/5 V CMOS, TTL compatible; 100 kΩ, 10 pF |
+| Logic thresholds | adjustable on D6 and D7 only |
+| Analog inputs | 1 MΩ, 10 pF; -7.5 V to +10.8 V |
+| Sample rate | 40 MSa/s logic, 20 MSa/s analog |
+| Capture buffers | 12 kS, 6 kS × 2, 6 kS × 9, or 3 kS × 2 + 6 kS × 8 |
+| Timebase accuracy | 100 ppm |
+| Control interface | 3.3 V, 5 V, GND, WavePort, Serial I/O |
+
+The measured primary clock (+67 ppm, below) is inside the 100 ppm rating. Two
+units may therefore differ by up to 200 ppm, which is why each needs its own
+measured clock before their traces are compared.
+
 ## The instrument API
 
 `bitscope/scope.py` sits above everything else and is what callers should

@@ -5,6 +5,126 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0029 — Per-unit constants live in a units file keyed by FTDI serial
+
+**Status:** Accepted · 2026-11-14
+
+**Context:** A second BS10U is arriving. Constants are keyed by the revision
+string alone (`MODELS = {"BS001003": ...}`), and both units report `BS001003`,
+so the second would silently inherit the first's `MEASURED` clock and voltage
+constants and report both "absolute" flags `True`. D-0020 defines `MEASURED` as
+"on this unit"; the storage never could say which unit. The only per-unit
+identity the device exposes is the FTDI serial (the `<serial>` in
+`/dev/cu.usbserial-<serial>`); the `?` reply is identical across units, and the
+EEPROM is unprobed (D-0012).
+
+**Decision:** Unit-level constants (clock, converter scale and window, channel
+gains and offsets) move out of `models.py` into a YAML **units file keyed by
+FTDI serial**, read from `$BITSCOPE_UNITS`, falling back to
+`~/.config/bitscope/units.yaml`. The bench owner's units are versioned in the
+repository at `bench/units.yaml` and selected with the environment variable.
+`models.py` keeps model-level values only. An unrecognised unit still works, but
+reports both flags `False`. The calibration spike writes the file rather than
+printing lines to paste. Detailed design is Phase 8's spec.
+
+**Amendment (2026-11-14), the same day.** The library is **ruamel.yaml**
+(`>=0.18`, `YAML(typ="rt")` only), not PyYAML as first written below. The file
+is curated by hand and edited by the calibration spike, and PyYAML's dump drops
+every comment on a rewrite; ruamel.yaml round-trips them, and rejects duplicate
+keys by default (`DuplicateKeyError`), which PyYAML silently resolves to the
+last value. The loader converts its `CommentedMap`/`ScalarFloat` results to
+plain types before building constants, so no ruamel type reaches
+`DeviceModel`. Comments are welcome in the file, but evidence the driver
+checks still belongs in fields. Verified on 0.18.14 and 0.19.1, the versions in
+the three test environments.
+
+**Consequences:** PyYAML becomes a dependency. Evidence that today lives in
+free-text notes gains structured fields, and stays in git. A user without a
+units file --- including the bench owner without the variable set --- sees
+uncalibrated axes, which is correct and must be documented rather than worked
+around. Rejected: an in-repo dict keyed by serial (everyone else's unit falls
+back to uncalibrated with no way to fix it short of editing the package);
+package data plus a user override (a precedence rule nobody needs yet); reading
+calibration from device EEPROM (unprobed, and D-0012 stands).
+
+---
+
+## D-0028 — Decode UART natively; reach every other protocol through VCD
+
+**Status:** Accepted · 2026-11-14
+
+**Context:** Logic capture is being brought up, and the bench owner wants
+serial messages decoded. sigrok's `libsigrokdecode` has over a hundred
+decoders, but it and they are **GPL-3**; this package is MIT.
+
+**Decision:** Write a UART decoder in `bitscope` from the protocol definition
+alone --- sigrok's decoders are not consulted --- and add VCD export, so
+PulseView and `sigrok-cli` can decode anything else **as separate programs**.
+
+**Consequences:** UART decoding is available from Python and testable against
+an Arduino sending known bytes; every other protocol costs one file export.
+Importing `libsigrokdecode`, or adapting any decoder from it, is ruled out: it
+would bring GPL terms into the package. A native decoder for a second protocol
+is a new decision, not an extension of this one. Rejected: export only (no
+decoding from a REPL or a test); native UART, I²C and SPI at once (three
+decoders before one has met the bench).
+
+---
+
+## D-0027 — v1.1 sequencing, and where it is tracked
+
+**Status:** Accepted · 2026-11-14
+
+**Context:** Four pieces of work arrived together: per-unit calibration,
+logic capture with UART decode, GPI/GPO probing, and two-unit capture. The
+second unit is about a week out, and per-unit calibration must be in place
+before it is plugged in. The repository has no remote, so the commit
+convention's `#<issue>` has nowhere to point.
+
+**Decision:** Order the work as PLAN Phases 8 (per-unit calibration), 9 (logic
+capture, UART decode, VCD export), 10 (GPI/GPO and pin-map investigation) and 11
+(two-unit capture). Logic capture surfaces in the driver API first; a GUI logic
+view is a later milestone. Issues are numbered in a local `.claude/ISSUES.md`,
+and branches cite them (`ft/esbailey/issue-N-...`).
+
+**Consequences:** Phase 8 needs no bench and can finish before the unit
+arrives. Phase 10 depends on Phase 9's capture to observe pins; Phase 11
+depends on 8 and on 9's logic trigger. Issue numbers are local and would need
+re-mapping if the repository is ever published with a tracker.
+
+---
+
+## D-0026 — Two units synchronise by shared trigger only; no hardware mods
+
+**Status:** Accepted · 2026-11-14
+
+**Context:** Two units cannot share a sample clock or a trigger line: there is
+no clock input, and the trigger source is CHA or CHB only. A hardware
+modification (feeding both from one oscillator) might be possible, depending on
+whether the primary reference is a crystal or a can, which the board photographs
+cannot resolve.
+
+**Decision:** No teardown and no modification. Two-unit operation is
+**shared-trigger capture**: one edge into both units, each triggering on its
+own comparator and sampling on its own clock, with each unit's measured clock
+giving its own time axis.
+
+**Consequences:** Alignment is to about one sample, and the units drift by
+their clock difference --- up to 200 ppm against the 100 ppm rating each, so
+both clocks must be measured. Phase-coherent sampling across units is out of
+reach on this hardware. If Phase 10 finds the comparator output (`C1OUT`) can be
+routed to a pin, the shared edge can come from unit 1 itself rather than an
+external source; that is still this decision, not a reversal of it.
+
+**Amendment (2026-11-14), the same day.** The context above was written from
+photographs of the wrong board. Sigrok's photographs of a BS10U Rev 2.1 settle
+it: the reference is a **20.000 MHz crystal** (Y1) on the dsPIC's oscillator
+pins, not an oscillator module. A shared clock would mean driving the
+oscillator input from outside and depends on how the firmware configures the
+oscillator --- harder than swapping a can, and still declined.
+
+---
+
 ## D-0025 — Persistence lives per view, and fades by half-life
 
 **Status:** Accepted · 2026-10-14
@@ -607,6 +727,12 @@ requires (Phase 4) — a known signal source with no user-facing API. Logic capt
 is the more distinctive capability of this instrument and its deferral is a
 sequencing decision, not a judgement of value.
 
+**Amendment (2026-11-14).** v1.1 work starts while v1.0 is still untagged. It
+proceeds on feature branches off `develop`; tagging v1.0 stays a separate
+judgement for the bench owner about the 2 % voltage axis (see `docs/status.rst`,
+"Why v1.0 is not tagged"), and nothing in v1.1 changes the analog path that
+judgement is about. Sequence and tracking: D-0027.
+
 ---
 
 ## D-0008 — Synchronous core; no asyncio
@@ -819,6 +945,10 @@ and no aarch64 build was ever produced.
 - **GPI / GPO and the 3.3 V / 50 mA rail.** No obvious representation in
   `bitlib.h`. May hang off `LogicControl` or the `Map0..Map7` peripheral
   pin-select registers. Unknown; needs investigation, not assumption. Phase 6.
+  *Narrowed 2026-11-14:* the vendor's register table lists POD Tx `[12]`, POD Rx
+  `[13]` and serial cell/baud registers `[3d]`--`[3f]`, and the distributor's
+  spec lists "Serial I/O" on the control interface. Working hypothesis: GPO and
+  GPI are that serial port's TX and RX. Scheduled as Phase 10.
 - **`STREAM` mode throughput ceiling in Python.** Unmeasured. May force a native
   inner loop for continuous capture; does not affect triggered capture, so it
   cannot block v1.0.
