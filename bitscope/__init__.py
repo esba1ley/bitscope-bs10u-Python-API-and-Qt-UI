@@ -51,6 +51,7 @@ from bitscope.errors import (
     EchoMismatchError,
     ReplyTimeoutError,
     ResetFailedError,
+    UnitsFileError,
     UnknownRegisterError,
     UnsafeCommandError,
 )
@@ -80,6 +81,7 @@ from bitscope.models import (
 from bitscope.registers import REGISTERS, Register, register
 from bitscope.scope import NoDeviceError, Scope, Trace, TraceSet
 from bitscope.transport import FakeLink, Link, RecordingLink, SerialLink, Transport
+from bitscope.units import default_units_path, load_units, resolve_model
 from bitscope.vm import VirtualMachine, encode_read, encode_writes
 
 __version__ = "0.1.0"
@@ -125,6 +127,7 @@ __all__ = [
     "TraceSet",
     "TraceStatus",
     "Transport",
+    "UnitsFileError",
     "UnknownRegisterError",
     "UnsafeCommandError",
     "VirtualMachine",
@@ -136,6 +139,7 @@ __all__ = [
     "capture",
     "corrections_for",
     "decode_samples",
+    "default_units_path",
     "encode_read",
     "encode_writes",
     "estimate_frequency",
@@ -144,10 +148,12 @@ __all__ = [
     "harmonics",
     "identify",
     "intended_samples",
+    "load_units",
     "plan_capture",
     "plan_waveform",
     "psd",
     "register",
+    "resolve_model",
     "sawtooth_table",
     "sine_table",
     "spectrum",
