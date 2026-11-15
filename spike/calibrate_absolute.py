@@ -66,7 +66,11 @@ With ``--write [PATH]`` the same constants are recorded in the units file (the
 active one, or ``PATH``) for the attached unit's serial, each ``measured`` with
 the ``--reference`` and a ``--uncertainty-rel`` converted per constant. Notes
 are generated from the run; the entry replaced moves to the constant's
-``history``. Refused when the unit reports no serial, or when two units are
+``history``. Only an offset's uncertainty floors on the reading's spread
+(``max(rel * |value|, spread)``, since a relative figure on a near-zero value
+would claim false exactness; for ``--zero`` the spread usually dominates). Every
+other uncertainty is ``--uncertainty-rel`` times the value, the spread going in
+the note. Refused when the unit reports no serial, or when two units are
 attached and neither is named with ``--serial`` or ``--port``::
 
     python3 spike/calibrate_absolute.py voltage --applied 2.4971 --channel A \
@@ -314,7 +318,10 @@ def main(argv=None):
     ap.add_argument(
         "--uncertainty-rel",
         type=float,
-        help="relative uncertainty of the reference, e.g. 0.005; for --write",
+        help=(
+            "relative uncertainty of the reference, e.g. 0.005; for --write "
+            "(an offset floors on the reading spread instead when that is larger)"
+        ),
     )
     ap.add_argument(
         "--date",
@@ -498,14 +505,12 @@ def main(argv=None):
         print("  than changing its provenance. Note the reference and its")
         print("  uncertainty in each constant's note, or the next reader will")
         print("  assume the old one.")
-        print("\n  The channel_*_gain constants survive this as documented:")
-        print("  k is a ratio of converter volts with the channel's own")
-        print("  correction backed out of both sides, so it carries nothing of")
-        print("  either channel. channel_b_gain is 1.0 by definition, and")
-        print("  channel_a_gain came by substitution -- the same rail on each")
-        print("  channel in turn -- which is an A/B ratio a re-anchor common to")
-        print("  both leaves alone. Re-establish them ('channel --channel A',")
-        print("  then B) only if yours were obtained some other way.")
+        other = "B" if args.channel == "A" else "A"
+        print(f"\n  WARNING: channel_{args.channel.lower()}_gain becomes 1.0 by construction")
+        print(f"  (the scale was anchored on channel {args.channel}). Any existing")
+        print(f"  channel_{other.lower()}_gain was measured relative to the PREVIOUS anchor")
+        print("  and is now stale. Re-measure it against the same reference:")
+        print(f"      channel --applied <volts> --channel {other} --write ...")
     else:
         rate = model["primary_clock_rate_hz"]
         print(

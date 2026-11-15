@@ -312,7 +312,9 @@ units:
     element for `converter_window_v` (stored as a two-element list), and by
     the same relative amount for the reciprocal `counts_per_volt`. *Settled by
     Claude:* one absolute figure cannot serve volts, counts per volt and a
-    tuple at once.
+    tuple at once. An offset's uncertainty is `max(rel * |value|, the reading
+    spread)`, because a relative uncertainty of a near-zero value would claim
+    false exactness (amended 2026-11-15 during implementation).
   - **Notes are regenerated, not carried.** A written entry's `note` is built
     from the run (mode, reference, method, the measured readings and their
     spread); the previous entry, old note included, moves to `history`. A

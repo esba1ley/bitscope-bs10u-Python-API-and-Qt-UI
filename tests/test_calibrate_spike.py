@@ -307,3 +307,76 @@ def test_builders_are_pure(spike):
     assert updates["converter_window_v"]["uncertainty"] == pytest.approx([0.0204, 0.1224])
     assert updates["channel_a_gain"]["provenance"] == "derived"
     assert "uncertainty" not in updates["channel_a_gain"]
+
+
+def test_offset_uncertainty_floors_on_the_spread(spike):
+    date = "2026-11-14"
+    near_zero = spike.channel_offset_updates(
+        channel="A",
+        offset_v=0.001,
+        reported=0.0,
+        spread=0.004,
+        reference="g",
+        uncertainty_rel=0.02,
+        date=date,
+    )["channel_a_offset_v"]
+    assert near_zero["uncertainty"] == 0.004
+    large = spike.channel_offset_updates(
+        channel="A",
+        offset_v=-0.5,
+        reported=0.5,
+        spread=0.004,
+        reference="g",
+        uncertainty_rel=0.02,
+        date=date,
+    )["channel_a_offset_v"]
+    assert large["uncertainty"] == pytest.approx(0.01)
+
+
+def test_zero_write_floors_on_the_spread_through_main(bench, tmp_path):
+    path = tmp_path / "units.yaml"
+    args = ["channel", "--zero", "--write", str(path), "--reference", "g"]
+    assert bench.main([*args, "--uncertainty-rel", "0.0001"]) == 0
+    unc = constants(path)["channel_a_offset_v"].evidence.uncertainty
+    assert unc == 0.001  # the fake's spread beats 1e-4 * 2.4
+
+
+@pytest.mark.parametrize(("channel", "other"), [("A", "B"), ("B", "A")])
+def test_voltage_warns_about_the_other_channels_gain(bench, capsys, channel, other):
+    assert bench.main(["voltage", "--applied", "2.5", "--channel", channel]) == 0
+    out = capsys.readouterr().out
+    assert f"WARNING: channel_{channel.lower()}_gain becomes 1.0" in out
+    assert f"channel_{other.lower()}_gain" in out
+    assert f"--channel {other}" in out
+
+
+def test_voltage_write_on_a_non_identity_channel(bench, spike, tmp_path):
+    path = tmp_path / "units.yaml"
+    assert (
+        bench.main(
+            [
+                *["voltage", "--applied", "2.5", "--channel", "A", "--write", str(path)],
+                *["--reference", "DMM", "--uncertainty-rel", "0.01", "--date", "2026-11-14"],
+            ]
+        )
+        == 0
+    )
+    corr = FakeScope.corrections["A"]
+    k = corr.unapply(2.5) / corr.unapply(2.4)
+    want = spike.voltage_updates(
+        MODEL,
+        channel="A",
+        k=k,
+        spread=0.0,
+        applied=[2.5],
+        reference="DMM",
+        uncertainty_rel=0.01,
+        date="2026-11-14",
+    )
+    got = constants(path)
+    assert set(got) == set(want)
+    for name in ("converter_scale_v", "converter_offset_v", "counts_per_volt"):
+        assert got[name].value == pytest.approx(want[name]["value"])
+    assert got["converter_window_v"].value == pytest.approx(want["converter_window_v"]["value"])
+    assert got["channel_a_gain"].value == 1.0
+    assert k != pytest.approx(2.5 / 2.4)
