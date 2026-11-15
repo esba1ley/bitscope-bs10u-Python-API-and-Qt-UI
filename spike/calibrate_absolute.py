@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Re-anchor the voltage and time scales to a better reference.
+r"""Re-anchor the voltage and time scales to a better reference.
 
 Each scale reduces to a **single scalar**, because the model structure is
 already fixed:
@@ -56,18 +56,40 @@ Usage::
     # Time: feed a known-frequency square wave in.
     python3 spike/calibrate_absolute.py time --applied 10000.0 --channel A
 
-No mode writes anything. Each prints the corrected constants for you to paste
-into ``bitscope/models.py``, with the value it replaces beside it so a second
-run tells you whether the last one converged.
+Without ``--write`` nothing is written. Each mode prints the corrected
+constants beside the value it replaces, so a second run tells you whether the
+last one converged, and says where they would go::
+
+    would write to ~/.config/bitscope/units.yaml for BSVXIUHK
+
+With ``--write [PATH]`` the same constants are recorded in the units file (the
+active one, or ``PATH``) for the attached unit's serial, each ``measured`` with
+the ``--reference`` and a ``--uncertainty-rel`` converted per constant. Notes
+are generated from the run; the entry replaced moves to the constant's
+``history``. Refused when the unit reports no serial, or when two units are
+attached and neither is named with ``--serial`` or ``--port``::
+
+    python3 spike/calibrate_absolute.py voltage --applied 2.4971 --channel A \
+        --write --reference "Fluke 87V" --uncertainty-rel 0.005
 """
 
 import argparse
+import datetime
 import sys
+from pathlib import Path
 
 import numpy as np
 
-from bitscope import Scope
+from bitscope import (
+    AmbiguousDeviceError,
+    Scope,
+    UnitsFileError,
+    default_units_path,
+    write_unit_constants,
+)
 from bitscope.analysis import estimate_frequency_crossings
+
+SCRIPT = "spike/calibrate_absolute.py"
 
 
 def measure_dc(scope, channel, applied, settle=5):
@@ -121,6 +143,147 @@ def measure_frequency(scope, channel, repeats=15):
     return float(np.mean(readings)), float(np.std(readings))
 
 
+def _measured(value, uncertainty, *, method, reference, date, note):
+    """Return the units-file fields of one ``measured`` constant."""
+    return {
+        "value": value,
+        "provenance": "measured",
+        "date": date,
+        "uncertainty": uncertainty,
+        "reference": reference,
+        "method": method,
+        "note": note,
+    }
+
+
+def _readings(k, spread, applied):
+    """Describe the run's readings for a note: the factor, its spread, the inputs."""
+    text = f"k = {k:.5f}"
+    if spread:
+        text += f" +/- {spread:.5f}"
+    return text + " over applied " + ", ".join(f"{a:g}" for a in applied)
+
+
+def voltage_updates(model, *, channel, k, spread, applied, reference, uncertainty_rel, date):
+    """Build the units-file updates for a voltage re-anchor.
+
+    Every anchor-dependent constant moves by ``k`` except ``counts_per_volt``,
+    which is a reciprocal and moves by ``1/k``. Uncertainty is relative, so
+    each constant's is ``uncertainty_rel * |value|`` (element-wise for the
+    window). The anchor channel's gain is 1.0 by construction.
+    """
+    method = f"{SCRIPT} voltage, channel {channel}"
+    note = (
+        f"voltage re-anchor on channel {channel} against {reference}; "
+        f"{_readings(k, spread, applied)}; relative uncertainty {uncertainty_rel:g}"
+    )
+
+    def entry(value, unrounded):
+        unc = (
+            [uncertainty_rel * abs(v) for v in unrounded]
+            if isinstance(value, list)
+            else uncertainty_rel * abs(unrounded)
+        )
+        return _measured(value, unc, method=method, reference=reference, date=date, note=note)
+
+    updates = {
+        name: entry(round(model[name] * k, 4), model[name] * k)
+        for name in ("converter_scale_v", "converter_offset_v", "converter_bottom_limit_v")
+    }
+    # A reciprocal: each count worth k times more volts means 1/k as many counts per volt.
+    cpv = model["counts_per_volt"] / k
+    updates["counts_per_volt"] = entry(round(cpv, 1), cpv)
+    low_v, high_v = model["converter_window_v"]
+    updates["converter_window_v"] = entry(
+        [round(low_v * k, 4), round(high_v * k, 4)], [low_v * k, high_v * k]
+    )
+    updates[f"channel_{channel.lower()}_gain"] = {
+        "value": 1.0,
+        "provenance": "derived",
+        "date": date,
+        "note": "by construction: the converter scale was anchored on this channel",
+    }
+    return updates
+
+
+def time_updates(model, *, k, spread, applied, reference, uncertainty_rel, date):
+    """Build the units-file update for the primary clock rate."""
+    rate = model["primary_clock_rate_hz"] * k
+    return {
+        "primary_clock_rate_hz": _measured(
+            round(rate),
+            uncertainty_rel * rate,
+            method=f"{SCRIPT} time",
+            reference=reference,
+            date=date,
+            note=(
+                f"primary clock measured against {reference}; "
+                f"{_readings(k, spread, applied)}; relative uncertainty {uncertainty_rel:g}"
+            ),
+        )
+    }
+
+
+def channel_gain_updates(
+    *, channel, gain, raw, spread, applied, reference, uncertainty_rel, date
+):
+    """Build the units-file update for one channel's gain."""
+    return {
+        f"channel_{channel.lower()}_gain": _measured(
+            round(gain, 5),
+            uncertainty_rel * abs(gain),
+            method=f"{SCRIPT} channel {channel}",
+            reference=reference,
+            date=date,
+            note=(
+                f"channel {channel} gain against {reference}: applied {applied:.4f} V, "
+                f"raw {raw:.4f} V (+/- {spread:.4f}); relative uncertainty {uncertainty_rel:g}"
+            ),
+        )
+    }
+
+
+def channel_offset_updates(
+    *, channel, offset_v, reported, spread, reference, uncertainty_rel, date
+):
+    """Build the units-file update for one channel's offset.
+
+    The relative uncertainty of a number near zero is meaningless, so the
+    uncertainty is the larger of it and the reading's own spread.
+    """
+    return {
+        f"channel_{channel.lower()}_offset_v": _measured(
+            round(offset_v, 4),
+            max(uncertainty_rel * abs(offset_v), spread),
+            method=f"{SCRIPT} channel {channel} --zero",
+            reference=reference,
+            date=date,
+            note=(
+                f"channel {channel} offset from a grounded input ({reference}): "
+                f"read {reported:+.4f} V (+/- {spread:.4f}) through the previous offset"
+            ),
+        )
+    }
+
+
+def open_scope(args):
+    """Open the unit the arguments name, or the only one attached."""
+    if args.port or args.serial:
+        return Scope(args.port, serial=args.serial)
+    return Scope.discover()
+
+
+def record(args, scope, updates):
+    """Write ``updates`` for the attached unit; return an exit status."""
+    try:
+        write_unit_constants(args.units_path, scope.serial, scope.revision, updates)
+    except UnitsFileError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(f"\n  wrote {', '.join(updates)} to {args.units_path}")
+    return 0
+
+
 def main(argv=None):
     """Measure a known reference and report the corrected constants."""
     ap = argparse.ArgumentParser(description=__doc__)
@@ -138,7 +301,37 @@ def main(argv=None):
         action="store_true",
         help="measure this channel's offset from a grounded input instead of its gain",
     )
+    ap.add_argument("--serial", default=None, help="choose the unit by its FTDI serial")
+    ap.add_argument(
+        "--write",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="PATH",
+        help="record the result in the units file (default: the active one) for this unit",
+    )
+    ap.add_argument("--reference", help="what the applied value was taken from; for --write")
+    ap.add_argument(
+        "--uncertainty-rel",
+        type=float,
+        help="relative uncertainty of the reference, e.g. 0.005; for --write",
+    )
+    ap.add_argument(
+        "--date",
+        type=datetime.date.fromisoformat,
+        default=None,
+        help="date of the measurement, ISO (default: today)",
+    )
     args = ap.parse_args(argv)
+    if args.port and args.serial:
+        ap.error("--port and --serial both choose the unit; give one")
+    if args.write is not None:
+        if not args.reference:
+            ap.error("--write requires --reference")
+        if args.uncertainty_rel is None or args.uncertainty_rel < 0:
+            ap.error("--write requires --uncertainty-rel, a non-negative fraction")
+    args.units_path = Path(args.write) if args.write else default_units_path()
+    date = args.date or datetime.date.today()
     if args.zero and args.mode != "channel":
         ap.error("--zero belongs to 'channel' mode; it measures one channel's offset")
     # --zero measures a grounded input, so there is no applied value to name.
@@ -149,9 +342,23 @@ def main(argv=None):
     if not args.zero and not args.applied:
         ap.error("--applied is required except with 'channel --zero'")
 
-    with Scope(args.port) if args.port else Scope.discover() as scope:
+    try:
+        scope_context = open_scope(args)
+    except AmbiguousDeviceError as err:
+        print(f"error: {err}\nPass --serial or --port to choose a unit.", file=sys.stderr)
+        return 1
+
+    with scope_context as scope:
         model = scope.model
         print(f"{scope!r}\n")
+        verb = "writing" if args.write is not None else "would write"
+        print(f"{verb} to {args.units_path} for {scope.serial or '<no serial>'}\n")
+        if args.write is not None and scope.serial is None:
+            print(
+                "error: this unit reports no serial; cannot key it in a units file",
+                file=sys.stderr,
+            )
+            return 1
 
         if args.mode == "channel":
             name = args.channel
@@ -162,7 +369,7 @@ def main(argv=None):
                 # before computing the new one, or each run oscillates instead of
                 # converging -- same reciprocal trap as the gain branch below.
                 print(f"\n  grounded {name}: {reported:+.4f} V (+/- {spread:.4f})")
-                print("\n--- paste into bitscope/models.py ---\n")
+                print("\n--- corrected constants ---\n")
                 # The previous value is printed beside the new one because the
                 # check on this branch is "run, paste, run again, see it hold
                 # still". A formula that oscillates between two wrong values
@@ -172,7 +379,21 @@ def main(argv=None):
                     f"{correction.offset_v - reported:.4f}   "
                     f"(was {correction.offset_v:.4f})"
                 )
-                return 0
+                if args.write is None:
+                    return 0
+                return record(
+                    args,
+                    scope,
+                    channel_offset_updates(
+                        channel=name,
+                        offset_v=correction.offset_v - reported,
+                        reported=reported,
+                        spread=spread,
+                        reference=args.reference,
+                        uncertainty_rel=args.uncertainty_rel,
+                        date=date,
+                    ),
+                )
             applied = args.applied[0]
             reported, spread = measure_dc(scope, name, applied)
             correction = scope.correction(name)
@@ -180,13 +401,25 @@ def main(argv=None):
             # before computing the new one, or each run compounds the last.
             raw = correction.unapply(reported)
             print(f"\n  applied {applied:.4f} V   raw {raw:.4f} V   (+/- {spread:.4f})")
-            print("\n--- paste into bitscope/models.py ---\n")
-            print(
-                f'  "channel_{name.lower()}_gain": '
-                f"{(applied - correction.offset_v) / raw:.5f}   "
-                f"(was {correction.gain:.5f})"
+            print("\n--- corrected constants ---\n")
+            gain = (applied - correction.offset_v) / raw
+            print(f'  "channel_{name.lower()}_gain": {gain:.5f}   (was {correction.gain:.5f})')
+            if args.write is None:
+                return 0
+            return record(
+                args,
+                scope,
+                channel_gain_updates(
+                    channel=name,
+                    gain=gain,
+                    raw=raw,
+                    spread=spread,
+                    applied=applied,
+                    reference=args.reference,
+                    uncertainty_rel=args.uncertainty_rel,
+                    date=date,
+                ),
             )
-            return 0
 
         factors = []
         for applied in args.applied:
@@ -241,7 +474,7 @@ def main(argv=None):
         if abs(k - 1) < 0.002:
             print("  (within 0.2% of unity: the assumed value was already close)")
 
-    print("\n--- paste into bitscope/models.py ---\n")
+    print("\n--- corrected constants ---\n")
     if args.mode == "voltage":
         # Every voltage constant is referred to the same anchor, so every one
         # of them moves. Listing only the three the converter model reads would
@@ -281,7 +514,21 @@ def main(argv=None):
         )
         print("\n  Already MEASURED, and Capture.sample_rate_is_verified already")
         print("  reports True; this replaces one measurement with a better one.")
-    return 0
+    if args.write is None:
+        return 0
+    common = {
+        "k": k,
+        "spread": spread,
+        "applied": args.applied,
+        "reference": args.reference,
+        "uncertainty_rel": args.uncertainty_rel,
+        "date": date,
+    }
+    if args.mode == "voltage":
+        updates = voltage_updates(model, channel=args.channel, **common)
+    else:
+        updates = time_updates(model, **common)
+    return record(args, scope, updates)
 
 
 if __name__ == "__main__":
