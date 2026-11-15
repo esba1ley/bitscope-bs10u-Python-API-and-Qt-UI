@@ -227,6 +227,29 @@ def test_serial_link_opens_even_if_the_port_lookup_fails(monkeypatch):
     assert SerialLink("/dev/cu.usbserial-A").serial_number is None
 
 
+def test_serial_link_opens_when_the_lookup_raises_anything(monkeypatch):
+    import serial
+
+    def boom(*a, **k):
+        raise TypeError("int() argument must be a string")
+
+    monkeypatch.setattr(serial, "Serial", lambda *a, **k: object())
+    monkeypatch.setattr("serial.tools.list_ports.comports", boom)
+    assert SerialLink("/dev/cu.usbserial-A").serial_number is None
+
+
+def test_serial_link_matches_through_a_symlink(monkeypatch, tmp_path):
+    import serial
+
+    real = tmp_path / "ttyUSB0"
+    real.touch()
+    link = tmp_path / "by-id"
+    link.symlink_to(real)
+    monkeypatch.setattr(serial, "Serial", lambda *a, **k: object())
+    _patch_ports(monkeypatch, [_Port(str(real), "SYM")])
+    assert SerialLink(str(link)).serial_number == "SYM"
+
+
 def test_transport_and_recording_link_carry_the_serial():
     assert Transport(FakeLink([], serial_number="S")).serial_number == "S"
     assert Transport(FakeLink([])).serial_number is None

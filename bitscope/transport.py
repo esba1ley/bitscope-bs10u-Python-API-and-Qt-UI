@@ -25,6 +25,7 @@ to the raw framing; :meth:`Transport.read_payload` applies the convention.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -122,11 +123,12 @@ class SerialLink:
                 f"refusing to open {port}: on macOS a /dev/tty.* node blocks on open "
                 "waiting for carrier detect and will hang a capture. Use /dev/cu.*"
             )
+        # Look the serial up before opening, so a failure cannot leak an open port.
+        self.serial_number: str | None = self._lookup_serial(port)
         self._serial = serial.Serial(
             port, baudrate=NOMINAL_BAUD, timeout=timeout, write_timeout=2.0
         )
         self.port = port
-        self.serial_number: str | None = self._lookup_serial(port)
 
     @staticmethod
     def _lookup_serial(port: str) -> str | None:
@@ -134,10 +136,14 @@ class SerialLink:
         from serial.tools import list_ports
 
         try:
+            want = os.path.realpath(port)
             for p in list_ports.comports():
-                if p.device == port:
+                if os.path.realpath(p.device) == want:
                     return p.serial_number
-        except OSError:
+        except Exception:  # noqa: BLE001
+            # Deliberately broad: the serial is optional metadata, and pyserial's
+            # enumeration can raise nearly anything (e.g. TypeError when a Linux
+            # sysfs attribute vanishes mid-scan). It must never stop a port opening.
             return None
         return None
 
