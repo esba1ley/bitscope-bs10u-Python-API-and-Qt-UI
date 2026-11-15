@@ -12,6 +12,7 @@ from bitscope.transport import SerialLink
 
 
 def add_port_arguments(ap: argparse.ArgumentParser) -> None:
+    """Add the optional positional ``port`` and the ``--serial`` option to ``ap``."""
     ap.add_argument(
         "port",
         nargs="?",

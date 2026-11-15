@@ -50,6 +50,17 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="FTDI serial of the unit for hardware tests (used when --port is not given)",
     )
     parser.addoption(
+        "--expect-absolute",
+        action="store",
+        default=None,
+        choices=("yes", "no"),
+        help=(
+            "assert the attached unit's calibration reports is_absolute as given: "
+            "'yes' with BITSCOPE_UNITS pointing at bench/units.yaml, 'no' with no "
+            "units file; omitted, the flag is checked against the units file only"
+        ),
+    )
+    parser.addoption(
         "--loopback-channel",
         action="store",
         default="A",
@@ -299,20 +310,28 @@ def script_capture(
     return script
 
 
-@pytest.fixture
-def port(request: pytest.FixtureRequest) -> str:
-    """Resolve the hardware tier's device node: --port, else --serial, else discovery.
+def resolve_hardware_port(explicit: str | None, serial: str | None) -> str:
+    """Resolve the hardware tier's device node: port, else serial, else discovery.
 
     Skips when no BitScope is attached; fails, naming them, when several are
-    attached and neither option chose one --- no unit is ever opened by default.
+    attached and neither argument chose one --- no unit is ever opened by default.
+
+    Parameters
+    ----------
+    explicit : str or None
+        The ``--port`` value.
+    serial : str or None
+        The ``--serial`` value.
+
+    Returns
+    -------
+    str
+        The device node to open.
     """
-    explicit = request.config.getoption("--port")
-    serial = request.config.getoption("--serial")
     if explicit and serial:
         pytest.fail("--port and --serial both choose the unit; give one")
     if explicit:
         return explicit
-    pytest.importorskip("serial")
     from bitscope.transport import SerialLink
 
     found = SerialLink.ports()
@@ -327,6 +346,15 @@ def port(request: pytest.FixtureRequest) -> str:
         listed = ", ".join(f"{i.device} ({i.serial_number})" for i in found)
         pytest.fail(f"{len(found)} BitScopes attached: {listed}. Pass --serial or --port")
     return found[0].device
+
+
+@pytest.fixture
+def port(request: pytest.FixtureRequest) -> str:
+    """Device node of the unit under test; see :func:`resolve_hardware_port`."""
+    pytest.importorskip("serial")
+    return resolve_hardware_port(
+        request.config.getoption("--port"), request.config.getoption("--serial")
+    )
 
 
 @pytest.fixture

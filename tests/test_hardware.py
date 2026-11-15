@@ -531,20 +531,32 @@ def test_the_converter_clamp_is_where_it_was_measured(device, loopback, loopback
     assert max(spans) - min(spans) < 0.02 * max(spans), spans
 
 
-def test_the_calibration_reports_itself_as_absolute(device):
+def test_the_calibration_reports_itself_as_absolute(device, port, request):
     """The flag follows the attached unit's own entry in the units file.
 
-    The scale was referred to an external 3.3 V rail on 2026-09-20 for unit 1.
-
-    It rested on the AWG's own assumed amplitude before that, which was
-    circular: the generator was the thing being measured. The flag says the
-    scale is anchored outside the instrument, not that it is highly accurate
-    --- the reference rail contributes about 2%.
+    Unit 1's scale was referred to an external 3.3 V rail on 2026-09-20. The
+    expectation is computed from the units file by the unit's FTDI serial, taken
+    from the port enumeration rather than from the model under test, so a
+    miswired file or lookup fails here instead of agreeing with itself. The flag
+    says the scale is anchored outside the instrument, not that it is accurate.
     """
     from bitscope.calibrate import calibration_for
+    from bitscope.transport import SerialLink
+    from bitscope.units import load_units
 
+    serial = next(i.serial_number for i in SerialLink.ports() if i.device == port)
+    entry = load_units().units.get(serial)
+    expected = (
+        entry is not None
+        and "converter_scale_v" in entry.constants
+        and entry.constants["converter_scale_v"].trusted
+    )
     model = device.model()
-    assert calibration_for(model).is_absolute == model.constants["converter_scale_v"].trusted
+    assert model.serial == serial
+    assert calibration_for(model).is_absolute == expected
+    wanted = request.config.getoption("--expect-absolute")
+    if wanted is not None:
+        assert calibration_for(model).is_absolute == (wanted == "yes")
 
 
 # -- Phase 5: the instrument API ------------------------------------------
