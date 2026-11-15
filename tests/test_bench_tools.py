@@ -20,15 +20,17 @@ def _stream(ppm, n=60, t0=1000.0):
 
 def test_exact_10khz_has_zero_error():
     t, seq = _stream(0.0)
-    d9, ppm, rms = ct.fit_rate(t, seq)
-    assert d9 == pytest.approx(10_000.0)
-    assert ppm == pytest.approx(0, abs=1e-6)
-    assert rms == pytest.approx(0, abs=1e-9)
+    fit = ct.fit_rate(t, seq)
+    assert fit.d9_hz == pytest.approx(10_000.0)
+    assert fit.ppm_error == pytest.approx(0, abs=1e-6)
+    assert fit.residual_rms_s == pytest.approx(0, abs=1e-9)
+    assert fit.d9_hz_sigma == pytest.approx(0, abs=1e-6)
+    assert fit.ppm_sigma == pytest.approx(0, abs=1e-6)
 
 
 def test_fast_uno_reads_plus_635_ppm():
     t, seq = _stream(635.0)
-    d9, ppm, _ = ct.fit_rate(t, seq)
+    d9, ppm, *_ = ct.fit_rate(t, seq)
     assert ppm == pytest.approx(635.0, abs=1e-3)
     assert d9 == pytest.approx(10_000.0 * (1 + 635e-6), rel=1e-9)
 
@@ -52,3 +54,67 @@ def test_second_banner_is_a_reset():
 
 def test_clean_run_is_not_a_reset():
     assert not ct.detect_reset([7, 8, 9], banners=1)
+
+
+def test_the_first_three_fields_keep_their_order():
+    t, seq = _stream(100.0)
+    fit = ct.fit_rate(t, seq)
+    assert tuple(fit[:3]) == (fit.d9_hz, fit.ppm_error, fit.residual_rms_s)
+
+
+def test_jittered_marks_give_a_plausible_standard_error():
+    """1 ms of receipt jitter over 300 marks: the error is non-zero and matches theory."""
+    rng = np.random.default_rng(1)
+    n, jitter_s = 300, 1e-3
+    t, seq = _stream(635.0, n=n)
+    fit = ct.fit_rate(t + rng.normal(0.0, jitter_s, n), seq)
+    # OLS slope error: jitter / sqrt(Sxx); in ppm, relative to a ~1 s period.
+    expected_ppm = jitter_s / np.sqrt(np.sum((seq - seq.mean()) ** 2)) * 1e6
+    assert fit.ppm_sigma == pytest.approx(expected_ppm, rel=0.2)
+    assert fit.d9_hz_sigma == pytest.approx(fit.ppm_sigma * 1e-6 * 10_000.0)
+    assert fit.ppm_error == pytest.approx(635.0, abs=5 * fit.ppm_sigma)
+
+
+def test_two_marks_are_refused():
+    with pytest.raises(ValueError, match="at least 3"):
+        ct.fit_rate([0.0, 1.0], [0, 1])
+
+
+def test_a_stall_is_detected_after_the_limit():
+    assert not ct.stalled(now_s=12.9, last_mark_s=10.0)
+    assert ct.stalled(now_s=13.1, last_mark_s=10.0)
+    assert ct.STALL_S == 3.0
+
+
+def test_evidence_names_carry_the_time():
+    import datetime
+
+    first = ct.evidence_path(Path("ev"), datetime.datetime(2026, 11, 15, 9, 5, 7))
+    second = ct.evidence_path(Path("ev"), datetime.datetime(2026, 11, 15, 14, 0, 0))
+    assert first == Path("ev/clock_transfer_2026-11-15T090507.json")
+    assert first != second
+
+
+def _fake_collect(seqs, t_wall):
+    return lambda port, duration_s: (seqs, t_wall, t_wall)
+
+
+def test_main_records_span_and_errors_and_never_overwrites(monkeypatch, tmp_path):
+    import datetime
+    import json
+
+    t, seq = _stream(635.0, n=10)
+    monkeypatch.setattr(ct, "_collect", _fake_collect(list(seq), list(t)))
+    monkeypatch.setattr(ct, "__file__", str(tmp_path / "clock_transfer.py"))
+
+    monkeypatch.setattr(ct, "_now", lambda: datetime.datetime(2026, 11, 15, 9, 5, 7))
+    assert ct.main(["--port", "/dev/x", "--duration-s", "300"]) == 0
+    out = tmp_path / "evidence" / "clock_transfer_2026-11-15T090507.json"
+    record = json.loads(out.read_text())
+    assert record["span_s"] == pytest.approx(t[-1] - t[0])
+    assert record["requested_duration_s"] == 300.0
+    assert "duration_s" not in record
+    assert {"d9_hz_sigma", "ppm_sigma"} <= set(record["time_time"])
+    before = out.read_text()
+    assert ct.main(["--port", "/dev/x"]) == 1
+    assert out.read_text() == before

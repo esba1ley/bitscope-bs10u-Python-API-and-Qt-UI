@@ -19,10 +19,14 @@ Compile and upload (`arduino-cli`):
 Wiring: D9 through 1 kohm to BitScope CHA; Uno GND to BitScope GND; Uno USB to
 the host.
 
-Transfer the host clock (5 minutes by default; aborts on any Uno reset):
+Transfer the host clock (5 minutes by default; aborts on any Uno reset, and
+if no mark arrives for 3 s):
 
     python3 bench/clock_transfer.py --port <port> [--duration-s 300]
 
-The result is written to `bench/evidence/clock_transfer_<date>.json`: the D9
-frequency and ppm error against `time.time()` (the reference) and against
-`time.monotonic()` (reported to show their disagreement), with residuals.
+The result is written to `bench/evidence/clock_transfer_<YYYY-MM-DDTHHMMSS>.json`
+(an existing file is never replaced): the D9 frequency and ppm error, each with
+the standard error of the fit, against `time.time()` (the reference) and
+against `time.monotonic()` (reported to show their disagreement), with
+residuals and the span the marks actually covered. The standard error is the
+fit's scatter only; it says nothing of a bias in the host clock.

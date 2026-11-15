@@ -20,12 +20,15 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 BANNER = "BITSCOPE-REFCLK v1"
 NOMINAL_D9_HZ = 10_000.0
 _MARK = re.compile(r"^MARK (\d+)$")
+#: Longest gap between marks before the run is abandoned; marks are ~1 s apart.
+STALL_S = 3.0
 
 
 def parse_marks(lines):
@@ -69,46 +72,134 @@ def detect_reset(seqs, banners):
     return any(b - a != 1 for a, b in itertools.pairwise(seqs))
 
 
-def fit_rate(t_s, seq, toggles_per_mark=20_000):
-    """Fit the D9 frequency from mark arrival times.
+class RateFit(NamedTuple):
+    """The D9 frequency fitted from a mark stream, with its uncertainty.
 
-    A mark is ``toggles_per_mark`` OC1A toggles, i.e. half that many D9
-    cycles, so ``d9_hz = toggles_per_mark / 2 / mark_period_s``.
-
-    Parameters
+    Attributes
     ----------
-    t_s : array_like
-        Host receipt time of each mark, seconds (any epoch).
-    seq : array_like
-        Mark sequence numbers.
-    toggles_per_mark : int, optional
-        OC1A toggles (= timer compares) per mark.
-
-    Returns
-    -------
     d9_hz : float
         Fitted D9 frequency, Hz.
     ppm_error : float
         Deviation from the nominal 10 kHz, parts per million.
     residual_rms_s : float
         RMS of the time residuals about the fitted line, seconds.
+    d9_hz_sigma : float
+        Standard error of ``d9_hz``, Hz, propagated from the slope's.
+    ppm_sigma : float
+        Standard error of ``ppm_error``, parts per million.
+    """
+
+    d9_hz: float
+    ppm_error: float
+    residual_rms_s: float
+    d9_hz_sigma: float
+    ppm_sigma: float
+
+
+def fit_rate(t_s, seq, toggles_per_mark=20_000):
+    """Fit the D9 frequency from mark arrival times.
+
+    A mark is ``toggles_per_mark`` OC1A toggles, i.e. half that many D9
+    cycles, so ``d9_hz = toggles_per_mark / 2 / mark_period_s``.
+
+    The mark period is the slope of an ordinary least-squares line through
+    ``(seq, t_s)``. Its standard error is ``sqrt(SSR / (n - 2) / Sxx)``, and
+    because ``d9_hz`` is inversely proportional to the period, its relative
+    standard error is the slope's. It describes the scatter of receipt times
+    about the line only: it carries nothing of a bias in the reference clock.
+
+    Parameters
+    ----------
+    t_s : array_like
+        Host receipt time of each mark, seconds (any epoch).
+    seq : array_like
+        Mark sequence numbers; at least three.
+    toggles_per_mark : int, optional
+        OC1A toggles (= timer compares) per mark.
+
+    Returns
+    -------
+    RateFit
+        The first three fields are ``(d9_hz, ppm_error, residual_rms_s)``, in
+        the order this function has always returned them.
+
+    Raises
+    ------
+    ValueError
+        With fewer than three marks, when no standard error exists.
     """
     t = np.asarray(t_s, dtype=float)
     s = np.asarray(seq, dtype=float)
+    if t.size < 3:
+        raise ValueError(f"need at least 3 marks to fit a rate with an error; got {t.size}")
     period_s, intercept_s = np.polyfit(s, t, 1)
     d9_hz = toggles_per_mark / 2.0 / period_s
     resid = t - (period_s * s + intercept_s)
     rms = float(np.sqrt(np.mean(resid**2)))
-    return float(d9_hz), float((d9_hz / NOMINAL_D9_HZ - 1.0) * 1e6), rms
+    sxx = float(np.sum((s - s.mean()) ** 2))
+    period_sigma_s = float(np.sqrt(np.sum(resid**2) / (t.size - 2) / sxx))
+    d9_sigma = abs(d9_hz) * period_sigma_s / abs(period_s)
+    return RateFit(
+        float(d9_hz),
+        float((d9_hz / NOMINAL_D9_HZ - 1.0) * 1e6),
+        rms,
+        float(d9_sigma),
+        float(d9_sigma / NOMINAL_D9_HZ * 1e6),
+    )
+
+
+def stalled(now_s, last_mark_s, limit_s=STALL_S):
+    """Report whether the mark stream has gone quiet for too long.
+
+    Parameters
+    ----------
+    now_s, last_mark_s : float
+        The current time and the receipt time of the last mark (or the start
+        of collection, before the first), on the same monotonic clock.
+    limit_s : float, optional
+        Longest tolerated gap. Marks are nominally 1 s apart.
+
+    Returns
+    -------
+    bool
+        True once more than ``limit_s`` has passed without a mark.
+    """
+    return now_s - last_mark_s > limit_s
+
+
+def evidence_path(directory, when):
+    """Return the evidence file for a run started at ``when``.
+
+    The name carries the time as well as the date, so a second run on the
+    same day does not replace the first; :func:`main` also refuses to
+    overwrite a file that exists.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Where evidence is kept.
+    when : datetime.datetime
+        The run's start time.
+
+    Returns
+    -------
+    pathlib.Path
+        ``<directory>/clock_transfer_<YYYY-MM-DDTHHMMSS>.json``.
+    """
+    return Path(directory) / f"clock_transfer_{when.strftime('%Y-%m-%dT%H%M%S')}.json"
 
 
 def _collect(port, duration_s):
     import serial  # deferred: only the bench run needs it
 
     seqs, t_wall, t_mono, banners = [], [], [], 0
-    with serial.Serial(port, 115200, timeout=2.0) as ser:
+    # A short read timeout, so a silent Uno is noticed within the stall limit
+    # rather than after one long blocking read.
+    with serial.Serial(port, 115200, timeout=0.5) as ser:
         ser.reset_input_buffer()
-        deadline = time.monotonic() + duration_s
+        start = time.monotonic()
+        deadline = start + duration_s
+        last_mark = start
         while time.monotonic() < deadline:
             raw = ser.readline()
             tw, tm = time.time(), time.monotonic()
@@ -120,37 +211,65 @@ def _collect(port, duration_s):
                     seqs.append(n)
                     t_wall.append(tw)
                     t_mono.append(tm)
+                    last_mark = tm
             if detect_reset(seqs, banners if banners else 1):
                 raise RuntimeError(f"reference clock reset (seq {seqs[-3:]})")
+            if stalled(tm, last_mark):
+                raise RuntimeError(
+                    f"no MARK for {tm - last_mark:.1f} s (limit {STALL_S:g} s); "
+                    f"{len(seqs)} marks received. Is the Uno running the sketch?"
+                )
     return seqs, t_wall, t_mono
 
 
+def _now():
+    return datetime.datetime.now()
+
+
+def _fit_record(fit):
+    return {
+        "d9_hz": fit.d9_hz,
+        "d9_hz_sigma": fit.d9_hz_sigma,
+        "ppm_error": fit.ppm_error,
+        "ppm_sigma": fit.ppm_sigma,
+        "residual_rms_s": fit.residual_rms_s,
+    }
+
+
 def main(argv=None):
-    """Run the transfer and write ``bench/evidence/clock_transfer_<date>.json``."""
+    """Run the transfer and write ``bench/evidence/clock_transfer_<timestamp>.json``."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", required=True, help="the Uno's serial port")
     ap.add_argument("--duration-s", type=float, default=300.0)
     args = ap.parse_args(argv)
 
+    started = _now()
+    out = evidence_path(Path(__file__).parent / "evidence", started)
+    if out.exists():
+        print(f"refusing to overwrite {out}", file=sys.stderr)
+        return 1
     seqs, t_wall, t_mono = _collect(args.port, args.duration_s)
     if len(seqs) < 3:
         print("too few marks to fit", file=sys.stderr)
         return 1
-    d9_w, ppm_w, rms_w = fit_rate(t_wall, seqs)
-    d9_m, ppm_m, rms_m = fit_rate(t_mono, seqs)
+    wall = fit_rate(t_wall, seqs)
+    mono = fit_rate(t_mono, seqs)
     record = {
-        "date": datetime.date.today().isoformat(),
+        "date": started.date().isoformat(),
+        "started": started.isoformat(timespec="seconds"),
         "port": args.port,
-        "duration_s": args.duration_s,
+        "requested_duration_s": args.duration_s,
+        # What the fit actually spans, first mark to last, by the reference.
+        "span_s": t_wall[-1] - t_wall[0],
         "marks": len(seqs),
         "reference": "time.time()",
-        "time_time": {"d9_hz": d9_w, "ppm_error": ppm_w, "residual_rms_s": rms_w},
-        "monotonic": {"d9_hz": d9_m, "ppm_error": ppm_m, "residual_rms_s": rms_m},
-        "clock_disagreement_ppm": ppm_m - ppm_w,
+        "time_time": _fit_record(wall),
+        "monotonic": _fit_record(mono),
+        "clock_disagreement_ppm": mono.ppm_error - wall.ppm_error,
     }
-    out = Path(__file__).parent / "evidence" / f"clock_transfer_{record['date']}.json"
     out.parent.mkdir(exist_ok=True)
-    out.write_text(json.dumps(record, indent=2) + "\n")
+    with out.open("x") as fh:  # never replace earlier evidence
+        fh.write(json.dumps(record, indent=2) + "\n")
     print(json.dumps(record, indent=2))
     print(f"wrote {out}")
     return 0
