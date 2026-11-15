@@ -116,6 +116,13 @@ reach on this hardware. If Phase 10 finds the comparator output (`C1OUT`) can be
 routed to a pin, the shared edge can come from unit 1 itself rather than an
 external source; that is still this decision, not a reversal of it.
 
+**Amendment (2026-11-14), the same day.** The context above was written from
+photographs of the wrong board. Sigrok's photographs of a BS10U Rev 2.1 settle
+it: the reference is a **20.000 MHz crystal** (Y1) on the dsPIC's oscillator
+pins, not an oscillator module. A shared clock would mean driving the
+oscillator input from outside and depends on how the firmware configures the
+oscillator --- harder than swapping a can, and still declined.
+
 ---
 
 ## D-0025 — Persistence lives per view, and fades by half-life

@@ -58,6 +58,31 @@ it, but no text is copied into the package.
 
 ---
 
+## sigrok wiki photographs — CC BY-SA 3.0
+
+Photographs by **Bert** (sigrok wiki user `Bert`), uploaded 2013-08-11 to the
+[BitScope BS10](https://sigrok.org/wiki/BitScope_BS10) page and licensed
+**Creative Commons Attribution-ShareAlike 3.0**
+(<https://creativecommons.org/licenses/by-sa/3.0/>). Retrieved 2026-11-14.
+
+| File here | Source |
+|---|---|
+| `reference/pcb_pics/BitScope_BS10_PCB_top.jpg` | [File:BitScope_BS10_PCB_top.jpg](https://sigrok.org/wiki/File:BitScope_BS10_PCB_top.jpg), original, unmodified |
+| `reference/pcb_pics/BitScope_BS10_PCB_bottom.jpg` | [File:BitScope_BS10_PCB_bottom.jpg](https://sigrok.org/wiki/File:BitScope_BS10_PCB_bottom.jpg), original, unmodified |
+| `docs/_static/BitScope_BS10_sigrok.png` | [File:BitScope_BS10.png](https://sigrok.org/wiki/File:BitScope_BS10.png), the wiki's own 799-pixel rendition |
+| `docs/_static/BitScope_BS10_PCB_top_sigrok.jpg` | [File:BitScope_BS10_PCB_top.jpg](https://sigrok.org/wiki/File:BitScope_BS10_PCB_top.jpg), the wiki's own 800-pixel rendition |
+
+**ShareAlike applies to these image files**, including the scaled
+renditions: anyone redistributing them must keep them under CC BY-SA 3.0 with
+this attribution. It does not extend to the documentation that displays them,
+which stays MIT; an image shown unmodified alongside other material is not an
+adaptation of it. Each figure caption carries the attribution as well.
+
+The board photographed is Bert's unit, a Rev 2.1 board, not necessarily the
+revision of the units on this bench.
+
+---
+
 ## Distributor specification sheet — no licence stated
 
 `reference/BS10_Specifications_PS4SV_datadynamics.html` is a copy of
