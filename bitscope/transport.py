@@ -28,6 +28,7 @@ from __future__ import annotations
 import pathlib
 import time
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 from bitscope.errors import (
@@ -81,6 +82,27 @@ class Link(Protocol):
         return 0
 
 
+@dataclass(frozen=True)
+class PortInfo:
+    """A discovered BitScope serial port.
+
+    Attributes
+    ----------
+    device : str
+        Device node, e.g. ``/dev/cu.usbserial-<serial>``.
+    serial_number : str or None
+        USB serial number, or ``None`` if the platform does not report one.
+    manufacturer, product, description : str or None
+        USB descriptor strings, where the platform reports them.
+    """
+
+    device: str
+    serial_number: str | None
+    manufacturer: str | None
+    product: str | None
+    description: str | None
+
+
 class SerialLink:
     """A :class:`~bitscope.transport.Link` backed by a serial port.
 
@@ -104,17 +126,49 @@ class SerialLink:
             port, baudrate=NOMINAL_BAUD, timeout=timeout, write_timeout=2.0
         )
         self.port = port
+        self.serial_number: str | None = self._lookup_serial(port)
+
+    @staticmethod
+    def _lookup_serial(port: str) -> str | None:
+        """Return the USB serial of the enumerated port ``port``, or ``None``."""
+        from serial.tools import list_ports
+
+        try:
+            for p in list_ports.comports():
+                if p.device == port:
+                    return p.serial_number
+        except OSError:
+            return None
+        return None
+
+    @staticmethod
+    def ports() -> list[PortInfo]:
+        """Return the BitScope serial ports, with their USB descriptors.
+
+        A port matches on VID:PID ``0403:6001`` and is not a ``/dev/tty.*``
+        node. Because that VID:PID is FTDI's generic one (an Arduino clone or
+        any FTDI cable shares it), a port is also excluded when its manufacturer
+        string is present and does not contain ``METACHIP`` (case-insensitive).
+        An absent manufacturer string keeps the port, so a BitScope is never
+        hidden on a platform that does not report it.
+        """
+        from serial.tools import list_ports
+
+        found = []
+        for p in list_ports.comports():
+            if p.vid != USB_VID or p.pid != USB_PID or p.device.startswith("/dev/tty."):
+                continue
+            if p.manufacturer and "METACHIP" not in p.manufacturer.upper():
+                continue
+            found.append(
+                PortInfo(p.device, p.serial_number, p.manufacturer, p.product, p.description)
+            )
+        return found
 
     @staticmethod
     def discover() -> list[str]:
-        """Return device nodes matching the BitScope USB identifiers."""
-        from serial.tools import list_ports
-
-        return [
-            p.device
-            for p in list_ports.comports()
-            if p.vid == USB_VID and p.pid == USB_PID and not p.device.startswith("/dev/tty.")
-        ]
+        """Return device nodes of the BitScope ports; see :meth:`ports`."""
+        return [p.device for p in SerialLink.ports()]
 
     def write(self, data: bytes) -> None:
         """Write all of ``data`` to the port and flush it.
@@ -166,9 +220,16 @@ class FakeLink:
     script : iterable
         Pairs of ``(expected_write, response_chunks)``: the bytes the code under
         test is expected to write, and the list of chunks to return for it.
+    serial_number : str or None
+        USB serial the link reports, as a real link would.
     """
 
-    def __init__(self, script: Iterable[tuple[bytes, Sequence[bytes]]]):
+    def __init__(
+        self,
+        script: Iterable[tuple[bytes, Sequence[bytes]]],
+        serial_number: str | None = None,
+    ):
+        self.serial_number = serial_number
         self._script = list(script)
         self._step = 0
         self._chunks: list[bytes] = []
@@ -252,6 +313,7 @@ class RecordingLink:
 
     def __init__(self, inner: Link):
         self._inner = inner
+        self.serial_number = getattr(inner, "serial_number", None)
         self.transcript: list[tuple[str, bytes]] = []
 
     def write(self, data: bytes) -> None:
@@ -342,6 +404,11 @@ class Transport:
         self._reset_settle = reset_settle
         self._clock = clock
         self._buffer = bytearray()
+
+    @property
+    def serial_number(self) -> str | None:
+        """USB serial of the underlying link, or ``None`` if it has none."""
+        return getattr(self._link, "serial_number", None)
 
     # -- raw reads ---------------------------------------------------------
 
