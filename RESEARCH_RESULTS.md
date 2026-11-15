@@ -269,6 +269,13 @@ curl -s 'http://web.archive.org/cdx/search/cdx?url=bitscope.com/download/files/&
 - **BitScope, "The BitScope Virtual Machine"**, <https://docs.bitscope.com/LYK5QKSL/>
   --- the vendor's own protocol documentation, archived at
   `reference/bitscope-vm-docs/` (retrieved 2026-09-13; CC BY-NC-ND 4.0)
+- **Data Dynamics (Japan), "BS10 Specifications (PS4SV)"**,
+  <https://www.datadynamics.co.jp/Bitscope/images/BS10Specifications.htm> ---
+  a distributor's page, itself saved from a published Google Sheet; undated.
+  Archived at `reference/BS10_Specifications_PS4SV_datadynamics.html`
+  (retrieved 2026-11-14; SHA-256 `ea637577…0131a2`; no licence stated). A
+  secondary source: its figures are `DOCUMENTED`, and the ones used are in
+  `.claude/ARCHITECTURE.md` under "Electrical ratings, documented".
 - sigrok — [BitScope BS10](https://sigrok.org/wiki/BitScope_BS10),
   [BS10/Info (USB descriptors)](https://www.sigrok.org/wiki/BitScope_BS10/Info)
 - [jonathanhogg/scopething](https://github.com/jonathanhogg/scopething)

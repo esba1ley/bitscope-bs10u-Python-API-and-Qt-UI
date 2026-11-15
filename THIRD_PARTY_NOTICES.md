@@ -58,6 +58,19 @@ it, but no text is copied into the package.
 
 ---
 
+## Distributor specification sheet — no licence stated
+
+`reference/BS10_Specifications_PS4SV_datadynamics.html` is a copy of
+<https://www.datadynamics.co.jp/Bitscope/images/BS10Specifications.htm>, saved
+2026-11-14 (SHA-256
+`ea6375776e7e43dc6e82e36f3f18ebcac56f63fd0af23c50c060f75d0f0131a2`). The page
+states no licence; copyright remains with its owner, presumed to be Data
+Dynamics or BitScope Designs. It is archived unmodified, for reference only,
+because the vendor's own specification pages are offline. Nothing in `bitscope/`
+is derived from it; figures taken from it are cited, not copied.
+
+---
+
 ## jonathanhogg/scopething — BSD 2-Clause
 
 <https://github.com/jonathanhogg/scopething>
