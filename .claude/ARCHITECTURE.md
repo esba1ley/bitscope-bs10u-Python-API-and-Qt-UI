@@ -112,7 +112,11 @@ What follows from it:
 ### Electrical ratings, documented
 
 From the Data Dynamics "BS10 Specifications (PS4SV)" sheet, a secondary source
-(RESEARCH_RESULTS.md §7). `DOCUMENTED`, not measured:
+(RESEARCH_RESULTS.md §7). `DOCUMENTED`, not measured. The vendor's own product
+page is the root source and agrees where it speaks --- 40 MSps logic, two
+level-adjustable logic channels, 5 V and 3.3 V on the header --- but its
+specification table has not yet been retrieved; until it is, the figures below
+rest on the distributor alone:
 
 | Property | Value |
 |---|---|

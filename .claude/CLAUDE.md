@@ -210,6 +210,14 @@ intent**, not as an ABI to match — see DECISIONS.md D-0004. Its enums are
 never read per-model capability out of them. The vendor's own `report.c` probes
 for capability at runtime — do the same.
 
+**The vendor's product page is the root source for product claims:**
+<https://web.archive.org/web/20250201190608/https://www.bitscope.com/product/BS10/>
+(the bench owner's ruling, 2026-11-14). Where it and a secondary source (the
+Data Dynamics sheet, sigrok) disagree, it wins; where it is silent, cite the
+secondary source as such. Its "Specifications" sub-page (`?p=specs`) was not
+yet retrieved --- the archive was offline. RESEARCH_RESULTS §7 records what it
+says.
+
 **The primary protocol reference is the vendor's own, archived in
 `reference/bitscope-vm-docs/`** — BitScope's "The BitScope Virtual Machine"
 page, taken 2026-09-13 before it could follow the rest of their site offline.

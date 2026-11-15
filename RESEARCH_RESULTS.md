@@ -269,6 +269,26 @@ curl -s 'http://web.archive.org/cdx/search/cdx?url=bitscope.com/download/files/&
 - **BitScope, "The BitScope Virtual Machine"**, <https://docs.bitscope.com/LYK5QKSL/>
   --- the vendor's own protocol documentation, archived at
   `reference/bitscope-vm-docs/` (retrieved 2026-09-13; CC BY-NC-ND 4.0)
+- **BitScope, "BitScope Mini | BS10" product page** --- **the root vendor
+  source for product claims** (bench owner, 2026-11-14),
+  <https://web.archive.org/web/20250201190608/https://www.bitscope.com/product/BS10/>,
+  © BitScope Designs; cited, not archived. It names the product **"BitScope
+  Mini Model 10"**, which settles the BS10 / "BitScope Mini" / `VM10` naming.
+  Claims used elsewhere:
+  - 100 MHz analog bandwidth; 40 MSps logic capture (25 ns); 2 analog and 8
+    logic channels; analog shown "sampled at 20 MHz".
+  - "level adjustable logic comparators for two of its eight logic channels"
+    --- the D6/D7 thresholds.
+  - "provides both 5V & 3.3V, I/O & clock signals"; "serial control of
+    connected devices"; the "Smart Port Interface" --- consistent with GPO/GPI
+    being a serial port (Phase 10).
+  - A/D with a "3ns aperture"; "multi-range analog channels with adjustable
+    input offsets"; waveform and clock generation simultaneously, up to 1024
+    steps per period.
+
+  Its "Specifications" sub-page (`?p=specs`) could not be retrieved on
+  2026-11-14 (archive offline); retry before relying on the distributor's
+  figures.
 - **BitScope, "BitScope Circuit Design"**,
   <https://web.archive.org/web/20250113122132/http://bitscope.com/design/hardware/>
   --- schematics (`Bs11-1..5.PDF`) and walkthrough of **the original BitScope**
