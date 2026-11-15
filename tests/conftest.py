@@ -55,9 +55,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=None,
         choices=("yes", "no"),
         help=(
-            "assert the attached unit's calibration reports is_absolute as given: "
-            "'yes' with BITSCOPE_UNITS pointing at bench/units.yaml, 'no' with no "
-            "units file; omitted, the flag is checked against the units file only"
+            "assert every absolute flag of the attached unit (converter, clock, and "
+            "each channel's volts) reads as given: 'yes' with BITSCOPE_UNITS pointing "
+            "at bench/units.yaml, 'no' with no units file; omitted, the flags are "
+            "checked against the units file only"
         ),
     )
     parser.addoption(

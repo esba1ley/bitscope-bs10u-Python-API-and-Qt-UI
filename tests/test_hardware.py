@@ -532,31 +532,59 @@ def test_the_converter_clamp_is_where_it_was_measured(device, loopback, loopback
 
 
 def test_the_calibration_reports_itself_as_absolute(device, port, request):
-    """The flag follows the attached unit's own entry in the units file.
+    """Every absolute flag follows the attached unit's own entry in the units file.
 
     Unit 1's scale was referred to an external 3.3 V rail on 2026-09-20. The
-    expectation is computed from the units file by the unit's FTDI serial, taken
-    from the port enumeration rather than from the model under test, so a
-    miswired file or lookup fails here instead of agreeing with itself. The flag
-    says the scale is anchored outside the instrument, not that it is accurate.
+    expectations are computed from the units file by the unit's FTDI serial,
+    taken from the port enumeration rather than from the model under test, and
+    by the rules restated here rather than imported: the clock alone decides the
+    seconds flag; a channel's volts need the converter scale and that channel's
+    gain and offset all trusted (D-0032). A miswired file or lookup therefore
+    fails here instead of agreeing with itself. With ``--expect-absolute``,
+    every flag must also equal the stated answer. A flag says the axis is
+    anchored outside the instrument, not that it is accurate.
     """
     from bitscope.calibrate import calibration_for
+    from bitscope.scope import Scope
     from bitscope.transport import SerialLink
     from bitscope.units import load_units
 
     serial = next(i.serial_number for i in SerialLink.ports() if i.device == port)
     entry = load_units().units.get(serial)
-    expected = (
-        entry is not None
-        and "converter_scale_v" in entry.constants
-        and entry.constants["converter_scale_v"].trusted
-    )
+    constants = {} if entry is None else entry.constants
+
+    def trusted(name):
+        return name in constants and constants[name].trusted
+
+    scale = trusted("converter_scale_v")
+    expected = {
+        "converter": scale,
+        "seconds": trusted("primary_clock_rate_hz"),
+        **{
+            f"volts {ch}": scale
+            and trusted(f"channel_{ch.lower()}_gain")
+            and trusted(f"channel_{ch.lower()}_offset_v")
+            for ch in ("A", "B")
+        },
+    }
+
     model = device.model()
     assert model.serial == serial
-    assert calibration_for(model).is_absolute == expected
+    # Built over the open machine, not a second port: never close it here.
+    scope = Scope(vm=device)
+    actual = {
+        "converter": calibration_for(model).is_absolute,
+        "seconds": scope.seconds_are_absolute,
+        **{
+            f"volts {ch}": scope.calibration.is_absolute and scope.correction(ch).is_absolute
+            for ch in ("A", "B")
+        },
+    }
+    assert actual == expected, f"units file {load_units().path} entry {serial}"
+    assert scope.volts_are_absolute == (expected["volts A"] and expected["volts B"])
     wanted = request.config.getoption("--expect-absolute")
     if wanted is not None:
-        assert calibration_for(model).is_absolute == (wanted == "yes")
+        assert actual == dict.fromkeys(expected, wanted == "yes")
 
 
 # -- Phase 5: the instrument API ------------------------------------------
