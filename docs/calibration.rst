@@ -225,12 +225,16 @@ are all trusted, so "absolute" vouches for zero as well as for scale.
 
    .. code-block:: sh
 
-      export BITSCOPE_UNITS=bench/units.yaml
+      export BITSCOPE_UNITS=bench/units.yaml     # relative: run from the repository root
       pytest -q -m hardware --expect-absolute yes
 
-   ``--expect-absolute yes|no`` makes the hardware tier assert which way the
-   flags should read, so a run against the wrong file fails instead of quietly
-   passing.
+   A relative ``BITSCOPE_UNITS`` resolves against the current directory, so run
+   from the repository root or give an absolute path. The hardware tier always
+   checks every absolute flag --- the converter scale's, the clock's, and each
+   channel's volts --- against what the selected file's entry for the unit
+   says. ``--expect-absolute yes|no`` additionally requires every one of them
+   to read as given, so a run against the wrong file fails instead of agreeing
+   with it.
 
 Writing the file
 ~~~~~~~~~~~~~~~~
@@ -240,7 +244,8 @@ script writes it for you. Every mode of ``spike/calibrate_absolute.py`` takes
 ``--write [PATH]`` (the active file by default), with ``--reference`` naming
 what the applied value came from and ``--uncertainty-rel`` its relative
 uncertainty. The script records each result as ``measured`` under the attached
-unit's serial, generates the note from the run, and moves the entry it
+unit's serial --- except the anchor channel's gain in ``voltage`` mode, written
+as ``derived`` and 1.0 by construction --- generates the note from the run, and moves the entry it
 replaces into ``history``. An offset's uncertainty is the larger of the
 relative figure and the reading's own spread, since a relative uncertainty on
 a value near zero would claim an exactness the measurement does not have.
@@ -265,9 +270,18 @@ lock**: do not run two writers against one file at once.
 Bringing up a new unit
 ----------------------
 
-What to do when a further BS10U is plugged in, in order. Each step that writes
-is a ``--write`` run of ``spike/calibrate_absolute.py``; with more than one
-unit attached, name the new one with ``--serial`` on every command.
+What to do when a further BS10U is plugged in, in order. First select the
+units file for the whole session, so that every step below reads and writes
+the same one (a relative path resolves against the current directory: run
+from the repository root, or give an absolute path):
+
+.. code-block:: sh
+
+   export BITSCOPE_UNITS=<units file>
+
+Each step that writes is a ``--write`` run of ``spike/calibrate_absolute.py``;
+with more than one unit attached, name the new one with ``--serial`` on every
+command.
 
 1. **Find its serial.** ``python -m serial.tools.list_ports -v`` lists it,
    with the USB descriptor strings; record the output and the ``?`` reply, and
@@ -327,9 +341,10 @@ unit attached, name the new one with ``--serial`` on every command.
       python3 spike/calibrate_absolute.py time --applied <hz> --channel A \
           --serial <serial> --write --reference "<source>" --uncertainty-rel <fraction>
 
-8. **Run the hardware tier against it** with the file selected, expecting
-   absolute flags, and look at the status bar: the badge should be gone.
+8. **Run the hardware tier against it**, expecting every absolute flag ---
+   converter, clock, and each channel's volts --- to read ``True``, and look at
+   the status bar: the badge should be gone.
 
    .. code-block:: sh
 
-      BITSCOPE_UNITS=<units file> pytest -q -m hardware --serial <serial> --expect-absolute yes
+      pytest -q -m hardware --serial <serial> --expect-absolute yes

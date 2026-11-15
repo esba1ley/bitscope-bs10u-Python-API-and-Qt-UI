@@ -81,8 +81,10 @@ pytest -q -m hardware                  # only HIL tests; requires a BS10U attach
 pytest -q -m hardware --loopback-channel=B   # ... with the generator jumpered to B
 pytest -q -m hardware --serial <serial>      # ... choosing one of several units
 
-# The hardware tier reads unit 1's calibration only with the units file selected;
-# --expect-absolute makes it assert which way the flags must read:
+# The hardware tier reads unit 1's calibration only with the units file selected
+# (relative path: run from the repo root). It checks the converter, clock and
+# per-channel volts flags against the file's entry; --expect-absolute also
+# requires every one of them to read as given:
 BITSCOPE_UNITS=bench/units.yaml pytest -q -m hardware --expect-absolute yes
 pytest -q -m hardware --expect-absolute no   # no units file: unit 1 uncalibrated
 

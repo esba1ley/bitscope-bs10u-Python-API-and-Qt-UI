@@ -634,9 +634,11 @@ in ARCHITECTURE, "Unit identity", and the narrative in JOURNAL, 2026-11-15.
   `bench/units.yaml` and requires value, provenance and note to be identical.
 - **Criterion 2 met in the protocol tier.** An unrecognised serial resolves to
   `TYPICAL` and reports both flags `False`
-  (`test_an_unknown_serial_is_absolute_on_neither_axis`); every scripted
-  capture on an unidentified link already captures on those constants. On the
-  instrument it is the no-units-file run of criterion 3.
+  (`test_an_unknown_serial_is_absolute_on_neither_axis`). The capture evidence
+  uses serial-less links: every scripted capture runs on an unidentified
+  `FakeLink`, and an unrecognised serial takes the same `resolve_model` branch
+  (no entry, base constants). On the instrument it is the no-units-file run of
+  criterion 3.
 - **Criterion 3 not yet met.** The hardware tier has not been run since the
   change. It needs the bench, run twice: with `BITSCOPE_UNITS=bench/units.yaml`
   and `--expect-absolute yes`, and with no units file and
@@ -649,7 +651,8 @@ Also waiting on that bench session, beyond the criteria:
 
 - **The rebuilt clock-reference fixture**, on
   `ft/esbailey/issue-1-reference-clock-fixture` (pending merge), must
-  reproduce unit 1's 40 002 700 ± 1000 Hz before it is trusted on unit 2.
+  reproduce unit 1's clock (ARCHITECTURE, "Primary clock, measured") within
+  its uncertainty before it is trusted on unit 2.
 - **"Throughput, measured"** is not re-measured. The cached model removes one
   `?` exchange per capture; the saving is unquantified.
 - **The GUI figures** (`spike/shoot_gui_figures.py`) still show the old status

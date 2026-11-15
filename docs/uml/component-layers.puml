@@ -35,7 +35,7 @@ node "Host (macOS arm64)" {
     VM -- pVM
   }
 
-  artifact "units file (YAML)\n$BITSCOPE_UNITS or\n$HOME/.config/bitscope/units.yaml" as UnitsYaml
+  artifact "units file (YAML)\n$BITSCOPE_UNITS, else\n$XDG_CONFIG_HOME/bitscope/units.yaml,\nelse $HOME/.config/bitscope/units.yaml" as UnitsYaml
 
   component "AppleUSBFTDI\n<<in-kernel VCP>>" as FTDIDriver
   interface "/dev/cu.usbserial-*" as DevNode

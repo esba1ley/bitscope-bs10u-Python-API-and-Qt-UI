@@ -64,6 +64,7 @@ package "bitscope" {
   end note
 
   class RecordingLink {
+    + serial_number : str | None
     + transcript : list<tuple>
     + save(path, header) : void
   }
@@ -117,6 +118,7 @@ package "bitscope" {
 
   class DeviceModel <<(D,#AAD4F5) frozen dataclass>> {
     + revision : str
+    + name : str
     + constants : Mapping<str, Constant>
     + serial : str | None
     + units_source : str | None
@@ -127,11 +129,15 @@ package "bitscope" {
     + path : Path
     + units : Mapping<str, UnitEntry>
   }
-  note bottom of UnitsFile
-    bitscope.units: load_units(), resolve_model(),
-    write_unit_constants(). Read only when the
-    link reports a serial; an entry replaces the
-    model's TYPICAL constants one by one.
+  class "bitscope.units" as unitsfns <<module>> {
+    + {static} load_units(path) : UnitsFile
+    + {static} resolve_model(base, serial, units) : DeviceModel
+    + {static} write_unit_constants(path, serial, revision, updates) : void
+  }
+  note bottom of unitsfns
+    Read only when the link reports a serial;
+    an entry replaces the model's TYPICAL
+    constants one by one.
   end note
 
   package "errors" {
@@ -153,7 +159,8 @@ Transport o--> "1" Link : delegates to >
 VirtualMachine *--> "1" Transport
 VirtualMachine ..> REGISTERS : looks up >
 VirtualMachine o--> "0..1" DeviceModel : caches >
-VirtualMachine ..> UnitsFile : resolves through, once >
+VirtualMachine ..> unitsfns : resolves through, once >
+unitsfns ..> UnitsFile : returns >
 SerialLink ..> PortInfo : enumerates >
 REGISTERS *--> "72" Register
 
@@ -167,6 +174,6 @@ Transport ..> EchoMismatchError : <<throws>>
 Transport ..> ReplyTimeoutError : <<throws>>
 Transport ..> ResetFailedError : <<throws>>
 Register ..> UnknownRegisterError : <<throws>>
-UnitsFile ..> UnitsFileError : <<throws>>
+unitsfns ..> UnitsFileError : <<throws>>
 
 @enduml

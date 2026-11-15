@@ -1470,7 +1470,7 @@ Two tiers, split by pytest marker:
   cheapest way to check calibration without external gear.
 
 **Units files are hermetic.** An autouse fixture in `tests/conftest.py` points
-`BITSCOPE_UNITS` at `tests/fixtures/units/none.yaml`, an empty file, for every
+`BITSCOPE_UNITS` at `tests/fixtures/units/none.yaml`, a units file with no entries, for every
 non-hardware test, so no test's outcome depends on the developer's own
 `~/.config` or on `bench/units.yaml`. Tests that need unit 1 use the
 `unit1_model` fixture, which reads `bench/units.yaml` by explicit path; tests of
@@ -1479,12 +1479,16 @@ are pinned by `tests/fixtures/unit_BSVXIUHK_constants.json`, frozen before the
 migration from what `models.py` then returned.
 
 The **hardware tier selects the file itself**: `BITSCOPE_UNITS=bench/units.yaml`
-for a calibrated run. The port comes from `--port`, else `--serial`, else
-discovery, which fails naming the units if more than one is attached; no
-default port exists anywhere. `--expect-absolute yes|no` asserts which way the
-flags must read, since without it the absolute-flag test checks the flag only
-against what the active units file says --- consistent either way, so a run
-against the wrong file would pass. Spikes resolve the port the same way through
+for a calibrated run (relative, so from the repository root). The port comes
+from `--port`, else `--serial`, else discovery, which fails naming the units if
+more than one is attached; no default port exists anywhere. The absolute-flag
+test takes the unit's serial from port enumeration, reads its entry with
+`load_units()`, and derives each flag's expectation from the file by the rules
+restated in the test: the converter scale's, the clock's (`seconds_are_absolute`),
+and each channel's volts (scale, gain and offset all trusted, D-0032). That is
+consistent with *whatever* file is selected, so a run against the wrong file
+would still pass; `--expect-absolute yes|no` closes that by requiring every one
+of those flags to read as given. Spikes resolve the port the same way through
 `spike/_port.py`.
 
 **Scripted captures share the driver's register sequence.**

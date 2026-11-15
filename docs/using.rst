@@ -31,7 +31,7 @@ is an accident. Say which one you mean:
    scope = Scope("/dev/cu.usbserial-<serial>")         # or by device node
 
    scope.serial        # the unit's FTDI serial, or None if the link reports none
-   scope.unit_label    # its label from the units file, else the serial
+   scope.unit_label    # its units-file label, else the serial, else "unidentified"
    scope               # <Scope BS001003 · <serial> (unit 1) on /dev/cu...>
 
 Giving both a port and a serial is a :class:`ValueError`. The serial is also
