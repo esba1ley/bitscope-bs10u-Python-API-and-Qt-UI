@@ -32,6 +32,9 @@ and is deliberately not importable from the driver.
    registers.register
    models.DeviceModel
    models.identify
+   units.load_units
+   units.resolve_model
+   units.write_unit_constants
    capture.capture
    capture.plan_capture
    calibrate.ConverterCalibration
@@ -59,6 +62,7 @@ and is deliberately not importable from the driver.
    calibrate
    transport
    models
+   units
    registers
    errors
    gui
