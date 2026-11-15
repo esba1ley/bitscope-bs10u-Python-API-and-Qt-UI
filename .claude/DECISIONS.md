@@ -5,6 +5,73 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0032 — A channel's volts are absolute only if its gain and offset are both trusted
+
+**Status:** Accepted · 2026-11-14
+
+**Context:** `corrections_for` set a channel's `is_absolute` from its gain
+alone. With per-unit constants (D-0029), a unit whose entry has a measured
+scale and gains but no measured offsets would report absolute volts while
+applying another unit's offsets, about 5 mV.
+
+**Decision:** A channel reports `is_absolute` only when its gain **and** its
+offset are trusted.
+
+**Consequences:** "Absolute" now vouches for zero as well as scale. No change
+for unit 1, whose offsets are `derived`. Bringing up a unit needs the grounded
+`channel --zero` pass on each channel before its volts read absolute. Rejected:
+keeping the gain-only rule and documenting that "absolute" does not cover the
+offset --- a flag whose meaning needs a footnote is the problem D-0020 exists
+to prevent. Spec: `.claude/specs/2026-11-14-per-unit-calibration-design.md`.
+
+---
+
+## D-0031 — Resolve unit identity through the link; cache the model on the VM
+
+**Status:** Accepted · 2026-11-14
+
+**Context:** `capture()` and `start_waveform()` read constants through
+`vm.model()` on every call (`capture.py:647`, `generator.py:185`), bypassing
+`Scope`. Per-unit constants resolved in `Scope` alone would leave the clock
+wrong on exactly the paths that use it.
+
+**Decision:** The FTDI serial travels with the link: `SerialLink`,
+`Transport`, and `FakeLink`/`RecordingLink` all expose `serial_number`.
+`VirtualMachine.model()` resolves revision, serial and units file once and
+caches the result; `model(refresh=True)` re-identifies. Discovery excludes
+FTDI devices whose manufacturer string is present and not `METACHIP`, and more
+than one BitScope with no port or serial named raises `AmbiguousDeviceError`.
+
+**Consequences:** `capture.py` and `generator.py` need no change, and each
+capture saves a `?` round trip. An edit to the units file is not seen until
+the device is reopened or refreshed. Every scripted test that encodes one `?`
+per `model()` call changes. Rejected: passing constants explicitly into
+`capture()` and `start_waveform()` (widens two public signatures to fix a
+lookup); resolving in `Scope` only (leaves the clock wrong).
+
+---
+
+## D-0030 — `Provenance.TYPICAL` for constants not established on this unit
+
+**Status:** Accepted · 2026-11-14
+
+**Context:** An unrecognised unit should still convert counts and ticks, but
+nothing about it has been measured. `PROVISIONAL` already means a caveat on
+*this unit's own* measurement.
+
+**Decision:** Add `Provenance.TYPICAL`, "representative of the model, not
+established on this unit", not in `TRUSTED`. Every unit-level constant in
+`models.py` becomes `TYPICAL`: the clock at the vendor's nominal 40 MHz, the
+rest at unit 1's values with a note saying so. A units file may not use it.
+
+**Consequences:** Both "absolute" flags read `False` for a unit with no entry,
+through the existing `.trusted` checks. Code can tell "measured elsewhere"
+from "measured here with a caveat", which the units-file validator and the
+"unknown serial" tests depend on. Cross-reference D-0020, whose `MEASURED`
+means "on this unit". Rejected: reusing `PROVISIONAL`.
+
+---
+
 ## D-0029 — Per-unit constants live in a units file keyed by FTDI serial
 
 **Status:** Accepted · 2026-11-14

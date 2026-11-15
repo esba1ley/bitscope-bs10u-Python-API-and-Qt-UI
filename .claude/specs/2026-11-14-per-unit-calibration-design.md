@@ -1,6 +1,6 @@
 # Per-unit calibration — design
 
-**Status:** proposed 2026-11-14, awaiting the bench owner's approval.
+**Status:** approved 2026-11-14 (bench owner); decisions recorded as D-0030 to D-0032.
 **Implements** D-0029 (units file keyed by FTDI serial, ruamel.yaml).
 **Proposes** three decisions recorded when this is approved: `Provenance.TYPICAL`
 (D-0030), identity resolved through the link and cached on the VM (D-0031),
