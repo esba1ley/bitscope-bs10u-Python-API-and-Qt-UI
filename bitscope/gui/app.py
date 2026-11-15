@@ -42,7 +42,7 @@ from bitscope.gui.panels import (
 from bitscope.gui.views import ScopeView, SpectrumView, WaterfallView, XYView
 
 #: Shown whenever an axis is self-consistent but not traceable to a reference.
-UNCALIBRATED_BADGE = "volts and seconds are uncalibrated"
+UNCALIBRATED_BADGE = "uncalibrated unit: typical constants"
 
 
 class MainWindow(QMainWindow):
@@ -232,11 +232,13 @@ class MainWindow(QMainWindow):
     # -- slots, all on the GUI thread --------------------------------------
 
     def _on_opened(self, info: InstrumentInfo) -> None:
-        self.device_label.setText(f"{info.revision} on {info.port}")
+        unit = info.unit_label if info.serial is None else f"{info.unit_label} ({info.serial})"
+        self.device_label.setText(f"{info.revision} \u00b7 {unit} on {info.port}")
         self.channels.set_limits(info)
         self.set_controls_enabled(True)
-        if info.volts_are_absolute and info.seconds_are_absolute:
-            self.calibration_label.setText("")
+        absolute = info.volts_are_absolute and info.seconds_are_absolute
+        self.calibration_label.setText("" if absolute else UNCALIBRATED_BADGE)
+        self.calibration_label.setHidden(absolute)
         self.push_settings()
 
     def _on_trace(self, _traces: object) -> None:
@@ -292,6 +294,11 @@ def build_parser() -> argparse.ArgumentParser:
         "port", nargs="?", default=None, help="device node; omit to discover one"
     )
     parser.add_argument(
+        "--serial",
+        default=None,
+        help="serial number of the unit to open; needed when several are attached",
+    )
+    parser.add_argument(
         "--duration", type=float, default=1e-3, help="capture window in seconds"
     )
     parser.add_argument("--samples", type=int, default=1000, help="samples per capture")
@@ -316,7 +323,11 @@ def main(argv: list[str] | None = None) -> int:
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps, True)
 
     settings = AcquisitionSettings(duration_s=args.duration, samples=args.samples)
-    window = MainWindow(AcquisitionWorker(port=args.port, settings=settings))
+    if args.port is not None and args.serial is not None:
+        build_parser().error("give a port or --serial, not both")
+    window = MainWindow(
+        AcquisitionWorker(port=args.port, settings=settings, serial=args.serial)
+    )
     window.resize(1200, 700)
     window.show()
     return application.exec()

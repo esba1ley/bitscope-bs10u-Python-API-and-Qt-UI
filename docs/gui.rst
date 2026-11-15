@@ -12,6 +12,7 @@ machine with no GUI stack at all.
    pip install -e '.[gui]'
    bitscope-scope                      # discovers the instrument
    bitscope-scope /dev/cu.usbserial-BSVXIUHK --samples 2000
+   bitscope-scope --serial BSVXIUHK    # chooses among several attached units
 
 .. figure:: _static/gui_m3_scope.png
    :alt: The oscilloscope window showing a 2 kHz triangle wave on channel A
@@ -21,6 +22,12 @@ machine with no GUI stack at all.
    channel B enabled and grounded. Both axes are anchored, so neither carries
    the qualifier the GUI shows while a scale is referred to nothing and the
    status bar carries no badge; see :ref:`gui-honesty`.
+
+With more than one BitScope attached and nothing chosen, the status bar reports
+the error, which lists each device and its serial; relaunch with ``--serial``.
+The status bar otherwise names the unit and its serial, and an
+``uncalibrated unit: typical constants`` badge appears while either axis is not
+referred to a reference.
 
 What is built
 -------------
