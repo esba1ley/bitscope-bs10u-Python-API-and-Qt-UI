@@ -20,8 +20,9 @@ in a units file, keyed by its USB serial (:mod:`bitscope.units`), and
 instrument rather than letting a caller assume:
 
 ``volts_are_absolute``
-    True when the unit's converter scale and this channel's gain and offset
-    are all trusted --- measured or derived on this unit. Unit 1's scale is
+    True when the unit's converter scale, offset and bottom limit and this
+    channel's gain and offset are all trusted --- measured or derived on this
+    unit. Unit 1's scale is
     anchored to an external regulated rail.
 ``seconds_are_absolute``
     True when the unit's primary clock rate is trusted. Unit 1's was measured
@@ -323,10 +324,20 @@ class Scope:
                 port = self._choose_port(serial)
             self.port = port
             self._vm = VirtualMachine(Transport(SerialLink(port)))
-            self._vm.reset()
-        self._model = self._vm.model()
-        self._calibration = calibration_for(self._model)
-        self._corrections = corrections_for(self._model)
+        try:
+            if vm is None:
+                self._vm.reset()
+            self._model = self._vm.model()
+            self._calibration = calibration_for(self._model)
+            self._corrections = corrections_for(self._model)
+        except BaseException:
+            # A link this constructor opened has no other owner: no Scope
+            # exists to close it, so a units-file error would leak the port
+            # (and hold it against the next open). An injected vm belongs to
+            # the caller, who closes it.
+            if vm is None:
+                self._vm.close()
+            raise
         self._generator_running = False
 
     @staticmethod
@@ -347,7 +358,9 @@ class Scope:
                 "no BitScope found. Check it is plugged in and appears as /dev/cu.usbserial-*"
             )
         if len(found) > 1:
-            listed = ", ".join(f"{info.device} ({info.serial_number})" for info in found)
+            listed = ", ".join(
+                f"{info.device} ({info.serial_number or 'no serial'})" for info in found
+            )
             raise AmbiguousDeviceError(
                 f"{len(found)} BitScopes found: {listed}. Pass serial= or port= to choose one"
             )

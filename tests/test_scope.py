@@ -796,3 +796,34 @@ def test_the_widest_window_is_selectable_on_every_channel():
     lows = [scope.correction(n).apply([bottom])[0] for n in ("A", "B")]
     highs = [scope.correction(n).apply([top])[0] for n in ("A", "B")]
     assert scope.widest_window_v == (pytest.approx(max(lows)), pytest.approx(min(highs)))
+
+
+def _broken_units_file(tmp_path):
+    path = tmp_path / "units.yaml"
+    path.write_text("schema: bitscope-units/1\nunits:\n  U9: [not, a, mapping\n")
+    return path
+
+
+def test_a_failed_open_closes_the_link_it_opened(monkeypatch, tmp_path):
+    """A units-file error during construction must not leak the port."""
+    from bitscope import UnitsFileError
+    from bitscope.transport import FakeLink
+
+    link = FakeLink([(b"!", [b"!"]), (b"?", [b"?\rBS001003\r"])], serial_number="U9")
+    monkeypatch.setattr("bitscope.scope.SerialLink", lambda port: link)
+    monkeypatch.setenv("BITSCOPE_UNITS", str(_broken_units_file(tmp_path)))
+    with pytest.raises(UnitsFileError):
+        Scope("/dev/cu.usbserial-U9")
+    assert link.closed
+
+
+def test_a_failed_open_leaves_an_injected_vm_to_its_owner(tmp_path):
+    from bitscope import UnitsFileError
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])], serial_number="U9")
+    vm = VirtualMachine(Transport(link), units_path=_broken_units_file(tmp_path))
+    with pytest.raises(UnitsFileError):
+        Scope(vm=vm)
+    assert not link.closed
