@@ -38,7 +38,7 @@ plain types before building constants, so no ruamel type reaches
 checks still belongs in fields. Verified on 0.18.14 and 0.19.1, the versions in
 the three test environments.
 
-**Consequences:** PyYAML becomes a dependency. Evidence that today lives in
+**Consequences:** ~~PyYAML~~ ruamel.yaml (see the amendment) becomes a dependency. Evidence that today lives in
 free-text notes gains structured fields, and stays in git. A user without a
 units file --- including the bench owner without the variable set --- sees
 uncalibrated axes, which is correct and must be documented rather than worked
