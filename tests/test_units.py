@@ -10,7 +10,9 @@ model.
 """
 
 import dataclasses
+import datetime
 import json
+import os
 import textwrap
 from pathlib import Path
 
@@ -24,6 +26,7 @@ from bitscope.units import (
     explicit_units_path,
     load_units,
     resolve_model,
+    write_unit_constants,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -528,3 +531,289 @@ def test_a_non_scalar_key_names_serial_and_key(tmp_path):
         load_units(path)
     _assert_names(err, path, SERIAL, "converter_scale_v")
     assert (err.value.serial, err.value.key) == (SERIAL, "converter_scale_v")
+
+
+# --- the writer ------------------------------------------------------------------
+
+COMMENTED = """\
+# Bench units. Selected with: export BITSCOPE_UNITS=bench/units.yaml
+schema: bitscope-units/1
+units:
+  BSVXIUHK:  # the first unit
+    revision: BS001003
+    label: unit 1
+    constants:
+      # the clock, against the Arduino
+      primary_clock_rate_hz:
+        value: 40002700
+        provenance: measured  # transferred from host time
+        method: spike/calibrate_absolute.py time
+      channel_a_gain:
+        value: 1.0
+        provenance: provisional  # not yet referred
+  # unit 2 is on the shelf
+  BS2NDUNT:
+    revision: BS001003
+"""
+
+GAIN = {
+    "value": 1.0042,
+    "provenance": "measured",
+    "date": "2026-11-15",
+    "uncertainty": 0.02,
+    "reference": "Arduino 3.3 V regulator rail",
+    "method": "spike/calibrate_absolute.py volts",
+}
+
+
+def _gain(**changes):
+    return {**GAIN, **changes}
+
+
+def test_write_round_trips_through_the_loader(tmp_path):
+    path = tmp_path / "units.yaml"
+    write_unit_constants(
+        path,
+        SERIAL,
+        "BS001003",
+        {
+            "channel_a_gain": GAIN,
+            "converter_window_v": {"value": (-4.9, 9.5), "provenance": "derived"},
+        },
+        label="unit 1",
+    )
+    entry = load_units(path).units[SERIAL]
+    assert (entry.revision, entry.label) == ("BS001003", "unit 1")
+    gain = entry.constants["channel_a_gain"]
+    assert (gain.value, gain.provenance) == (1.0042, Provenance.MEASURED)
+    assert gain.evidence.date == "2026-11-15"
+    assert gain.evidence.uncertainty == 0.02
+    assert gain.evidence.reference == "Arduino 3.3 V regulator rail"
+    assert entry.constants["converter_window_v"].value == (-4.9, 9.5)
+
+
+def test_a_new_file_has_the_schema_and_no_history(tmp_path):
+    path = tmp_path / "units.yaml"
+    write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": GAIN})
+    text = path.read_text()
+    assert text.startswith("schema: bitscope-units/1\n")
+    assert "history" not in text
+    assert "label" not in text
+
+
+def test_history_accumulates_newest_first(tmp_path):
+    path = tmp_path / "units.yaml"
+    write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": _gain(value=1.001)})
+    write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": _gain(value=1.002)})
+    write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": _gain(value=1.003)})
+    from ruamel.yaml import YAML
+
+    gain = YAML(typ="safe").load(path.read_text())["units"][SERIAL]["constants"][
+        "channel_a_gain"
+    ]
+    assert gain["value"] == 1.003
+    assert [h["value"] for h in gain["history"]] == [1.002, 1.001]
+    assert all("history" not in h for h in gain["history"])
+    assert load_units(path).units[SERIAL].constants["channel_a_gain"].value == 1.003
+
+
+def test_comments_on_other_lines_survive(tmp_path):
+    path = _write(tmp_path, COMMENTED)
+    write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": GAIN})
+    text = path.read_text()
+    for comment in (
+        "# Bench units. Selected with: export BITSCOPE_UNITS=bench/units.yaml\n",
+        "BSVXIUHK:  # the first unit\n",
+        "# the clock, against the Arduino\n",
+        "provenance: measured  # transferred from host time\n",
+        "# unit 2 is on the shelf\n  BS2NDUNT:\n",
+    ):
+        assert comment in text, text
+    units = load_units(path).units
+    assert units[SERIAL].constants["channel_a_gain"].value == 1.0042
+    assert set(units) == {SERIAL, "BS2NDUNT"}
+
+
+def test_an_update_to_the_bench_file_touches_only_its_constant(tmp_path):
+    original = (REPO / "bench" / "units.yaml").read_text()
+    path = tmp_path / "units.yaml"
+    path.write_text(original)
+    write_unit_constants(path, SERIAL, "BS001003", {"channel_b_gain": _gain(value=0.998)})
+    model = resolve_model(identify("BS001003"), SERIAL, load_units(path))
+    for name in UNIT_CONSTANTS - {"channel_b_gain"}:
+        assert model.constants[name] == _bench_unit1().constants[name], name
+    assert model.constants["channel_b_gain"].value == 0.998
+    # Every line outside the rewritten constant is byte-for-byte as it was.
+    before, after = original.splitlines(), path.read_text().splitlines()
+    start = before.index("      channel_b_gain:")
+    end = next(
+        i
+        for i in range(start + 1, len(before))
+        if before[i].startswith("      ") and not before[i].startswith("       ")
+    )
+    assert after[: start + 1] == before[: start + 1]
+    assert after[len(after) - (len(before) - end) :] == before[end:]
+
+
+def test_a_new_unit_is_added_beside_the_others(tmp_path):
+    path = _write(tmp_path, COMMENTED)
+    write_unit_constants(path, "BSNEWONE", "BS001003", {"channel_a_gain": GAIN}, label="unit 3")
+    units = load_units(path).units
+    assert units["BSNEWONE"].label == "unit 3"
+    assert units[SERIAL].constants["primary_clock_rate_hz"].value == 40002700
+
+
+def test_a_date_is_normalised(tmp_path):
+    path = tmp_path / "units.yaml"
+    write_unit_constants(
+        path,
+        SERIAL,
+        "BS001003",
+        {
+            "channel_a_gain": _gain(date=datetime.date(2026, 11, 15)),
+            "channel_b_gain": _gain(date="2026-11-14T22:01:00"),
+            "converter_scale_v": _gain(value=18.5, date=datetime.datetime(2026, 11, 13, 9, 30)),
+        },
+    )
+    text = path.read_text()
+    for day in ("2026-11-15", "2026-11-14", "2026-11-13"):
+        assert f"date: {day}\n" in text, text
+    assert "T22" not in text and "09:30" not in text
+
+
+def test_a_malformed_date_in_an_update_is_rejected(tmp_path):
+    path = tmp_path / "units.yaml"
+    with pytest.raises(UnitsFileError) as err:
+        write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": _gain(date="Nov 15")})
+    _assert_names(err, path, SERIAL, "channel_a_gain")
+    assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"channel_a_gain": _gain(provenance="typical")},
+        {"channel_a_gain": _gain(method=None)},
+        {"flux_capacitance": _gain()},
+        {"channel_a_gain": _gain(value=float("nan"))},
+    ],
+)
+def test_an_invalid_update_raises_and_leaves_the_file_byte_identical(tmp_path, updates):
+    path = _write(tmp_path, COMMENTED)
+    before = path.read_bytes()
+    with pytest.raises(UnitsFileError) as err:
+        write_unit_constants(path, SERIAL, "BS001003", updates)
+    _assert_names(err, path, SERIAL)
+    assert path.read_bytes() == before
+    assert os.listdir(tmp_path) == ["units.yaml"]
+
+
+def test_a_revision_mismatch_is_rejected(tmp_path):
+    path = _write(tmp_path, COMMENTED)
+    before = path.read_bytes()
+    with pytest.raises(UnitsFileError) as err:
+        write_unit_constants(path, SERIAL, "BS000501", {"channel_a_gain": GAIN})
+    _assert_names(err, path, SERIAL, "revision")
+    assert path.read_bytes() == before
+
+
+def test_an_invalid_existing_file_is_not_written(tmp_path):
+    path = _write(tmp_path, "schema: bitscope-units/2\nunits: {}\n")
+    before = path.read_bytes()
+    with pytest.raises(UnitsFileError) as err:
+        write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": GAIN})
+    _assert_names(err, path, "schema")
+    assert path.read_bytes() == before
+
+
+def test_a_failed_replace_leaves_the_original_intact(tmp_path, monkeypatch):
+    path = _write(tmp_path, COMMENTED)
+    before = path.read_bytes()
+
+    def broken_replace(src, dst):
+        raise OSError("disk on fire")
+
+    monkeypatch.setattr("bitscope.units.os.replace", broken_replace)
+    with pytest.raises(UnitsFileError) as err:
+        write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": GAIN})
+    _assert_names(err, path, SERIAL, "disk on fire")
+    assert path.read_bytes() == before
+    assert os.listdir(tmp_path) == ["units.yaml"]
+
+
+def test_a_missing_parent_directory_is_created(tmp_path):
+    path = tmp_path / "config" / "bitscope" / "units.yaml"
+    write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": GAIN})
+    assert load_units(path).units[SERIAL].constants["channel_a_gain"].value == 1.0042
+
+
+def test_the_file_mode_is_preserved(tmp_path):
+    path = _write(tmp_path, COMMENTED)
+    path.chmod(0o640)
+    write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": GAIN})
+    assert path.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores modes")
+def test_a_read_only_directory_raises_and_leaves_the_original(tmp_path):
+    directory = tmp_path / "locked"
+    directory.mkdir()
+    path = _write(directory, COMMENTED)
+    before = path.read_bytes()
+    directory.chmod(0o555)
+    try:
+        with pytest.raises(UnitsFileError) as err:
+            write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": GAIN})
+        _assert_names(err, path, SERIAL)
+        assert path.read_bytes() == before
+        assert os.listdir(directory) == ["units.yaml"]
+    finally:
+        directory.chmod(0o755)
+
+
+def test_write_unit_constants_is_exported():
+    import bitscope
+
+    assert bitscope.write_unit_constants is write_unit_constants
+
+
+def test_a_comment_after_an_entry_stays_after_it_when_a_constant_is_added(tmp_path):
+    path = _write(tmp_path, COMMENTED)
+    write_unit_constants(
+        path,
+        SERIAL,
+        "BS001003",
+        {"converter_window_v": {"value": (-4.9, 9.5), "provenance": "derived"}},
+    )
+    text = path.read_text()
+    assert text.index("converter_window_v:") < text.index("# unit 2 is on the shelf"), text
+    assert "# unit 2 is on the shelf\n  BS2NDUNT:\n" in text, text
+    assert "provenance: provisional  # not yet referred\n" in text, text
+    assert not any(line != line.rstrip() for line in text.splitlines()), text
+
+
+def test_a_comment_at_the_end_of_the_file_stays_there(tmp_path):
+    path = _write(tmp_path, COMMENTED + "# end of the bench\n")
+    write_unit_constants(path, "BSNEWONE", "BS001003", {"channel_a_gain": GAIN}, label="unit 3")
+    text = path.read_text()
+    assert text.endswith("# end of the bench\n"), text
+    assert text.index("BSNEWONE:") < text.index("# end of the bench"), text
+
+
+def test_a_label_is_added_after_the_revision(tmp_path):
+    path = _write(tmp_path, COMMENTED)
+    write_unit_constants(path, "BS2NDUNT", "BS001003", {"channel_a_gain": GAIN}, label="unit 2")
+    text = path.read_text()
+    assert "  BS2NDUNT:\n    revision: BS001003\n    label: unit 2\n    constants:\n" in text, (
+        text
+    )
+    assert load_units(path).units["BS2NDUNT"].label == "unit 2"
+
+
+def test_a_null_units_mapping_is_filled(tmp_path):
+    path = _write(tmp_path, "# empty for now\nschema: bitscope-units/1\nunits:\n# none yet\n")
+    write_unit_constants(path, SERIAL, "BS001003", {"channel_a_gain": GAIN})
+    text = path.read_text()
+    assert text.startswith("# empty for now\n"), text
+    assert text.endswith("# none yet\n"), text
+    assert load_units(path).units[SERIAL].constants["channel_a_gain"].value == 1.0042

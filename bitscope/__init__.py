@@ -81,7 +81,12 @@ from bitscope.models import (
 from bitscope.registers import REGISTERS, Register, register
 from bitscope.scope import AmbiguousDeviceError, NoDeviceError, Scope, Trace, TraceSet
 from bitscope.transport import FakeLink, Link, RecordingLink, SerialLink, Transport
-from bitscope.units import default_units_path, load_units, resolve_model
+from bitscope.units import (
+    default_units_path,
+    load_units,
+    resolve_model,
+    write_unit_constants,
+)
 from bitscope.vm import VirtualMachine, encode_read, encode_writes
 
 __version__ = "0.1.0"
@@ -164,4 +169,5 @@ __all__ = [
     "tone_sum_table",
     "triangle_table",
     "window_of",
+    "write_unit_constants",
 ]

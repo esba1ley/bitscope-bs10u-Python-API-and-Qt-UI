@@ -22,11 +22,12 @@ YAML file keyed by the unit's FTDI serial::
             note: free text
 
 :func:`load_units` parses and validates the whole file; :func:`resolve_model`
-lays one unit's entry over the model-level constants. A file that is malformed
-or invalid raises :class:`~bitscope.errors.UnitsFileError` rather than being
-ignored, because ignoring it is exactly how a calibrated unit ends up reporting
-itself uncalibrated with nobody noticing --- or the reverse, an unverified
-number being marked trusted.
+lays one unit's entry over the model-level constants; :func:`write_unit_constants`
+updates one unit's entry in place, keeping what it replaces as history. A file
+that is malformed or invalid raises :class:`~bitscope.errors.UnitsFileError`
+rather than being ignored, because ignoring it is exactly how a calibrated unit
+ends up reporting itself uncalibrated with nobody noticing --- or the reverse,
+an unverified number being marked trusted.
 
 The file is parsed with ruamel.yaml in round-trip mode, so that the writer can
 preserve the bench owner's comments. Nothing ruamel constructs reaches a
@@ -37,11 +38,16 @@ that plain data alone.
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import dataclasses
 import datetime
+import io
 import math
+import numbers
 import os
 import re
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,6 +55,7 @@ from types import MappingProxyType
 from typing import Any
 
 from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
 from ruamel.yaml.scalarbool import ScalarBoolean
 
@@ -240,13 +247,341 @@ def resolve_model(base: DeviceModel, serial: str | None, units: UnitsFile) -> De
     )
 
 
+def write_unit_constants(
+    path: Path,
+    serial: str,
+    revision: str,
+    updates: Mapping[str, Mapping[str, Any]],
+    *,
+    label: str | None = None,
+) -> None:
+    """Set some of one unit's constants in a units file, atomically.
+
+    The file is read round-trip, so the bench owner's comments and layout
+    survive everywhere but in the constants replaced. Each replaced constant,
+    minus its own ``history``, becomes the first item of the new constant's
+    ``history``, so history reads newest first. The whole result is validated
+    with the rules :func:`load_units` applies before anything is written, and
+    is written to a temporary file in the same directory that then replaces the
+    original, so a reader sees either the old file or the new one, never a
+    partial one. The original's permission bits are kept.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        The units file. If absent it is created, with its parent directories,
+        holding ``schema`` and this one unit.
+    serial : str
+        The unit's FTDI serial, the entry to update; created if absent.
+    revision : str
+        The revision the unit reports. A new entry records it; an existing
+        entry must already carry it.
+    updates : mapping of str to mapping
+        Constant name to that constant's fields, as the file spells them
+        (``value``, ``provenance``, ``date``, ``uncertainty``, ``reference``,
+        ``method``, ``evidence``, ``note``). Each replaces the constant whole;
+        fields given as ``None`` are omitted, except ``value``. A ``date`` may be
+        a :class:`datetime.date`, a :class:`datetime.datetime` or an ISO string,
+        and is written as ``YYYY-MM-DD``. A pair value may be a tuple or a list.
+    label : str or None, optional
+        A human-readable name for the unit. Set on the entry if given; an
+        existing label is otherwise left alone.
+
+    Raises
+    ------
+    UnitsFileError
+        If the existing file cannot be read or is invalid, if the entry's
+        revision differs from ``revision``, if the updated file would not
+        validate, or if it cannot be written --- naming the file, the serial and,
+        where there is one, the key. The file is unchanged in every case.
+    """
+    path = Path(path)
+    target = path.resolve() if path.is_symlink() else path
+    try:
+        text = target.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        doc = CommentedMap([("schema", SCHEMA), ("units", CommentedMap())])
+    except (OSError, UnicodeDecodeError) as exc:
+        raise UnitsFileError(f"cannot read units file: {exc}", path, serial) from exc
+    else:
+        doc = _load_rt(text, path)
+        # Refuse to build on a file the reader would reject: an invalid entry
+        # must not be quietly filed away as history.
+        _validate(_plain(doc, path), path)
+
+    # A comment on the lines after an entry is stored on the entry's last
+    # scalar, so anything appended after that scalar would land below the
+    # comment. Lift such comments off first and put them back at the end.
+    existing = (doc.get("units") or {}).get(serial)
+    entry_tail = _detach_trailing(existing)
+    doc_tail = _detach_trailing(doc)
+    if doc["units"] is None:
+        doc["units"] = CommentedMap()
+
+    units = doc["units"]
+    entry = units.get(serial)
+    if entry is None:
+        entry = CommentedMap([("revision", revision)])
+        if label is not None:
+            entry["label"] = label
+        entry["constants"] = CommentedMap()
+        units[serial] = entry
+    else:
+        if entry["revision"] != revision:
+            raise UnitsFileError(
+                f"entry is for revision {entry['revision']!r}, "
+                f"but the update is for {revision!r}",
+                path,
+                serial,
+                "revision",
+            )
+        if label is not None:
+            if "label" in entry:
+                entry["label"] = label
+            else:
+                entry.insert(list(entry).index("revision") + 1, "label", label)
+        if entry.get("constants") is None:
+            entry["constants"] = CommentedMap()
+
+    constants = entry["constants"]
+    for name, fields in updates.items():
+        new = _constant_map(name, fields, path, serial)
+        old = constants.get(name)
+        if old is not None:
+            # The old map moves whole, so its own comments travel with it.
+            history = old.pop("history", None) or CommentedSeq()
+            history.insert(0, old)
+            new["history"] = history
+        constants[name] = new
+
+    _attach_trailing(entry, entry_tail)
+    _attach_trailing(doc, doc_tail)
+
+    _validate(_plain(doc, path), path)
+    stream = io.StringIO()
+    _yaml().dump(doc, stream)
+    _replace_atomically(target, stream.getvalue(), path, serial)
+
+
+def _constant_map(
+    name: str, fields: Mapping[str, Any], path: Path, serial: str
+) -> CommentedMap:
+    """Build one constant's round-trip map from the fields of an update.
+
+    Fields are put in the file's conventional order; anything unrecognised is
+    kept, last, for the validator to reject.
+    """
+    if not isinstance(fields, Mapping):
+        raise UnitsFileError(
+            f"an update must be a mapping of fields, not {fields!r}", path, serial, name
+        )
+    if "history" in fields:
+        raise UnitsFileError("'history' is kept by the writer, not given", path, serial, name)
+    order = [f for f in _CONSTANT_FIELDS_ORDER if f in fields]
+    order += [f for f in fields if f not in _CONSTANT_FIELDS_ORDER]
+    out = CommentedMap()
+    for field in order:
+        value = fields[field]
+        if value is None and field != "value":
+            continue
+        if field == "date":
+            value = _date(value, path, serial, name)
+        out[field] = _yaml_value(value)
+    return out
+
+
+def _last_slot(node: Any) -> tuple[dict, Any, int] | None:
+    """Locate the comment slot of the last scalar in ``node``, depth first.
+
+    Returns ``(ca.items, key, index)``: ruamel keeps the comment after a
+    mapping's scalar value in slot 2 of the key's entry, and after a sequence's
+    scalar item in slot 0. A flow-style collection counts as a scalar. ``None``
+    if ``node`` holds no block collection or is empty.
+    """
+    slot = None
+    while isinstance(node, (CommentedMap, CommentedSeq)) and len(node):
+        if isinstance(node, CommentedMap):
+            key: Any = list(node)[-1]
+            slot = (node.ca.items, key, 2)
+        else:
+            key = len(node) - 1
+            slot = (node.ca.items, key, 0)
+        child = node[key]
+        if not isinstance(child, (CommentedMap, CommentedSeq)) or child.fa.flow_style():
+            break
+        node = child
+    return slot
+
+
+def _detach_trailing(node: Any) -> Any:
+    """Remove and return the comment lines that follow ``node``'s last scalar.
+
+    A same-line comment on that scalar stays where it is. Returns the comment
+    token carrying only the following lines, or ``None`` if there are none.
+    """
+    slot = _last_slot(node)
+    if slot is None:
+        return None
+    items, key, index = slot
+    comments = items.get(key)
+    token = comments[index] if comments is not None and len(comments) > index else None
+    if token is None:
+        return None
+    head, newline, tail = token.value.partition("\n")
+    if not tail:
+        return None
+    if head.strip():
+        token.value = head + newline
+    else:
+        comments[index] = None
+        if not any(comments):
+            del items[key]
+    detached = copy.copy(token)
+    detached.value = tail
+    return detached
+
+
+def _attach_trailing(node: Any, token: Any) -> None:
+    """Put comment lines taken by :func:`_detach_trailing` after ``node``'s last scalar."""
+    if token is None:
+        return
+    slot = _last_slot(node)
+    if slot is None:
+        return
+    items, key, index = slot
+    comments = items.setdefault(key, [None, None, None, None])
+    comments.extend([None] * (index + 1 - len(comments)))
+    tail = token.value
+    current = comments[index]
+    if current is None:
+        token.value = "\n" + tail
+        comments[index] = token
+    else:
+        current.value = current.value + ("" if current.value.endswith("\n") else "\n") + tail
+
+
+#: The order fields are written in; ``history`` always comes last.
+_CONSTANT_FIELDS_ORDER = (
+    "value",
+    "provenance",
+    "date",
+    "uncertainty",
+    "reference",
+    "method",
+    "evidence",
+    "note",
+)
+
+
+def _date(x: Any, path: Path, serial: str, name: str) -> datetime.date:
+    """``x`` as a calendar date, from a date, a date-time or an ISO string."""
+    if isinstance(x, datetime.datetime):
+        return x.date()
+    if isinstance(x, datetime.date):
+        return x
+    if isinstance(x, str):
+        for parse in (datetime.date.fromisoformat, datetime.datetime.fromisoformat):
+            try:
+                parsed = parse(x)
+            except ValueError:
+                continue
+            return parsed.date() if isinstance(parsed, datetime.datetime) else parsed
+    raise UnitsFileError(f"'date' must be an ISO date, not {x!r}", path, serial, name)
+
+
+def _yaml_value(x: Any) -> Any:
+    """``x`` in a form ruamel can write: plain numbers, and flow-style pairs.
+
+    NumPy scalars become ``int`` or ``float``. Anything else passes through
+    unchanged, for the validator to reject.
+    """
+    if x is None or isinstance(x, (bool, str, datetime.date)):
+        return x
+    if isinstance(x, numbers.Integral):
+        return int(x)
+    if isinstance(x, numbers.Real):
+        return float(x)
+    if isinstance(x, (list, tuple)):
+        seq = CommentedSeq(_yaml_value(v) for v in x)
+        seq.fa.set_flow_style()
+        return seq
+    return x
+
+
+def _replace_atomically(target: Path, text: str, path: Path, serial: str) -> None:
+    """Write ``text`` to ``target`` via a temporary file and :func:`os.replace`.
+
+    The temporary file is fsynced before the rename and removed on any failure,
+    so ``target`` is always either the old file or the complete new one.
+    """
+    try:
+        mode = target.stat().st_mode & 0o7777
+    except FileNotFoundError:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
+    except OSError as exc:
+        raise UnitsFileError(f"cannot write units file: {exc}", path, serial) from exc
+
+    tmp = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, target)
+        tmp = None
+        _fsync_directory(target.parent)
+    except OSError as exc:
+        raise UnitsFileError(f"cannot write units file: {exc}", path, serial) from exc
+    finally:
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+
+
+def _fsync_directory(directory: Path) -> None:
+    """Best-effort: make a rename in ``directory`` durable."""
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        with contextlib.suppress(OSError):
+            os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 # --- parsing ----------------------------------------------------------------------
+
+
+def _yaml() -> YAML:
+    """Return the round-trip YAML instance every read and write uses.
+
+    Quotes are preserved and lines are never re-wrapped, so that a file read and
+    written back unchanged is byte-identical --- the writer then disturbs only
+    the constants it replaces. Block sequences are indented under their key.
+    """
+    yaml = YAML(typ="rt")
+    yaml.preserve_quotes = True
+    yaml.width = 4096
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    return yaml
 
 
 def _parse(text: str, path: Path) -> Any:
     """Parse YAML text to plain Python data, naming the line of any syntax error."""
+    return _plain(_load_rt(text, path), path)
+
+
+def _load_rt(text: str, path: Path) -> Any:
+    """Parse YAML text round-trip, naming the line of any syntax error."""
     try:
-        raw = YAML(typ="rt").load(text)
+        raw = _yaml().load(text)
     except YAMLError as exc:
         line = None
         mark = getattr(exc, "problem_mark", None) if isinstance(exc, MarkedYAMLError) else None
@@ -255,7 +590,7 @@ def _parse(text: str, path: Path) -> Any:
         serial, key = _locate(text, line) if line is not None else (None, None)
         problem = getattr(exc, "problem", None) or str(exc)
         raise UnitsFileError(f"invalid YAML: {problem}", path, serial, key, line) from exc
-    return _plain(raw, path)
+    return raw
 
 
 def _plain(obj: Any, path: Path, keys: tuple[str, ...] = ()) -> Any:
