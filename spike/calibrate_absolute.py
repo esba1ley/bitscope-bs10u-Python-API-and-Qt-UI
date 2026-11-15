@@ -14,8 +14,11 @@ Voltage
     independently and compare the two *in converter volts* --- the channel's
     own correction backed out of **both** sides, so that
     ``k = unapply(applied) / unapply(reported)`` and nothing of the channel
-    survives into a constant that is shared (JOURNAL C-32). A meter reading
-    replaces the 2 % with the meter's accuracy and needs no new model.
+    survives into a constant that is shared (JOURNAL C-32). Because ``k``
+    carries nothing of the measuring channel, the per-channel gains and offsets
+    survive a re-anchor unchanged and ``voltage`` mode writes none of them:
+    a re-anchor common to both channels leaves their A/B ratio alone. A meter
+    reading replaces the 2 % with the meter's accuracy and needs no new model.
 
 Per channel
     ``ConverterLo`` and ``ConverterHi`` are single registers: one ADC window
@@ -168,13 +171,48 @@ def _readings(k, spread, applied):
     return text + " over applied " + ", ".join(f"{a:g}" for a in applied)
 
 
+#: Every constant a voltage re-anchor moves: each is referred to the same anchor.
+VOLTAGE_CONSTANTS = (
+    "converter_scale_v",
+    "converter_offset_v",
+    "converter_bottom_limit_v",
+    "counts_per_volt",
+    "converter_window_v",
+)
+
+
+def _provenance_summary(model, names, what):
+    """Describe, from the resolved model, whether ``names`` are already trusted.
+
+    Printed from the provenance actually in force for the attached unit, never
+    assumed: a unit with no units-file entry runs on TYPICAL constants, and
+    telling its owner they are "already MEASURED" would be false.
+    """
+    provenance = {name: model.constants[name].provenance.value.upper() for name in names}
+    listed = ", ".join(f"{name} {value}" for name, value in provenance.items())
+    if all(model.constants[name].trusted for name in names):
+        return (
+            f"  Already trusted ({listed});\n"
+            f"  this re-anchors {what} to a better reference rather than\n"
+            "  changing its provenance."
+        )
+    return (
+        f"  Not yet trusted ({listed});\n"
+        "  --write records the corrected values as MEASURED against --reference."
+    )
+
+
 def voltage_updates(model, *, channel, k, spread, applied, reference, uncertainty_rel, date):
     """Build the units-file updates for a voltage re-anchor.
 
     Every anchor-dependent constant moves by ``k`` except ``counts_per_volt``,
     which is a reciprocal and moves by ``1/k``. Uncertainty is relative, so
     each constant's is ``uncertainty_rel * |value|`` (element-wise for the
-    window). The anchor channel's gain is 1.0 by construction.
+    window). No channel gain or offset is written: ``k`` is a ratio of
+    converter volts with the measuring channel's correction backed out of both
+    sides, so it cancels that channel's gain and offset, and every channel's
+    existing correction stays valid over the rescaled converter (JOURNAL C-32,
+    C-42).
     """
     method = f"{SCRIPT} voltage, channel {channel}"
     note = (
@@ -201,12 +239,6 @@ def voltage_updates(model, *, channel, k, spread, applied, reference, uncertaint
     updates["converter_window_v"] = entry(
         [round(low_v * k, 4), round(high_v * k, 4)], [low_v * k, high_v * k]
     )
-    updates[f"channel_{channel.lower()}_gain"] = {
-        "value": 1.0,
-        "provenance": "derived",
-        "date": date,
-        "note": "by construction: the converter scale was anchored on this channel",
-    }
     return updates
 
 
@@ -500,25 +532,34 @@ def main(argv=None):
             f'  "converter_window_v": ({low_v * k:.4f}, {high_v * k:.4f})   '
             f"(was ({low_v:.2f}, {high_v:.2f}))"
         )
-        print("\n  All five are already MEASURED and is_absolute already reports")
-        print("  True; this re-anchors the scale to a better reference rather")
-        print("  than changing its provenance. Note the reference and its")
-        print("  uncertainty in each constant's note, or the next reader will")
-        print("  assume the old one.")
-        other = "B" if args.channel == "A" else "A"
-        print(f"\n  WARNING: channel_{args.channel.lower()}_gain becomes 1.0 by construction")
-        print(f"  (the scale was anchored on channel {args.channel}). Any existing")
-        print(f"  channel_{other.lower()}_gain was measured relative to the PREVIOUS anchor")
-        print("  and is now stale. Re-measure it against the same reference:")
-        print(f"      channel --applied <volts> --channel {other} --write ...")
+        print()
+        print(_provenance_summary(model, VOLTAGE_CONSTANTS, "the scale"))
+        print("  Note the reference and its uncertainty in each constant's note,")
+        print("  or the next reader will assume the old one.")
+        print("\n  The channel_*_gain and channel_*_offset_v constants survive this")
+        print("  unchanged and are not written: k is a ratio of converter volts")
+        print("  with the channel's own correction backed out of both sides, so it")
+        print("  carries nothing of either channel, and a re-anchor common to both")
+        print("  leaves their A/B ratio alone. Re-establish them ('channel")
+        print("  --channel A', then B) only if they were obtained some other way.")
+        for name in ("A", "B"):
+            gain = model.constants.get(f"channel_{name.lower()}_gain")
+            if gain is not None and not gain.trusted:
+                print(
+                    f"\n  channel_{name.lower()}_gain is {gain.provenance.value.upper()},"
+                    " not this unit's own. After this write, establish it against the"
+                    " same source:"
+                )
+                print(f"      channel --applied <volts> --channel {name} --write ...")
     else:
         rate = model["primary_clock_rate_hz"]
+        clock = model.constants["primary_clock_rate_hz"]
         print(
             f'  "primary_clock_rate_hz": {rate * k:,.0f}   '
-            f"(was {rate:,.0f}, provenance MEASURED)"
+            f"(was {rate:,.0f}, provenance {clock.provenance.value.upper()})"
         )
-        print("\n  Already MEASURED, and Capture.sample_rate_is_verified already")
-        print("  reports True; this replaces one measurement with a better one.")
+        print()
+        print(_provenance_summary(model, ("primary_clock_rate_hz",), "the clock"))
     if args.write is None:
         return 0
     common = {

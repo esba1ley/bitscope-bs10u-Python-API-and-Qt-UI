@@ -351,8 +351,9 @@ bench owner's call, not a criterion this plan can mark met on its own.
    their provenance from `PROVISIONAL` to `MEASURED`.~~ *Superseded 2026-11-15
    (Phase 8):* unit-level constants no longer live in `models.py`. Add
    `--write --reference "<meter>" --uncertainty-rel <fraction>` and the script
-   records them, as `measured`, in the units file under the unit's serial;
-   then re-measure the other channel's gain, as the script's warning says.
+   records them, as `measured`, in the units file under the unit's serial.
+   ~~then re-measure the other channel's gain, as the script's warning says.~~
+   The channel gains survive a re-anchor and are not rewritten (JOURNAL C-42).
 2. ~~**Time.**~~ **Done 2026-09-20.** The advice this step used to give was
    wrong and is worth keeping visible: it said an Arduino's crystal-derived
    output "is ample". It is not. The board used here ran **+635 ppm** fast ---

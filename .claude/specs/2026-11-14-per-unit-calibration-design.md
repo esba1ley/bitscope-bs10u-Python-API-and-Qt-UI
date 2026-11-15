@@ -133,6 +133,10 @@ applying unit 1's offsets (about 5 mV). It becomes
 `gain.trusted and offset_v.trusted`. Nothing changes for unit 1, whose offsets
 are `derived` and therefore trusted. Tests: a measured gain with a `TYPICAL`
 offset reports `False`; both trusted reports `True`.
+*(Amended 2026-11-15 after the final review: the converter's own flag,
+`calibration_for` at `calibrate.py:353`, ~~stays on the scale alone~~ requires
+`converter_scale_v`, `converter_offset_v` and `converter_bottom_limit_v` all
+trusted, by the same reasoning; D-0032 amended.)*
 
 *Why not reuse `PROVISIONAL`?* `PROVISIONAL` is a caveat on **this unit's own**
 measurement. Code needs to tell "measured elsewhere" apart from "measured here,
@@ -303,10 +307,14 @@ units:
     rule for `counts_per_volt`, exactly as the paste lines do now.
   - **Every mode writes**, `channel` included (gain and `--zero` offset):
     without it no unit but the first could ever report absolute volts.
-  - **The anchor channel.** Voltage mode on channel X also writes
+  - **The anchor channel.** ~~Voltage mode on channel X also writes
     `channel_x_gain: 1.0`, provenance `derived`, note "by construction: the
     converter scale was anchored on this channel" --- the same reasoning that
-    makes unit 1's `channel_b_gain` 1.0 today.
+    makes unit 1's `channel_b_gain` 1.0 today.~~ Voltage mode writes the five
+    converter constants and no channel gain or offset; its printout says the
+    gains survive the re-anchor *(amended 2026-11-15 after the final review: k
+    cancels the channel gain, C-32; the anchor channel's gain is not written.
+    Writing 1.0 discarded channel X's measured gain, C-42)*.
   - **Uncertainty is given relative** (`--uncertainty-rel 0.02`) and the tool
     converts it per constant: multiplied by `|value|` for a scalar, element by
     element for `converter_window_v` (stored as a two-element list), and by

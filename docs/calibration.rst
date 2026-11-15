@@ -95,8 +95,9 @@ BS05 at 0.88.
    regulator output --- replacing the generator amplitude previously assumed,
    which was circular, the generator being the thing measured.
    :attr:`~bitscope.calibrate.ConverterCalibration.is_absolute` reports
-   ``True``, and it means only that the scale is referred to something outside
-   the instrument.
+   ``True`` when the converter's scale, offset and bottom limit are all trusted
+   (D-0032), and it means only that they are referred to something outside the
+   instrument.
 
    **The uncertainty is ~2 %, and it is entirely the reference's:** a nominal
    LDO output is not a calibrated source. One reading from a trusted meter
@@ -153,9 +154,11 @@ When it is read
    Once, when the instrument is opened: :meth:`VirtualMachine.model()
    <bitscope.vm.VirtualMachine.model>` resolves the revision, the link's serial
    and the file together, and caches the result for every later capture. An
-   edit made while the instrument is open is not seen until it is reopened or
-   ``vm.model(refresh=True)`` is called. A link that reports no serial never
-   consults the file.
+   edit made while the instrument is open is not seen until it is reopened:
+   after editing the units file, close the :class:`~bitscope.scope.Scope` and
+   open a new one. (``vm.model(refresh=True)`` re-reads the file but does not
+   reach an open ``Scope``, which keeps the calibration and corrections it built
+   when it opened.) A link that reports no serial never consults the file.
 
 How it applies
    :func:`~bitscope.units.resolve_model` lays the unit's entry over the model's
@@ -213,8 +216,9 @@ and the GUI shows an *uncalibrated unit: typical constants* badge.
 A partial entry is honoured constant by constant. A unit with a measured clock
 and nothing else reports ``seconds_are_absolute = True`` and
 ``volts_are_absolute = False``, which is the truth. A channel's volts are
-absolute only when the converter scale, that channel's gain **and** its offset
-are all trusted, so "absolute" vouches for zero as well as for scale.
+absolute only when the converter (its scale, offset and bottom limit), that
+channel's gain **and** its offset are all trusted, so "absolute" vouches for
+zero as well as for scale.
 
 .. note::
 
@@ -230,7 +234,7 @@ are all trusted, so "absolute" vouches for zero as well as for scale.
 
    A relative ``BITSCOPE_UNITS`` resolves against the current directory, so run
    from the repository root or give an absolute path. The hardware tier always
-   checks every absolute flag --- the converter scale's, the clock's, and each
+   checks every absolute flag --- the converter's, the clock's, and each
    channel's volts --- against what the selected file's entry for the unit
    says. ``--expect-absolute yes|no`` additionally requires every one of them
    to read as given, so a run against the wrong file fails instead of agreeing
@@ -244,8 +248,7 @@ script writes it for you. Every mode of ``spike/calibrate_absolute.py`` takes
 ``--write [PATH]`` (the active file by default), with ``--reference`` naming
 what the applied value came from and ``--uncertainty-rel`` its relative
 uncertainty. The script records each result as ``measured`` under the attached
-unit's serial --- except the anchor channel's gain in ``voltage`` mode, written
-as ``derived`` and 1.0 by construction --- generates the note from the run, and moves the entry it
+unit's serial, generates the note from the run, and moves the entry it
 replaces into ``history``. An offset's uncertainty is the larger of the
 relative figure and the reading's own spread, since a relative uncertainty on
 a value near zero would claim an exactness the measurement does not have.
@@ -259,13 +262,16 @@ validates the whole result before replacing the file atomically, so a reader
 sees the old file or the new one and never a partial one. There is **no
 lock**: do not run two writers against one file at once.
 
-.. warning::
+.. note::
 
-   **Re-anchoring the voltage scale invalidates the other channel's gain.**
-   ``voltage`` mode on channel X rescales the shared converter constants and
-   sets ``channel_x_gain`` to 1.0 by construction. The other channel's gain was
-   measured relative to the *previous* anchor and is now stale; the script says
-   so and prints the command to re-measure it with ``channel`` mode.
+   **Re-anchoring the voltage scale leaves both channels' gains alone.**
+   ``voltage`` mode on channel X rescales only the five shared converter
+   constants and writes no channel gain or offset. Its factor ``k`` is a ratio
+   of converter volts with channel X's own correction backed out of both the
+   applied and the reported value, so X's gain and offset cancel out of it; the
+   rescale is common to both channels, and each channel's existing correction
+   stays valid over it. Re-establish the gains with ``channel`` mode only if
+   they were obtained some other way.
 
 Bringing up a new unit
 ----------------------
@@ -323,11 +329,16 @@ command.
       python3 spike/calibrate_absolute.py voltage --applied <volts> --channel B \
           --serial <serial> --write --reference "<source>" --uncertainty-rel <fraction>
 
-6. **Channel A by substitution:** the same source moved to channel A, measured
-   against the new anchor. This must come after step 5, which it depends on.
+6. **Each channel's gain against the new anchor:** the same source on channel
+   B, then moved to channel A (substitution). This must come after step 5,
+   which it depends on. The anchor writes no channel gain, so a new unit's
+   gains are still ``typical`` until this step; on channel B it confirms a
+   gain of about 1.0 and records it as this unit's own.
 
    .. code-block:: sh
 
+      python3 spike/calibrate_absolute.py channel --applied <volts> --channel B \
+          --serial <serial> --write --reference "<source>" --uncertainty-rel <fraction>
       python3 spike/calibrate_absolute.py channel --applied <volts> --channel A \
           --serial <serial> --write --reference "<source>" --uncertainty-rel <fraction>
 
