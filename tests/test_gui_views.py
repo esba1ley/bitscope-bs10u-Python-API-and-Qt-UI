@@ -184,7 +184,40 @@ class TestMainWindow:
     def test_the_window_builds_without_touching_hardware(self, window):
         assert not window.run_button.isEnabled(), "controls must wait for an instrument"
         assert not window.single_button.isEnabled()
+
+    def test_the_badge_waits_for_an_instrument(self, window):
+        """Nothing is open, so there is no unit to call uncalibrated yet."""
+        assert window.calibration_label.isHidden()
+        assert "typical constants" in window.calibration_label.toolTip().lower()
+
+    def test_a_failed_open_leaves_the_badge_hidden(self, window):
+        window._on_failed("could not open the instrument: no BitScope found")
+        assert window.calibration_label.isHidden()
+
+    def test_a_failure_after_opening_keeps_the_badge(self, window):
+        """A capture failure leaves the unit open; the badge still describes it."""
+        from bitscope.gui.acquisition import InstrumentInfo
+
+        window._on_opened(
+            InstrumentInfo("BS001003", "/dev/fake", widest_window_v=(-5.22, 8.03))
+        )
+        window._on_failed("capture failed: timeout")
         assert window.calibration_label.text() == UNCALIBRATED_BADGE
+        assert not window.calibration_label.isHidden()
+
+    def test_an_unlabelled_unit_names_its_serial_once(self, window):
+        from bitscope.gui.acquisition import InstrumentInfo
+
+        window._on_opened(
+            InstrumentInfo(
+                "BS001003",
+                "/dev/fake",
+                widest_window_v=(-5.22, 8.03),
+                serial="BSX",
+                unit_label="BSX",
+            )
+        )
+        assert window.device_label.text() == "BS001003 \u00b7 BSX on /dev/fake"
 
     def test_every_panel_waits_for_an_instrument(self, window):
         for panel in (*window.panels, window.generator):

@@ -113,15 +113,22 @@ class MainWindow(QMainWindow):
         self.device_label = QLabel("opening...")
         self.captures_label = QLabel("")
         self.calibration_label = QLabel(UNCALIBRATED_BADGE)
+        # Hidden until an instrument says what it is: nothing is open yet, so
+        # there is no unit for the badge to describe. _on_opened decides.
+        self.calibration_label.setHidden(True)
         # Says what the badge means, not why it is showing on any particular
         # day. It named the 2026-09 causes -- an assumed generator amplitude
         # and an inherited sample clock -- and kept naming them after both were
         # measured and the badge itself had stopped appearing.
         self.calibration_label.setToolTip(
-            "At least one axis is self-consistent but not referred to anything "
-            "outside the instrument. Ratios and shapes are trustworthy; absolute "
+            "Typical constants for this model are in use for at least one axis: "
+            "the units file has no trusted entry for this unit's clock, converter "
+            "or channel corrections. Ratios and shapes are trustworthy; absolute "
             "magnitudes are not."
         )
+        #: Whether an instrument has opened, so that a failure to open can be
+        #: told apart from one during acquisition (which leaves it open).
+        self._instrument_open = False
         status = QStatusBar()
         status.addWidget(self.device_label)
         status.addWidget(self.captures_label, 1)
@@ -232,7 +239,12 @@ class MainWindow(QMainWindow):
     # -- slots, all on the GUI thread --------------------------------------
 
     def _on_opened(self, info: InstrumentInfo) -> None:
-        unit = info.unit_label if info.serial is None else f"{info.unit_label} ({info.serial})"
+        # Without a label, unit_label *is* the serial; "BSX (BSX)" says nothing.
+        if info.serial is None or info.unit_label == info.serial:
+            unit = info.unit_label
+        else:
+            unit = f"{info.unit_label} ({info.serial})"
+        self._instrument_open = True
         self.device_label.setText(f"{info.revision} \u00b7 {unit} on {info.port}")
         self.channels.set_limits(info)
         self.set_controls_enabled(True)
@@ -252,6 +264,9 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str) -> None:
         self.device_label.setText(message)
+        if not self._instrument_open:
+            # Nothing opened, so there is no unit for the badge to describe.
+            self.calibration_label.setHidden(True)
         self.run_button.setChecked(False)
 
     def _on_running_changed(self, running: bool) -> None:
