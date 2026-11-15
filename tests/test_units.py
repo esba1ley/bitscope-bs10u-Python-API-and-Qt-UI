@@ -426,3 +426,32 @@ def test_missing_explicit_path_raises(monkeypatch, tmp_path):
     _assert_names(err, missing)
     with pytest.raises(UnitsFileError):
         load_units(missing)
+
+
+# --- the migrated bench file ---------------------------------------------------
+
+REPO = Path(__file__).parent.parent
+
+
+def _bench_unit1():
+    units = load_units(REPO / "bench/units.yaml")
+    return resolve_model(identify("BS001003"), "BSVXIUHK", units)
+
+
+def test_bench_units_reproduce_the_frozen_constants():
+    frozen = json.loads((FIXTURES / "unit_BSVXIUHK_constants.json").read_text())
+    resolved = _bench_unit1()
+    assert set(frozen) == set(UNIT_CONSTANTS)
+    for name, entry in frozen.items():
+        c = resolved.constants[name]
+        value = list(c.value) if isinstance(c.value, tuple) else c.value
+        assert (value, c.provenance.value, c.note) == (
+            entry["value"],
+            entry["provenance"],
+            entry["note"],
+        ), name
+
+
+def test_bench_units_carry_evidence():
+    resolved = _bench_unit1()
+    assert resolved.constants["primary_clock_rate_hz"].evidence.uncertainty == 1000
