@@ -18,6 +18,11 @@ A second BS10U reports the same revision as the first and would inherit its
 `MEASURED` constants. Scope, exit criteria and the arrival checklist:
 PLAN.md, Phase 8. Decision: D-0029. Blocks using the second unit.
 
+**State, 2026-11-15:** code complete on `ft/esbailey/issue-1-per-unit-calibration`;
+the reference-clock fixture on `ft/esbailey/issue-1-reference-clock-fixture`.
+Neither is merged. Open until the bench session (PLAN, Phase 8 Outcome) and the
+merge to `develop`.
+
 ## 2 — Logic capture, UART decode and VCD export
 
 PLAN.md, Phase 9. Decisions: D-0027, D-0028. Needs the Arduino Uno on the

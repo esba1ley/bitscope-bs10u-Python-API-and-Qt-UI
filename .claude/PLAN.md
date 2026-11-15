@@ -347,8 +347,12 @@ bench owner's call, not a criterion this plan can mark met on its own.
 1. **Voltage.** Tie a DC source to a channel, measure it with a multimeter, then
    `python3 spike/calibrate_absolute.py voltage --applied <your reading>`.
    Several voltages across the range give a better estimate than one.
-   Paste the three corrected constants into `bitscope/models.py` and change
-   their provenance from `PROVISIONAL` to `MEASURED`.
+   ~~Paste the three corrected constants into `bitscope/models.py` and change
+   their provenance from `PROVISIONAL` to `MEASURED`.~~ *Superseded 2026-11-15
+   (Phase 8):* unit-level constants no longer live in `models.py`. Add
+   `--write --reference "<meter>" --uncertainty-rel <fraction>` and the script
+   records them, as `measured`, in the units file under the unit's serial;
+   then re-measure the other channel's gain, as the script's warning says.
 2. ~~**Time.**~~ **Done 2026-09-20.** The advice this step used to give was
    wrong and is worth keeping visible: it said an Arduino's crystal-derived
    output "is ample". It is not. The board used here ran **+635 ppm** fast ---
@@ -578,7 +582,7 @@ Two results constrain the UI design:
 
 ---
 
-## Phase 8 — Per-unit calibration
+## Phase 8 — Per-unit calibration  ◑ IN PROGRESS (2026-11-15)
 
 **Entry:** `develop` current (merged 2026-11-14). No bench needed. **Must land
 before the second unit is plugged in.** Issue 1.
@@ -620,7 +624,36 @@ committed. Design and task list: `.claude/specs/`, written and approved first.
 
 ### Outcome
 
-Not started.
+**Code complete; bench verification pending** (2026-11-15, branch
+`ft/esbailey/issue-1-per-unit-calibration`, not yet merged). Built as designed
+in `.claude/specs/2026-11-14-per-unit-calibration-design.md`; the structure is
+in ARCHITECTURE, "Unit identity", and the narrative in JOURNAL, 2026-11-15.
+
+- **Criterion 1 met.** `tests/fixtures/unit_BSVXIUHK_constants.json` froze
+  unit 1's constants before migration, and a test resolves them through
+  `bench/units.yaml` and requires value, provenance and note to be identical.
+- **Criterion 2 met in the protocol tier.** An unrecognised serial resolves to
+  `TYPICAL` and reports both flags `False`
+  (`test_an_unknown_serial_is_absolute_on_neither_axis`); every scripted
+  capture on an unidentified link already captures on those constants. On the
+  instrument it is the no-units-file run of criterion 3.
+- **Criterion 3 not yet met.** The hardware tier has not been run since the
+  change. It needs the bench, run twice: with `BITSCOPE_UNITS=bench/units.yaml`
+  and `--expect-absolute yes`, and with no units file and
+  `--expect-absolute no`.
+- **Criterion 4 met.** No test, spike or page defaults to unit 1's port;
+  spikes share `spike/_port.py`, the hardware tier takes `--serial`.
+- **Criterion 5 met.** Matrix, lint and `make -C docs strict` green.
+
+Also waiting on that bench session, beyond the criteria:
+
+- **The rebuilt clock-reference fixture**, on
+  `ft/esbailey/issue-1-reference-clock-fixture` (pending merge), must
+  reproduce unit 1's 40 002 700 ± 1000 Hz before it is trusted on unit 2.
+- **"Throughput, measured"** is not re-measured. The cached model removes one
+  `?` exchange per capture; the saving is unquantified.
+- **The GUI figures** (`spike/shoot_gui_figures.py`) still show the old status
+  bar, which now names the unit and its serial.
 
 ---
 

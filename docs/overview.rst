@@ -21,7 +21,9 @@ Quick start
    from bitscope import SerialLink, Transport, VirtualMachine
 
    port, = SerialLink.discover()          # finds 0403:6001; skips /dev/tty.* and
-                                          # FTDI devices not made by METACHIP
+                                          # FTDI devices not made by METACHIP.
+                                          # SerialLink.ports() adds each serial,
+                                          # to choose between two units
    vm = VirtualMachine(Transport(SerialLink(port)))
 
    vm.reset()                             # resynchronises framing

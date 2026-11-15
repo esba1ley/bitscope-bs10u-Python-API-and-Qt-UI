@@ -50,9 +50,14 @@ is in ``.claude/PLAN.md``.
        are what remain. See :doc:`gui`.
    * - 8
      - Per-unit calibration
-     - **Planned.** Constants keyed by each unit's USB serial, so a second
-       BS10U does not inherit the first one's calibration. Must land before a
-       second unit is used.
+     - **In progress** --- code complete, bench verification pending.
+       Constants are keyed by each unit's USB serial in a units file, so a
+       second BS10U no longer inherits the first one's calibration; an
+       unrecognised unit works but reports both axes uncalibrated, and two
+       attached units must be told apart by ``serial=``. Unit 1's constants
+       moved unchanged into ``bench/units.yaml``. The hardware tier against
+       the file, the rebuilt clock-reference fixture and the GUI figures wait
+       for the next bench session. See :ref:`units-file`.
    * - 9
      - Logic capture, UART decode and VCD export
      - **Planned.** The eight logic inputs, a UART decoder, and export for
@@ -75,8 +80,10 @@ stale by the next commit.
 Why v1.0 is not tagged
 ----------------------
 
-Both axes are now referred to references outside the instrument, and both flags
-report ``True``:
+For the bench unit, both axes are now referred to references outside the
+instrument, and both flags report ``True`` --- with its units-file entry
+selected; calibration is per unit (:ref:`units-file`), and a unit without an
+entry reports ``False`` for both:
 
 - ``Trace.seconds_are_absolute`` --- the primary clock rate was measured on this
   unit on 2026-09-20 against an NTP-traceable reference, confirming the

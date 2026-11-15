@@ -9,23 +9,29 @@ one speaks in **volts and seconds**, and is what you should normally use::
         trace = scope.capture(duration_s=4e-3, volts=(-1, 4.5))["A"]
         print(trace.volts[:10], trace.seconds[:10])
 
+With more than one BitScope attached, ``Scope(serial=...)`` chooses one;
+:meth:`Scope.discover` refuses to guess.
+
 Honesty about accuracy
 ----------------------
-Both of this instrument's axes are now referred to a reference outside it, and
-:class:`Trace` says which rather than letting a caller assume:
+Calibration is **per unit**: the constants come from the attached unit's entry
+in a units file, keyed by its USB serial (:mod:`bitscope.units`), and
+:class:`Trace` says whether its axes are referred to a reference outside the
+instrument rather than letting a caller assume:
 
 ``volts_are_absolute``
-    True on this model: the converter scale is anchored to an external
-    regulated rail, and each channel carries its own gain against it.
+    True when the unit's converter scale and this channel's gain and offset
+    are all trusted --- measured or derived on this unit. Unit 1's scale is
+    anchored to an external regulated rail.
 ``seconds_are_absolute``
-    True on this model: the primary clock rate was measured against a
-    reference transferred from the host's NTP-disciplined clock.
+    True when the unit's primary clock rate is trusted. Unit 1's was measured
+    against a reference transferred from the host's NTP-disciplined clock.
 
-Read either flag as "referred to an outside reference", **never** as
-"accurate". The volts axis inherits the rail's own ~2 % tolerance and the
-seconds axis about +/- 25 ppm; a channel whose gain has not been established
-reports ``volts_are_absolute = False`` on its own trace while the other
-channel may report ``True``. See ``.claude/ARCHITECTURE.md``.
+A unit with no entry is usable on typical constants and reports both flags
+``False``. Read either flag as "referred to an outside reference", **never** as
+"accurate": unit 1's volts axis inherits the rail's own ~2 % tolerance and its
+seconds axis about +/- 25 ppm, and one channel may report ``False`` while the
+other reports ``True``. See ``.claude/ARCHITECTURE.md``.
 """
 
 from __future__ import annotations

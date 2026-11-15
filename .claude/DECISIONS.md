@@ -44,10 +44,27 @@ than one BitScope with no port or serial named raises `AmbiguousDeviceError`.
 
 **Consequences:** `capture.py` and `generator.py` need no change, and each
 capture saves a `?` round trip. An edit to the units file is not seen until
-the device is reopened or refreshed. Every scripted test that encodes one `?`
-per `model()` call changes. Rejected: passing constants explicitly into
-`capture()` and `start_waveform()` (widens two public signatures to fix a
-lookup); resolving in `Scope` only (leaves the clock wrong).
+the device is reopened or refreshed. ~~Every scripted test that encodes one `?`
+per `model()` call changes.~~ *(Corrected below.)* Rejected: passing constants
+explicitly into `capture()` and `start_waveform()` (widens two public
+signatures to fix a lookup); resolving in `Scope` only (leaves the clock
+wrong).
+
+**Amendment (2026-11-15), as implemented.**
+
+- **No scripted test changed.** Every scripted exchange encodes at most one
+  `?`, and the first `model()` call still sends it; the ~35 the plan counted
+  were literals in `test_transport.py`, not repeated identifications.
+- **`Scope(port, serial=...)` is a `ValueError`**, as is `serial` with `vm`.
+  Choosing a unit two ways either ignores one or contradicts it; refusing is
+  the same reasoning as refusing to guess between two units.
+  `AmbiguousDeviceError` subclasses `NoDeviceError`, so existing handlers,
+  the GUI worker's included, still catch it.
+- **`SerialLink` looks the serial up before opening the port**, best-effort
+  and matching device nodes by `os.path.realpath`. Looking it up after the
+  open leaked an open port when enumeration raised, which pyserial does on
+  Linux when a sysfs attribute vanishes mid-scan; a failed lookup now yields
+  `None`, never a failed open.
 
 ---
 
@@ -453,6 +470,10 @@ read the value is not exact.
 carries more weight than before. `TRUSTED` membership is unchanged, so
 `require()` and the `volts_are_absolute` / `seconds_are_absolute` flags behave
 exactly as they did. See ARCHITECTURE, "Primary clock, measured".
+
+**Cross-reference (2026-11-15).** "On this unit" is now enforced by storage:
+unit-level constants live per serial in a units file (D-0029), and a value
+measured on another unit is `TYPICAL` (D-0030), not `MEASURED`.
 
 ---
 

@@ -16,6 +16,29 @@ beneath it speaks in registers, counts and device modes; this one speaks in
 That is the whole thing: discover, capture, read. The context manager closes the
 link and stops the generator if one is running, so no pin is left driven.
 
+Choosing a unit
+---------------
+
+:meth:`Scope.discover() <bitscope.scope.Scope.discover>` opens *the* attached
+BitScope. With two attached it refuses to guess, raising
+:class:`~bitscope.scope.AmbiguousDeviceError` with each device node and its USB
+serial: the units differ in their calibration, and which one enumerates first
+is an accident. Say which one you mean:
+
+.. code-block:: python
+
+   scope = Scope(serial="<serial>")                    # by FTDI serial
+   scope = Scope("/dev/cu.usbserial-<serial>")         # or by device node
+
+   scope.serial        # the unit's FTDI serial, or None if the link reports none
+   scope.unit_label    # its label from the units file, else the serial
+   scope               # <Scope BS001003 · <serial> (unit 1) on /dev/cu...>
+
+Giving both a port and a serial is a :class:`ValueError`. The serial is also
+what selects the unit's calibration: each unit's measured constants live in a
+units file under its serial, and a unit with no entry reads as uncalibrated.
+See :ref:`the units file <units-file>`.
+
 A trace
 -------
 
@@ -98,11 +121,14 @@ See :doc:`generator` for shapes, limits and measured behaviour.
    **Both axes are referred to a reference outside the instrument, which is not
    the same as being accurate.**
 
-   ``trace.volts_are_absolute`` reports ``True`` on this model: the converter
-   scale is anchored to an external regulated rail, whose own ~2 % tolerance
-   every reported voltage inherits. ``trace.seconds_are_absolute`` reports
-   ``True``: the primary clock was measured to about ± 25 ppm against a
-   reference transferred from the host's NTP-disciplined clock.
+   Both flags are **per unit**, and report ``True`` only for a unit whose
+   entry in the units file says so. For unit 1, ``trace.volts_are_absolute``
+   reports ``True``: its converter scale is anchored to an external regulated
+   rail, whose own ~2 % tolerance every reported voltage inherits.
+   ``trace.seconds_are_absolute`` reports ``True``: its primary clock was
+   measured to about ± 25 ppm against a reference transferred from the host's
+   NTP-disciplined clock. A unit with no entry --- including unit 1, if the
+   units file is not selected --- reports ``False`` for both.
 
    The flags are **per trace**, not per device. Each channel carries its own
    gain, so a channel whose gain has not been established reports ``False`` on

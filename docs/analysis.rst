@@ -9,7 +9,7 @@ estimates and the accumulators the live displays are built on. It is pure
 
    from bitscope import Scope, spectrum, estimate_frequency
 
-   with Scope.discover() as scope:
+   with Scope.discover() as scope:      # or Scope(serial=...) with two units attached
        trace = scope.capture(duration_s=4e-3, volts=(-1, 4.5))["A"]
 
    freqs, db = spectrum(trace.volts, trace.sample_rate_hz)

@@ -146,11 +146,15 @@ normally use. It converts between the instrument's terms and the user's:
 
 `Trace` carries the converted data, the raw counts it came from, and
 **`volts_are_absolute` / `seconds_are_absolute`** --- so nothing silently implies
-a calibrated measurement while the voltage scale and clock rate remain
-untraceable.
+a calibrated measurement. Both are **per unit**: they report `True` only where
+the attached unit's own constants are trusted (see "Unit identity").
 
 `Scope(vm=...)` accepts an injected virtual machine. Without it the class would
 construct its own `SerialLink` and could not be tested without hardware.
+`Scope(serial=...)` chooses among attached units; with two attached and neither
+`port` nor `serial` given it raises `AmbiguousDeviceError` rather than taking
+whichever enumerated first, and `port` with `serial` is a `ValueError`.
+`Scope.serial`, `Scope.unit_label` and `repr(scope)` name the unit.
 
 ## Software layering
 
@@ -178,8 +182,8 @@ See `docs/uml/component-layers.svg` for the component view and
   │    clock divider, buffer layout, trigger encoding            │
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
-  │  bitscope/calibrate.py  counts ↔ volts, per-range gain and   │
-  │                         offset, EEPROM-stored constants      │
+  │  bitscope/calibrate.py  counts ↔ volts: shared converter     │
+  │                         model, per-channel gain and offset   │
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
   │  bitscope/capture.py    trace modes, pre/post-trigger counts,│
@@ -188,7 +192,8 @@ See `docs/uml/component-layers.svg` for the component view and
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
   │  bitscope/vm.py         register map + opcode encoding +     │
-  │                         transaction batching                 │
+  │                         transaction batching; the unit's     │
+  │                         model, resolved once and cached      │
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
   │  bitscope/transport.py  serial link, echo-sync, reply framing│
@@ -207,6 +212,91 @@ deliberately outside the GUI package so the part worth testing hardest is
 testable without a widget and usable from a REPL. Three tests enforce the
 separation, one of which greps the driver source for Qt names so an import
 hidden inside a function cannot slip through.
+
+**Constants are resolved once, at the bottom, and read everywhere.** The flow:
+
+```
+SerialLink(port)          looks up the port's FTDI serial (realpath match),
+  │                       *before* opening it; None if enumeration fails
+Transport.serial_number   passes it up; FakeLink/RecordingLink carry one too
+  │
+VirtualMachine.model()    identify(revision())          → model-level DeviceModel
+  │                       load_units() if serial known  → UnitsFile
+  │                       resolve_model(base, serial, units)
+  │                       cached in vm._model; model(refresh=True) re-reads
+  ├── capture.py, generator.py   read the clock etc. through vm.model()
+  └── Scope                      calibration_for / corrections_for(model)
+```
+
+Because `capture()` and `start_waveform()` read constants through
+`vm.model()` themselves, resolving there rather than in `Scope` is what puts
+the right unit's clock on every path (D-0031). The cache also removes the `?`
+exchange each capture used to spend re-identifying the device. Its cost: a
+units file edited while the instrument is open is not seen until it is
+reopened or refreshed. A link with no serial never reads the file.
+
+## Unit identity
+
+**Status:** Open --- unit 2 has not yet been seen.
+
+**Two units of one model differ, and only the FTDI serial tells them apart.**
+Both report `BS001003`; the `?` reply is identical across units and the EEPROM
+is unprobed (D-0012). The serial (`/dev/cu.usbserial-<serial>`) is the only
+per-unit identity, so constants that vary by unit are keyed by it (D-0029).
+
+- **Which constants are per unit:** exactly `models.UNIT_CONSTANTS` --- the
+  primary clock rate, the converter scale, offset, `lo_min`, `hi_max`, bottom
+  limit, `counts_per_volt` and window, and each channel's gain, offset and zero
+  counts. Only these may appear in a units file.
+- **Where they live:** a YAML units file, `schema: bitscope-units/1`, keyed by
+  serial (`bitscope/units.py`). `$BITSCOPE_UNITS` if set (then it must exist),
+  else `$XDG_CONFIG_HOME/bitscope/units.yaml`, else
+  `~/.config/bitscope/units.yaml` (absent is normal: no entries). Unit 1's
+  entry, **BSVXIUHK**, is versioned at `bench/units.yaml`. Every measured
+  constant in the dated sections of this file is unit 1's, and its current
+  value is that file's, not `models.py`'s.
+- **What `models.py` holds:** every unit-level constant as
+  `Provenance.TYPICAL` (D-0030), not trusted --- the clock at the vendor's
+  nominal 40 MHz, the rest at unit 1's values. An unknown unit therefore
+  converts, captures and generates, and reports both "absolute" flags `False`.
+- **Merging** is constant by constant (`resolve_model`): what an entry sets
+  replaces the `TYPICAL` value, the rest stays. A channel's volts are absolute
+  only when the converter scale and that channel's gain **and** offset are all
+  trusted (D-0032); the clock decides `seconds_are_absolute` alone.
+- **Validation is strict and loud.** Provenances allowed: `measured`
+  (requires `method`), `derived`, `provisional`, `unknown` (`value: null`); any
+  entry with a `reference` needs an `uncertainty`; unknown fields, a revision
+  differing from the device's, and non-finite or overflowing numbers are
+  refused. Every `UnitsFileError` names the file, serial and key, and the line
+  for a YAML syntax error. A bad file stops the open rather than being ignored.
+  ruamel.yaml is used in round-trip mode only, and its types are converted to
+  plain Python before anything reaches a `Constant`.
+- **Writing** is `write_unit_constants`, used by
+  `spike/calibrate_absolute.py --write`: comments kept (byte-identical
+  round-trip of `bench/units.yaml` on ruamel 0.18.14 and 0.19.1), the replaced
+  constant moved whole to the front of its `history`, the result validated,
+  then a temp file in the same directory `os.replace`d over the original with
+  its mode kept.
+- **Discovery** keeps a `0403:6001` port only if its manufacturer string is
+  absent or contains `METACHIP` (unit 1 reports `METACHIP`, product
+  `BA10U BitScope Pocket Analyzer`, read live 2026-11-14), so an Arduino clone
+  on the same generic VID:PID is not mistaken for a BitScope.
+
+**Still open:**
+
+- **The power-on converter values and the register-read PLL constants**
+  (`pll_prescale_n/m`) stay model-level on the assumption that every unit
+  shares them. Unit 2's power-on snapshot, diffed against
+  `tests/fixtures/power_on_registers.txt`, settles it; any that differ move
+  into `UNIT_CONSTANTS`.
+- **No writer lock.** Two concurrent `write_unit_constants` calls on one file
+  can each read the old file, and the second `os.replace` discards the first's
+  change. Acceptable while one bench owner runs one script at a time; not
+  safe for anything that writes from a GUI and a script together. The writer
+  also probes the umask with `os.umask(0)`/restore for a new file's mode,
+  which is process-global.
+- **The manufacturer filter** rests on one unit's descriptor strings; unit 2's
+  are recorded on arrival before the filter is trusted for it.
 
 ## The virtual machine
 
@@ -1111,6 +1201,9 @@ docstring says so, because a silent wrong answer is worse than a refusal.
 Dual-channel capture remains roughly twice the cost of single (151 ms against
 71 ms), since the dump sequence repeats per channel.
 
+Since Phase 8 the cached model removes one `?` exchange per capture; the saving
+has not yet been re-measured.
+
 ### Register map
 
 ~70 registers, grouped:
@@ -1375,4 +1468,28 @@ Two tiers, split by pytest marker:
   BS05 and are provisional for the BS10 until confirmed here. Known-signal
   round trips (internal waveform generator into the analog front end) are the
   cheapest way to check calibration without external gear.
+
+**Units files are hermetic.** An autouse fixture in `tests/conftest.py` points
+`BITSCOPE_UNITS` at `tests/fixtures/units/none.yaml`, an empty file, for every
+non-hardware test, so no test's outcome depends on the developer's own
+`~/.config` or on `bench/units.yaml`. Tests that need unit 1 use the
+`unit1_model` fixture, which reads `bench/units.yaml` by explicit path; tests of
+the file itself write their own under `tmp_path`. Unit 1's migrated constants
+are pinned by `tests/fixtures/unit_BSVXIUHK_constants.json`, frozen before the
+migration from what `models.py` then returned.
+
+The **hardware tier selects the file itself**: `BITSCOPE_UNITS=bench/units.yaml`
+for a calibrated run. The port comes from `--port`, else `--serial`, else
+discovery, which fails naming the units if more than one is attached; no
+default port exists anywhere. `--expect-absolute yes|no` asserts which way the
+flags must read, since without it the absolute-flag test checks the flag only
+against what the active units file says --- consistent either way, so a run
+against the wrong file would pass. Spikes resolve the port the same way through
+`spike/_port.py`.
+
+**Scripted captures share the driver's register sequence.**
+`tests/conftest.py:script_capture` builds a `FakeLink` script for a whole
+capture from `capture._configure_registers` and `capture._dump_registers`, the
+same pure functions `_capture_once` uses, so the test script cannot drift from
+what the driver actually sends.
 

@@ -15,10 +15,11 @@ that serial port.
 .. warning::
 
    **Triggered analog capture works on both channels** and returns volts and
-   seconds. Two axes are self-consistent but **not yet traceable**: the voltage
-   scale rests on an assumed generator amplitude, and the time base on an
-   inherited clock rate. ``v1.0.0`` is not tagged until both are measured
-   against a reference. See :doc:`status`.
+   seconds. Calibration is **per unit**: a unit's axes are referred to outside
+   references only once its own constants are in a units file
+   (:ref:`units-file`), and read as uncalibrated until then. The bench unit's
+   are, to about 2 % in volts and 25 ppm in time --- anchored, not accurate.
+   ``v1.0.0`` is not yet tagged. See :doc:`status`.
 
 .. toctree::
    :maxdepth: 2
