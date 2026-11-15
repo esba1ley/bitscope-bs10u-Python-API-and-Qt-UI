@@ -182,6 +182,37 @@ def test_a_missing_serial_names_the_serials_found(monkeypatch):
         Scope(serial="U9")
 
 
+def test_a_port_opens_that_unit_even_with_two_attached(monkeypatch):
+    _rig(monkeypatch, "U1", "U2")
+    with pytest.raises(_OpenedError) as opened:
+        Scope("/dev/cu.usbserial-U2")
+    assert opened.value.port == "/dev/cu.usbserial-U2"
+
+
+def test_a_port_without_a_serial_is_named_as_such(monkeypatch):
+    from bitscope.transport import PortInfo
+
+    bare = PortInfo("/dev/cu.usbserial-X", None, None, None, None)
+    monkeypatch.setattr("bitscope.scope.SerialLink.ports", staticmethod(lambda: [bare]))
+    with pytest.raises(NoDeviceError, match="found no serial") as err:
+        Scope(serial="U9")
+    assert "None" not in str(err.value)
+
+
+@pytest.mark.parametrize("other", ["port", "vm"])
+def test_a_serial_with_a_port_or_machine_is_refused(monkeypatch, other):
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    _rig(monkeypatch, "U1", "U2")
+    if other == "port":
+        kwargs = {"port": "/dev/cu.usbserial-U1"}
+    else:
+        kwargs = {"vm": VirtualMachine(Transport(FakeLink([])))}
+    with pytest.raises(ValueError, match=f"serial='U2'.*{other}="):
+        Scope(serial="U2", **kwargs)
+
+
 def test_a_missing_serial_with_nothing_attached_says_so(monkeypatch):
     _rig(monkeypatch)
     with pytest.raises(NoDeviceError, match=r"U9.*no BitScope"):

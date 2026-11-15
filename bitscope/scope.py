@@ -274,7 +274,8 @@ class Scope:
         Device node. Omit to discover one.
     serial : str, optional
         USB serial of the unit to open, chosen among the discovered BitScopes.
-        Ignored when ``port`` or ``vm`` is given.
+        Cannot be combined with ``port`` or ``vm``, which already say which
+        unit is meant.
     vm : VirtualMachine, optional
         An already-built virtual machine to drive instead of opening a port.
         Chiefly for testing against a fake transport, but also the escape hatch
@@ -282,6 +283,9 @@ class Scope:
 
     Raises
     ------
+    ValueError
+        If ``serial`` is given together with ``port`` or ``vm``. Either the
+        serial would be silently ignored or it would contradict them.
     NoDeviceError
         If no port is given, no ``vm`` is supplied, and none can be found; or if
         ``serial`` names a unit that is not attached, naming those that are.
@@ -299,6 +303,12 @@ class Scope:
         serial: str | None = None,
         vm: VirtualMachine | None = None,
     ):
+        if serial is not None and (port is not None or vm is not None):
+            given = "port" if port is not None else "vm"
+            raise ValueError(
+                f"serial={serial!r} cannot be combined with {given}=; "
+                "pass one way of choosing the unit"
+            )
         if vm is not None:
             self.port = port or "<injected>"
             self._vm = vm
@@ -321,7 +331,7 @@ class Scope:
             for info in found:
                 if info.serial_number == serial:
                     return info.device
-            seen = ", ".join(str(info.serial_number) for info in found)
+            seen = ", ".join(info.serial_number or "no serial" for info in found)
             raise NoDeviceError(
                 f"no BitScope with serial {serial!r} found; "
                 + (f"found {seen}" if found else "no BitScope is attached at all")
@@ -339,11 +349,19 @@ class Scope:
 
     @classmethod
     def discover(cls) -> Scope:
-        """Open the first BitScope found.
+        """Open the one attached BitScope.
 
         Returns
         -------
         Scope
+
+        Raises
+        ------
+        NoDeviceError
+            If no BitScope is attached.
+        AmbiguousDeviceError
+            If more than one is attached. Construct :class:`Scope` with
+            ``serial=`` or a port to choose one.
         """
         return cls()
 
