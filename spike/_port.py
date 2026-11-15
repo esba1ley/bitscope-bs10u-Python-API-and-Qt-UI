@@ -37,6 +37,6 @@ def resolve_port(ap: argparse.ArgumentParser, args: argparse.Namespace) -> str:
     if not found:
         ap.error("no BitScope found; check it is plugged in")
     if len(found) > 1:
-        listed = ", ".join(f"{i.device} ({i.serial_number})" for i in found)
+        listed = ", ".join(f"{i.device} ({i.serial_number or 'no serial'})" for i in found)
         ap.error(f"{len(found)} BitScopes found: {listed}. Pass a port or --serial")
     return found[0].device

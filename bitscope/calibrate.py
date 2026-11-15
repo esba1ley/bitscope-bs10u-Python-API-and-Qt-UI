@@ -72,9 +72,10 @@ class ConverterCalibration:
     bottom_limit_v : float
         The window bottom actually reached once ``ConverterLo`` is clamped.
     is_absolute : bool
-        Whether the scale is traceable to a known voltage reference. ``False``
-        while it rests on an assumed generator amplitude, in which case every
-        voltage produced is self-consistent but not calibrated.
+        Whether the converter is traceable to a known voltage reference: its
+        scale, offset and bottom limit all trusted (D-0032). ``False`` while
+        any rests on a typical or assumed value, in which case every voltage
+        produced is self-consistent but not calibrated.
     """
 
     scale_v: float
@@ -348,7 +349,12 @@ def calibration_for(model) -> ConverterCalibration:
         lo_min=values["converter_lo_min"],
         hi_max=values["converter_hi_max"],
         bottom_limit_v=values["converter_bottom_limit_v"],
-        # Traceable only once the scale no longer rests on an assumed
-        # generator amplitude.
-        is_absolute=model.constants["converter_scale_v"].trusted,
+        # Traceable only once every constant that carries volts is referred
+        # to a reference. The scale alone is not enough: a measured scale with
+        # a typical offset or bottom limit still reports volts partly assumed
+        # (D-0032). lo_min and hi_max are register codes, not volts.
+        is_absolute=all(
+            model.constants[name].trusted
+            for name in ("converter_scale_v", "converter_offset_v", "converter_bottom_limit_v")
+        ),
     )

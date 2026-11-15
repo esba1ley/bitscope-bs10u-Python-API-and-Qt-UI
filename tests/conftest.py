@@ -57,8 +57,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help=(
             "assert every absolute flag of the attached unit (converter, clock, and "
             "each channel's volts) reads as given: 'yes' with BITSCOPE_UNITS pointing "
-            "at bench/units.yaml, 'no' with no units file; omitted, the flags are "
-            "checked against the units file only"
+            "at bench/units.yaml, 'no' when no units file applies to the unit -- "
+            "unsetting BITSCOPE_UNITS is not enough if the default "
+            "~/.config/bitscope/units.yaml exists; omitted, the flags are checked "
+            "against the units file only"
         ),
     )
     parser.addoption(
@@ -344,7 +346,7 @@ def resolve_hardware_port(explicit: str | None, serial: str | None) -> str:
     if not found:
         pytest.skip("no BitScope attached")
     if len(found) > 1:
-        listed = ", ".join(f"{i.device} ({i.serial_number})" for i in found)
+        listed = ", ".join(f"{i.device} ({i.serial_number or 'no serial'})" for i in found)
         pytest.fail(f"{len(found)} BitScopes attached: {listed}. Pass --serial or --port")
     return found[0].device
 

@@ -264,3 +264,35 @@ def test_unit1_channels_are_absolute(unit1_model):
     corrections = corrections_for(unit1_model)
     assert corrections["A"].is_absolute is True
     assert corrections["B"].is_absolute is True
+
+
+def test_a_measured_scale_with_a_typical_offset_is_not_absolute():
+    """The converter's flag needs every volt-carrying constant trusted (D-0032)."""
+    model = _model_with(
+        converter_scale_v="MEASURED",
+        converter_offset_v="TYPICAL",
+        converter_bottom_limit_v="MEASURED",
+    )
+    assert calibration_for(model).is_absolute is False
+
+
+def test_a_measured_scale_with_a_typical_bottom_limit_is_not_absolute():
+    model = _model_with(
+        converter_scale_v="MEASURED",
+        converter_offset_v="MEASURED",
+        converter_bottom_limit_v="TYPICAL",
+    )
+    assert calibration_for(model).is_absolute is False
+
+
+def test_all_three_converter_constants_trusted_is_absolute():
+    model = _model_with(
+        converter_scale_v="MEASURED",
+        converter_offset_v="DERIVED",
+        converter_bottom_limit_v="MEASURED",
+    )
+    assert calibration_for(model).is_absolute is True
+
+
+def test_unit1_converter_is_absolute(unit1_model):
+    assert calibration_for(unit1_model).is_absolute is True

@@ -538,8 +538,9 @@ def test_the_calibration_reports_itself_as_absolute(device, port, request):
     expectations are computed from the units file by the unit's FTDI serial,
     taken from the port enumeration rather than from the model under test, and
     by the rules restated here rather than imported: the clock alone decides the
-    seconds flag; a channel's volts need the converter scale and that channel's
-    gain and offset all trusted (D-0032). A miswired file or lookup therefore
+    seconds flag; the converter needs its scale, offset and bottom limit trusted;
+    a channel's volts need the converter and that channel's gain and offset all
+    trusted (D-0032). A miswired file or lookup therefore
     fails here instead of agreeing with itself. With ``--expect-absolute``,
     every flag must also equal the stated answer. A flag says the axis is
     anchored outside the instrument, not that it is accurate.
@@ -549,14 +550,23 @@ def test_the_calibration_reports_itself_as_absolute(device, port, request):
     from bitscope.transport import SerialLink
     from bitscope.units import load_units
 
-    serial = next(i.serial_number for i in SerialLink.ports() if i.device == port)
+    serial = next((i.serial_number for i in SerialLink.ports() if i.device == port), None)
+    if serial is None:
+        pytest.fail(
+            f"{port} is not among the enumerated BitScope ports; cannot key the units file"
+        )
     entry = load_units().units.get(serial)
     constants = {} if entry is None else entry.constants
 
     def trusted(name):
         return name in constants and constants[name].trusted
 
-    scale = trusted("converter_scale_v")
+    # Every converter constant that carries volts must be trusted, not the
+    # scale alone (D-0032); lo_min and hi_max are register codes.
+    scale = all(
+        trusted(name)
+        for name in ("converter_scale_v", "converter_offset_v", "converter_bottom_limit_v")
+    )
     expected = {
         "converter": scale,
         "seconds": trusted("primary_clock_rate_hz"),

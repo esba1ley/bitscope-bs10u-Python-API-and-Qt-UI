@@ -5,9 +5,9 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
-## D-0032 — A channel's volts are absolute only if its gain and offset are both trusted
+## D-0032 — ~~A channel's volts are absolute only if its gain and offset are both trusted~~ Volts are absolute only if every constant carrying them is trusted *(amended 2026-11-15)*
 
-**Status:** Accepted · 2026-11-14
+**Status:** Accepted · 2026-11-14 · amended 2026-11-15
 
 **Context:** `corrections_for` set a channel's `is_absolute` from its gain
 alone. With per-unit constants (D-0029), a unit whose entry has a measured
@@ -23,6 +23,17 @@ for unit 1, whose offsets are `derived`. Bringing up a unit needs the grounded
 keeping the gain-only rule and documenting that "absolute" does not cover the
 offset --- a flag whose meaning needs a footnote is the problem D-0020 exists
 to prevent. Spec: `.claude/specs/2026-11-14-per-unit-calibration-design.md`.
+
+**Amendment (2026-11-15, after the final review): the converter too.** The
+rule above stopped at the channel. ~~`calibration_for` sets
+`ConverterCalibration.is_absolute` from `converter_scale_v` alone.~~ It now
+requires `converter_scale_v`, `converter_offset_v` **and**
+`converter_bottom_limit_v` all trusted --- every converter constant that carries
+volts; `converter_lo_min` and `converter_hi_max` are register codes. A unit
+whose entry measured the scale but left the offset `TYPICAL` would otherwise
+report absolute volts with another unit's offset in them, the same gap the
+channel rule closed. No change for unit 1, whose three are all trusted. The
+hardware tier computes its expectation by the same three-constant rule.
 
 ---
 

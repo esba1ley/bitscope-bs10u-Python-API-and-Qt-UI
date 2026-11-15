@@ -260,9 +260,11 @@ per-unit identity, so constants that vary by unit are keyed by it (D-0029).
   nominal 40 MHz, the rest at unit 1's values. An unknown unit therefore
   converts, captures and generates, and reports both "absolute" flags `False`.
 - **Merging** is constant by constant (`resolve_model`): what an entry sets
-  replaces the `TYPICAL` value, the rest stays. A channel's volts are absolute
-  only when the converter scale and that channel's gain **and** offset are all
-  trusted (D-0032); the clock decides `seconds_are_absolute` alone.
+  replaces the `TYPICAL` value, the rest stays. The converter is absolute only
+  when its scale, offset and bottom limit (every constant of it that carries
+  volts) are all trusted; a channel's volts only when the converter and that
+  channel's gain **and** offset are all trusted (D-0032); the clock decides
+  `seconds_are_absolute` alone.
 - **Validation is strict and loud.** Provenances allowed: `measured`
   (requires `method`), `derived`, `provisional`, `unknown` (`value: null`); any
   entry with a `reference` needs an `uncertainty`; unknown fields, a revision
@@ -1484,8 +1486,9 @@ from `--port`, else `--serial`, else discovery, which fails naming the units if
 more than one is attached; no default port exists anywhere. The absolute-flag
 test takes the unit's serial from port enumeration, reads its entry with
 `load_units()`, and derives each flag's expectation from the file by the rules
-restated in the test: the converter scale's, the clock's (`seconds_are_absolute`),
-and each channel's volts (scale, gain and offset all trusted, D-0032). That is
+restated in the test: the converter's (scale, offset and bottom limit all
+trusted), the clock's (`seconds_are_absolute`), and each channel's volts
+(converter, gain and offset all trusted, D-0032). That is
 consistent with *whatever* file is selected, so a run against the wrong file
 would still pass; `--expect-absolute yes|no` closes that by requiring every one
 of those flags to read as given. Spikes resolve the port the same way through
