@@ -11,8 +11,8 @@ machine with no GUI stack at all.
 
    pip install -e '.[gui]'
    bitscope-scope                      # discovers the instrument
-   bitscope-scope /dev/cu.usbserial-BSVXIUHK --samples 2000
-   bitscope-scope --serial BSVXIUHK    # chooses among several attached units
+   bitscope-scope /dev/cu.usbserial-<serial> --samples 2000
+   bitscope-scope --serial <serial>    # chooses among several attached units
 
 .. figure:: _static/gui_m3_scope.png
    :alt: The oscilloscope window showing a 2 kHz triangle wave on channel A

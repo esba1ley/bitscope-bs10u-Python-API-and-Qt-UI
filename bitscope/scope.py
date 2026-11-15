@@ -386,7 +386,7 @@ class Scope:
     def __repr__(self) -> str:
         """Describe the connected instrument.
 
-        ``<Scope BS001003 · BSVXIUHK (unit 1) on /dev/cu.usbserial-BSVXIUHK>``
+        ``<Scope BS001003 · <serial> (unit 1) on /dev/cu.usbserial-<serial>>``
         for a labelled unit. Without a label the serial stands alone, and
         without a serial the unit is ``unidentified``.
         """

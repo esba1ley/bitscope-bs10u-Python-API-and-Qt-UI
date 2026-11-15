@@ -16,6 +16,8 @@ the encoder emits only hex digits and ``@ n z s [``, none of which is ``w``.
 import argparse
 import sys
 
+from _port import add_port_arguments, resolve_port
+
 from bitscope import SerialLink, Transport, VirtualMachine
 
 #: Distinctive values chosen so a survivor cannot be mistaken for a default.
@@ -59,13 +61,13 @@ def report(vm, expected, label):
 def main(argv=None):
     """Arm the device with sentinels, or check whether they survived."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("port", nargs="?", default="/dev/cu.usbserial-BSVXIUHK")
+    add_port_arguments(ap)
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--arm", action="store_true", help="write sentinel values")
     mode.add_argument("--check", action="store_true", help="read them back")
     args = ap.parse_args(argv)
 
-    vm = connect(args.port)
+    vm = connect(resolve_port(ap, args))
     try:
         print(f"revision: {vm.revision()}")
 

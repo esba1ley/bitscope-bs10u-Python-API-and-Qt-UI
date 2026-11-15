@@ -1,7 +1,7 @@
 """Hardware-in-the-loop tests. Requires a BS10U attached.
 
-Run with ``pytest -m hardware``; the default suite deselects these. Override the
-device node with ``--port``.
+Run with ``pytest -m hardware``; the default suite deselects these. Choose the
+unit with ``--port`` or ``--serial``; with two attached, one is required.
 
 Everything here is confined to virtual-machine registers, which a reset clears.
 Nothing is written to EEPROM.
@@ -532,7 +532,9 @@ def test_the_converter_clamp_is_where_it_was_measured(device, loopback, loopback
 
 
 def test_the_calibration_reports_itself_as_absolute(device):
-    """The scale was referred to an external 3.3 V rail on 2026-09-20.
+    """The flag follows the attached unit's own entry in the units file.
+
+    The scale was referred to an external 3.3 V rail on 2026-09-20 for unit 1.
 
     It rested on the AWG's own assumed amplitude before that, which was
     circular: the generator was the thing being measured. The flag says the
@@ -541,7 +543,8 @@ def test_the_calibration_reports_itself_as_absolute(device):
     """
     from bitscope.calibrate import calibration_for
 
-    assert calibration_for(device.model()).is_absolute is True
+    model = device.model()
+    assert calibration_for(model).is_absolute == model.constants["converter_scale_v"].trusted
 
 
 # -- Phase 5: the instrument API ------------------------------------------

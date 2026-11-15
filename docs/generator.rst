@@ -89,7 +89,7 @@ and ``SQUARE``.
    from bitscope import SerialLink, Transport, VirtualMachine, Waveform
    from bitscope.generator import start_waveform, stop_waveform
 
-   vm = VirtualMachine(Transport(SerialLink("/dev/cu.usbserial-BSVXIUHK")))
+   vm = VirtualMachine(Transport(SerialLink("/dev/cu.usbserial-<serial>")))
    vm.reset()
 
    plan = start_waveform(vm, 1000.0, Waveform.SINE, low_v=0.0, high_v=3.3)

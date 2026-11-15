@@ -57,7 +57,7 @@ To capture a new transcript from a live session, wrap the link:
 
    from bitscope import RecordingLink, SerialLink, Transport, VirtualMachine
 
-   link = RecordingLink(SerialLink("/dev/cu.usbserial-BSVXIUHK"))
+   link = RecordingLink(SerialLink("/dev/cu.usbserial-<serial>"))
    vm = VirtualMachine(Transport(link))
    vm.reset()
    vm.revision()

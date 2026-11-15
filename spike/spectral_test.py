@@ -28,6 +28,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from _port import add_port_arguments, resolve_port
 from scipy import signal
 
 from bitscope import SerialLink, Transport, VirtualMachine
@@ -117,13 +118,13 @@ def quality(freq, db, tones, guard_hz=40.0):
 def main(argv=None):
     """Capture each case, analyse it, and write a 3x3 comparison figure."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("port", nargs="?", default="/dev/cu.usbserial-BSVXIUHK")
+    add_port_arguments(ap)
     ap.add_argument("-c", "--channel", default="B", choices=("A", "B"))
     ap.add_argument("-o", "--output", default="docs/_static/phase3_spectra.png")
     args = ap.parse_args(argv)
 
     results = []
-    vm = VirtualMachine(Transport(SerialLink(args.port)))
+    vm = VirtualMachine(Transport(SerialLink(resolve_port(ap, args))))
     try:
         vm.reset()
         revision = vm.revision()

@@ -110,7 +110,7 @@ class SerialLink:
     Parameters
     ----------
     port : str
-        Device node, e.g. ``/dev/cu.usbserial-BSVXIUHK``.
+        Device node, e.g. ``/dev/cu.usbserial-<serial>``.
     timeout : float
         Per-read timeout in seconds.
     """

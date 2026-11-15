@@ -11,7 +11,7 @@ to masquerade as one another.
    from bitscope.capture import capture
    from bitscope.generator import start_waveform, stop_waveform
 
-   vm = VirtualMachine(Transport(SerialLink("/dev/cu.usbserial-BSVXIUHK")))
+   vm = VirtualMachine(Transport(SerialLink("/dev/cu.usbserial-<serial>")))
    vm.reset()
 
    start_waveform(vm, 1000.0, Waveform.SINE, low_v=0.0, high_v=3.3)

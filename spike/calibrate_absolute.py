@@ -60,7 +60,7 @@ Without ``--write`` nothing is written. Each mode prints the corrected
 constants beside the value it replaces, so a second run tells you whether the
 last one converged, and says where they would go::
 
-    would write to ~/.config/bitscope/units.yaml for BSVXIUHK
+    would write to ~/.config/bitscope/units.yaml for the attached unit
 
 With ``--write [PATH]`` the same constants are recorded in the units file (the
 active one, or ``PATH``) for the attached unit's serial, each ``measured`` with

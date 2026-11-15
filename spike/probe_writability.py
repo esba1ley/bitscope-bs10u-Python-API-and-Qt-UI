@@ -48,6 +48,8 @@ recovered by unplugging the device.
 import argparse
 import sys
 
+from _port import add_port_arguments, resolve_port
+
 from bitscope import REGISTERS, SerialLink, Transport, VirtualMachine
 from bitscope.errors import BitScopeError
 
@@ -165,11 +167,11 @@ def probe(vm, name):
 def main(argv=None):
     """Probe each allowlisted register and print a classification table."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("port", nargs="?", default="/dev/cu.usbserial-BSVXIUHK")
+    add_port_arguments(ap)
     ap.add_argument("-o", "--output")
     args = ap.parse_args(argv)
 
-    vm = VirtualMachine(Transport(SerialLink(args.port)))
+    vm = VirtualMachine(Transport(SerialLink(resolve_port(ap, args))))
     rows = []
     try:
         revision = vm.revision()
