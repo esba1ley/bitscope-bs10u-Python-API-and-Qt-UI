@@ -28,6 +28,7 @@ than restating it --- a number copied into three files goes stale in two.
 | `.claude/ARCHITECTURE.md` | How it is built, and **every measured fact about the device**, with its evidence. The canonical home for numbers. | Why a choice was made; that is a decision. |
 | `.claude/DECISIONS.md` | What was decided, the context, and the consequences. Amended in place when a decision changes, so the correction shows. | Measurement tables. Cite ARCHITECTURE. |
 | `.claude/PLAN.md` | The phased plan, exit criteria, and an **Outcome** per phase --- including criteria deliberately *not* met. | Detail. An outcome gives a one-line gist and points at ARCHITECTURE. |
+| `.claude/ISSUES.md` | Issue numbers for branches and commits (there is no remote), each pointing at its PLAN phase. | Scope or criteria; those are PLAN's. |
 | `.claude/JOURNAL.md` | The narrative, and the **corrections log**. | Nothing --- it restates by design, because a correction is only useful with its story attached. |
 | `.claude/specs/` | Design specs and implementation plans for work not yet built, one dated file per change. Deleted or marked superseded once the work lands and ARCHITECTURE/DECISIONS carry it. | Anything already true. A spec describes an intention, not the codebase. |
 | `docs/` | The published site, written for someone who did not build this. | Internal planning. It may restate conclusions; it is a different audience. |
@@ -40,7 +41,8 @@ because those inferences went wrong.
 
 **Status.** The driver works and is exercised against real hardware; a Qt GUI is
 being built on top of it. Phases 0--3 are complete, 4 and 5 partial, 7 in
-progress. `PLAN.md` is the authority --- read the milestone table there rather
+progress, and 8--11 (v1.1) planned, with issues numbered in
+`.claude/ISSUES.md`. `PLAN.md` is the authority --- read the milestone table there rather
 than trusting a summary here, which is exactly the drift this file has already
 suffered from once.
 

@@ -38,7 +38,8 @@ is in ``.claude/PLAN.md``.
        matrix is green. ``v1.0.0`` is **not tagged** (D-0013).
    * - 6
      - Beyond v1.0
-     - Unscheduled: logic capture, protocol decode, GPI/GPO, ``STREAM`` mode.
+     - Unscheduled: the generator as a feature, ``STREAM`` mode, a live
+       sigrok driver. Logic capture and GPI/GPO are now Phases 9 and 10.
    * - 7
      - Real-time GUI
      - **In progress.** PySide6 + pyqtgraph (D-0014). A usable oscilloscope
@@ -47,6 +48,23 @@ is in ``.claude/PLAN.md``.
        waterfall and X/Y displays, and a persistence trail and measurement
        cursors on each display that draws a curve. Packaging and documentation
        are what remain. See :doc:`gui`.
+   * - 8
+     - Per-unit calibration
+     - **Planned.** Constants keyed by each unit's USB serial, so a second
+       BS10U does not inherit the first one's calibration. Must land before a
+       second unit is used.
+   * - 9
+     - Logic capture, UART decode and VCD export
+     - **Planned.** The eight logic inputs, a UART decoder, and export for
+       PulseView. Tested against an Arduino sending known bytes.
+   * - 10
+     - GPI/GPO and pin-map investigation
+     - **Planned.** Find what drives the GPI and GPO pins, and which internal
+       signals the pin map can bring out.
+   * - 11
+     - Two-unit shared-trigger capture
+     - **Planned.** Two units triggered by one shared edge, each on its own
+       measured clock. There is no shared sample clock on this hardware.
 
 The suite runs in tiers: protocol tests needing no instrument, and
 hardware-in-the-loop tests against a real BS10U, with the protocol tier green
@@ -157,8 +175,10 @@ Still open
 
 .. todo::
 
-   **GPI / GPO and the 3.3 V rail.** No obvious representation in ``bitlib.h``;
-   may hang off ``LogicControl`` or the ``Map0..Map7`` pin-select registers.
+   **GPI / GPO and the 3.3 V rail.** No obvious representation in ``bitlib.h``.
+   The vendor's register table lists a serial port (POD Tx and Rx registers),
+   so the working hypothesis is that GPO and GPI are its transmit and receive
+   lines. Phase 10 tests it.
 
 .. todo::
 

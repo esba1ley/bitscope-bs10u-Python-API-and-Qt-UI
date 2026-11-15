@@ -71,6 +71,45 @@ and checking whether the selection took; a real BS05 answers for `POD` only,
 reporting four ranges (9.20 / 5.20 / 3.50 / 1.10 V). Use the same probe-and-observe
 approach in Phase 2 rather than trusting any table.
 
+### The board (photographed 2026-11-14)
+
+`reference/pcb_pics/BS10_{top,bottom}.jpg`, unit 1. The photographs resolve the
+layout but not the part markings; nothing below rests on a part number.
+
+- **The silkscreen reads "BitScope BS12U", "BitScope Mini", Rev 0**, not BS10U.
+  The device reports model `0010` and the vendor's range table lists "BitScope
+  Mini" as `VM10`, so the retail BS10U is built on a board designed as BS12U.
+  A second unit may carry a different board revision; photograph it.
+- **Two trimmer potentiometers** in the analog front end, top left. Their factory
+  setting is part of every calibrated constant; **do not adjust them.**
+- **An unpopulated 6-hole row, X1**, along the bottom edge. Six pins matches a
+  Microchip ICSP header; unconfirmed.
+- **No single logic buffer IC.** The L0..L7 lines pass small SOT-23/SC-70 parts
+  beside the header on both sides --- consistent with the documented 100 kΩ
+  input impedance below; their function is unidentified.
+- Two metal-can parts, one of which is the primary reference. Which, and
+  whether crystal or oscillator, is unidentified; no hardware modification is
+  planned (D-0026).
+
+### Electrical ratings, documented
+
+From the Data Dynamics "BS10 Specifications (PS4SV)" sheet, a secondary source
+(RESEARCH_RESULTS.md §7). `DOCUMENTED`, not measured:
+
+| Property | Value |
+|---|---|
+| Logic inputs | 3.3/5 V CMOS, TTL compatible; 100 kΩ, 10 pF |
+| Logic thresholds | adjustable on D6 and D7 only |
+| Analog inputs | 1 MΩ, 10 pF; -7.5 V to +10.8 V |
+| Sample rate | 40 MSa/s logic, 20 MSa/s analog |
+| Capture buffers | 12 kS, 6 kS × 2, 6 kS × 9, or 3 kS × 2 + 6 kS × 8 |
+| Timebase accuracy | 100 ppm |
+| Control interface | 3.3 V, 5 V, GND, WavePort, Serial I/O |
+
+The measured primary clock (+67 ppm, below) is inside the 100 ppm rating. Two
+units may therefore differ by up to 200 ppm, which is why each needs its own
+measured clock before their traces are compared.
+
 ## The instrument API
 
 `bitscope/scope.py` sits above everything else and is what callers should
