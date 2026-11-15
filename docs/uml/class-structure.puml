@@ -1,5 +1,5 @@
 @startuml class-structure
-title BitScope driver — class structure (UML 2.0)
+title BitScope driver — transport and virtual machine layer (UML 2.0)
 
 skinparam defaultFontName "Helvetica"
 skinparam shadowing false

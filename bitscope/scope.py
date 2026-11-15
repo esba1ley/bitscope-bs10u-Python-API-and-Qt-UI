@@ -11,18 +11,21 @@ one speaks in **volts and seconds**, and is what you should normally use::
 
 Honesty about accuracy
 ----------------------
-Two of this instrument's axes are currently **self-consistent but not
-traceable**, and :class:`Trace` says so rather than letting a caller assume
-otherwise:
+Both of this instrument's axes are now referred to a reference outside it, and
+:class:`Trace` says which rather than letting a caller assume:
 
 ``volts_are_absolute``
-    False while the converter scale rests on an assumed generator amplitude.
+    True on this model: the converter scale is anchored to an external
+    regulated rail, and each channel carries its own gain against it.
 ``seconds_are_absolute``
-    False while the primary clock rate is inherited from a BS05 rather than
-    measured on this unit.
+    True on this model: the primary clock rate was measured against a
+    reference transferred from the host's NTP-disciplined clock.
 
-Both close with a single measurement each --- see ``.claude/PLAN.md``. Until
-then, ratios and shapes are trustworthy; absolute magnitudes are not.
+Read either flag as "referred to an outside reference", **never** as
+"accurate". The volts axis inherits the rail's own ~2 % tolerance and the
+seconds axis about +/- 25 ppm; a channel whose gain has not been established
+reports ``volts_are_absolute = False`` on its own trace while the other
+channel may report ``True``. See ``.claude/ARCHITECTURE.md``.
 """
 
 from __future__ import annotations
@@ -32,7 +35,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from bitscope.calibrate import ConverterCalibration, calibration_for
+from bitscope.calibrate import (
+    ChannelCorrection,
+    ConverterCalibration,
+    calibration_for,
+    corrections_for,
+)
 from bitscope.capture import TraceStatus, capture
 from bitscope.errors import BitScopeError
 from bitscope.generator import Waveform, start_waveform, stop_waveform
@@ -48,6 +56,50 @@ if TYPE_CHECKING:
 
 class NoDeviceError(BitScopeError):
     """No BitScope could be found."""
+
+
+def time_axis(
+    samples: int,
+    trigger_index: int | None,
+    sample_rate_hz: float,
+    pre_trigger_sample_rate_hz: float | None = None,
+) -> np.ndarray:
+    """Build a trace's time axis, zeroed at the trigger.
+
+    Separated out because this is where the subtle arithmetic lives, and it is
+    testable with no instrument.
+
+    Parameters
+    ----------
+    samples : int
+        Number of samples in the record.
+    trigger_index : int or None
+        Index of the triggering edge. ``None`` --- an untriggered capture ---
+        zeroes the axis at the first sample instead, there being no trigger to
+        refer to.
+    sample_rate_hz : float
+        Rate the post-trigger samples were acquired at.
+    pre_trigger_sample_rate_hz : float, optional
+        Rate the pre-trigger samples were acquired at, when it differs. Shot
+        modes fill their pre-trigger buffer at a fixed rate whatever rate is
+        asked for, so a uniform axis places every pre-trigger sample at the
+        wrong time --- a quarter of the record at the default trigger position.
+        See ARCHITECTURE, "Shot modes sample the pre-trigger region at a fixed
+        rate", and JOURNAL C-30.
+
+    Returns
+    -------
+    numpy.ndarray
+        Seconds, negative before the trigger.
+    """
+    index = np.arange(samples, dtype=float)
+    origin = trigger_index if trigger_index is not None else 0
+    if pre_trigger_sample_rate_hz is None:
+        return (index - origin) / sample_rate_hz
+    seconds = np.empty(samples, dtype=float)
+    seconds[:origin] = (index[:origin] - origin) / pre_trigger_sample_rate_hz
+    seconds[origin:] = (index[origin:] - origin) / sample_rate_hz
+    return seconds
 
 
 @dataclass(frozen=True)
@@ -75,6 +127,10 @@ class Trace:
         The input window this capture used.
     volts_are_absolute, seconds_are_absolute : bool
         Whether each axis is traceable to a reference. See the module docstring.
+    pre_trigger_sample_rate_hz : float or None
+        Rate the pre-trigger samples were acquired at, when it differs from
+        :attr:`sample_rate_hz`. ``None`` means the record is uniformly sampled.
+        Only shot modes set it; see :meth:`uniform_span`.
     """
 
     channel: str
@@ -87,6 +143,32 @@ class Trace:
     window_v: tuple[float, float]
     volts_are_absolute: bool = False
     seconds_are_absolute: bool = False
+    pre_trigger_sample_rate_hz: float | None = None
+
+    @property
+    def uniformly_sampled(self) -> bool:
+        """Whether one sample rate describes the whole record."""
+        return self.pre_trigger_sample_rate_hz is None
+
+    def uniform_span(self) -> tuple[np.ndarray, float]:
+        """Return the longest evenly sampled run, with its rate.
+
+        An FFT, a PSD or any frequency estimate assumes evenly spaced samples.
+        A shot-mode record is not evenly spaced: its pre-trigger region is
+        acquired at a fixed rate whatever rate was asked for. The post-trigger
+        region *is* even on its own, so that is what such analysis must use.
+
+        Returns the whole record for a uniformly sampled trace, so callers need
+        no special case.
+
+        Returns
+        -------
+        tuple
+            ``(volts, sample_rate_hz)``.
+        """
+        if self.uniformly_sampled or self.trigger_index is None:
+            return self.volts, self.sample_rate_hz
+        return self.volts[self.trigger_index :], self.sample_rate_hz
 
     def __len__(self) -> int:
         """Return the number of samples."""
@@ -211,6 +293,7 @@ class Scope:
             self._vm.reset()
         self._model = self._vm.model()
         self._calibration = calibration_for(self._model)
+        self._corrections = corrections_for(self._model)
         self._generator_running = False
 
     @classmethod
@@ -257,6 +340,42 @@ class Scope:
         """The converter calibration in use."""
         return self._calibration
 
+    def correction(self, channel: str) -> ChannelCorrection:
+        """Return one channel's correction.
+
+        Parameters
+        ----------
+        channel : str
+            ``"A"`` or ``"B"``, case-insensitive.
+
+        Returns
+        -------
+        ~bitscope.calibrate.ChannelCorrection
+
+        Raises
+        ------
+        KeyError
+            If that channel does not exist, naming what does.
+        """
+        name = channel.upper()
+        if name not in self._corrections:
+            raise KeyError(
+                f"no channel {channel!r}; this device has {sorted(self._corrections)}"
+            )
+        return self._corrections[name]
+
+    @property
+    def volts_are_absolute(self) -> bool:
+        """Whether *every* channel's volts are referred to an outside reference.
+
+        Deliberately conservative: one uncalibrated channel makes this False,
+        because it is what a device-level readout such as an axis label should
+        say. Per-channel truth is on each :class:`Trace`.
+        """
+        return self._calibration.is_absolute and all(
+            correction.is_absolute for correction in self._corrections.values()
+        )
+
     @property
     def revision(self) -> str:
         """The revision string the device reports."""
@@ -264,8 +383,17 @@ class Scope:
 
     @property
     def widest_window_v(self) -> tuple[float, float]:
-        """The largest input window the device can select."""
-        return self._calibration.window(self._calibration.lo_min, self._calibration.hi_max)
+        """The largest input window selectable on *every* channel.
+
+        The intersection rather than the union: each channel maps the shared
+        converter window to slightly different input volts, and a bound offered
+        to a caller has to be achievable on all of them.
+        """
+        cal = self._calibration
+        bottom, top = cal.window(cal.lo_min, cal.hi_max)
+        lows = [c.apply([bottom])[0] for c in self._corrections.values()]
+        highs = [c.apply([top])[0] for c in self._corrections.values()]
+        return max(lows), min(highs)
 
     # -- capture -----------------------------------------------------------
 
@@ -311,16 +439,57 @@ class Scope:
         -------
         TraceSet
             Traces keyed by channel.
+
+        Raises
+        ------
+        KeyError
+            If a named channel --- captured or triggering --- does not exist on
+            this device, naming the ones that do.
+        ValueError
+            If no channel is named, if one is named twice, or if the trigger
+            channel exists but is not among those captured.
         """
         cal = self._calibration
         low_v, high_v = self.widest_window_v if volts is None else volts
-        converter_lo, converter_hi = cal.settings_for(low_v, high_v)
+        # volts= is in *input* volts and ConverterLo/Hi are in *converter*
+        # volts, and the channels map between them differently. Take the union
+        # over the captured channels so none of them clips; selecting for one
+        # would quietly clip the other. See D-0022.
+        names = [name.upper() for name in channels]
+        # These per-channel lookups run before anything reaches capture(), so
+        # they, not capture()'s own checks, are what a bad channel name meets
+        # first. Going through correction() makes that a named error rather
+        # than a bare KeyError from a dict; the empty case has to be caught
+        # here too, since min() over no channels says nothing useful.
+        if not names:
+            raise ValueError(f"at least one channel must be captured; got {list(channels)!r}")
+        lows = [self.correction(name).unapply(low_v) for name in names]
+        highs = [self.correction(name).unapply(high_v) for name in names]
+        converter_lo, converter_hi = cal.settings_for(min(lows), max(highs))
         bottom, top = cal.window(converter_lo, converter_hi)
 
+        trigger_channel = (trigger or channels[0]).upper()
         if trigger_level_v is None:
-            trigger_level_v = (bottom + top) / 2
-        # The comparator threshold is a fraction of the selected window.
-        level = (trigger_level_v - bottom) / (top - bottom)
+            # bottom/top are the *achieved* converter-volts window -- pinned
+            # at the clamp if the request wasn't reachable, per settings_for's
+            # documented pinning behaviour -- not the requested low_v/high_v.
+            # Mapping it through the trigger channel's own correction keeps
+            # the default inside the achieved window, so it can never clamp
+            # at the register floor/ceiling below; the requested window can,
+            # on a pinning request. See JOURNAL C-26.
+            trigger_level_v = sum(self.correction(trigger_channel).apply([bottom, top])) / 2
+        # The comparator takes a fraction of the converter's *full* range --
+        # the same affine map ConverterLo/ConverterHi pass through -- not a
+        # fraction of the selected window. Normalising against the window made
+        # the trigger fire at the wrong voltage and, near the window's edges,
+        # never fire at all: the capture fell back to its timeout in silence.
+        # See JOURNAL C-26. TriggerLevel is U0.16, so the result must be in
+        # [0, 1); a level the converter cannot reach clamps rather than wraps.
+        # The comparator taps the signal after the channel's front end, so a
+        # level named in input volts travels back through that channel's
+        # correction before becoming a register value. The trigger names one
+        # channel, so there is nothing ambiguous here. See D-0022.
+        level = cal.volts_to_register(self.correction(trigger_channel).unapply(trigger_level_v))
         level = min(max(level, 0.0), 1.0)
 
         captured = capture(
@@ -338,29 +507,42 @@ class Scope:
             awg_running=self._generator_running,
         )
 
-        volts_absolute = cal.is_absolute
         seconds_absolute = self._model.constants["primary_clock_rate_hz"].trusted
 
         traces = {}
         for name in captured.channels:
             raw = captured[name]
             counts = np.asarray(raw.samples, dtype=np.int64)
+            # full_scale must come from the capture: the fast modes return one
+            # byte per sample, so it is 255 rather than 65535 (JOURNAL C-27).
+            correction = self.correction(name)
+            # The shared converter gives converter volts; the channel's own
+            # front end turns those into input volts. See D-0022.
             values = np.asarray(
-                cal.counts_to_volts(counts, converter_lo, converter_hi), dtype=float
+                correction.apply(
+                    cal.counts_to_volts(
+                        counts, converter_lo, converter_hi, full_scale=raw.full_scale
+                    )
+                ),
+                dtype=float,
             )
-            index = np.arange(len(counts), dtype=float)
-            origin = raw.trigger_index if raw.trigger_index is not None else 0
-            seconds = (index - origin) / raw.sample_rate_sa_per_s
+            seconds = time_axis(
+                len(counts),
+                raw.trigger_index,
+                raw.sample_rate_sa_per_s,
+                raw.pre_trigger_sample_rate_sa_per_s,
+            )
             traces[name] = Trace(
                 channel=name,
                 volts=values,
                 seconds=seconds,
                 counts=counts,
                 sample_rate_hz=raw.sample_rate_sa_per_s,
+                pre_trigger_sample_rate_hz=raw.pre_trigger_sample_rate_sa_per_s,
                 trigger_index=raw.trigger_index,
                 cause=raw.cause,
-                window_v=(bottom, top),
-                volts_are_absolute=volts_absolute,
+                window_v=tuple(correction.apply([bottom, top])),
+                volts_are_absolute=cal.is_absolute and correction.is_absolute,
                 seconds_are_absolute=seconds_absolute,
             )
         return TraceSet(traces=traces, cause=captured.cause)

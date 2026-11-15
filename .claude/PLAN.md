@@ -184,15 +184,22 @@ not the wavetable quantisation that was the obvious suspect, which would have
 contributed ~17 counts RMS broadband against the 69 counts at 2f measured. The
 random floor is ~25 counts RMS.
 
-**Exit criterion 2 was unachievable as written, and is not met.** It said the
+**Exit criterion 2 was unachievable as written, and was not met in Phase 3.** It said the
 sample rate could be verified against the internal waveform generator, "which
 needs no external gear". That is wrong in principle: the generator derives its
 output frequency from the same primary clock as the sampler, so the measurement
 is self-referential — the observed samples-per-cycle equals the programmed ratio
 however wrong the absolute clock rate is. The 0.001 % agreement obtained is a
-consistency check only. `primary_clock_rate_hz` stays inherited-unverified and
-`Capture.sample_rate_is_verified` reports `False`. Settling it needs a frequency
-reference external to the device — an Arduino or Pi crystal will do.
+consistency check only. `primary_clock_rate_hz` stayed inherited-unverified and
+`Capture.sample_rate_is_verified` reported `False`. Settling it needs a frequency
+reference external to the device.
+
+**Met 2026-09-20**, against an Arduino's crystal-derived 10 kHz square wave:
+**40,002,700 Hz ± 1000 Hz**, confirming the inherited 40 MHz to +67 ppm.
+`Capture.sample_rate_is_verified` and `Trace.seconds_are_absolute` now report
+`True`. Detail and the uncertainty budget in ARCHITECTURE, "Primary clock,
+measured"; the two traps that nearly corrupted it are there too, and in
+JOURNAL C-20 and C-21.
 
 **A calibration datum for Phase 4.** A 0–3.3 V input spans 14960 of 65535
 counts, about 22.8 % of the converter range, implying a full-scale input near
@@ -264,9 +271,15 @@ elsewhere. Upstream's `analog_lo_min` of 0.07 sits inside our fully-pinned
 region. At the top, `ConverterHi` of 0.95 works cleanly where upstream clamps a
 BS05 at 0.88.
 
-**To close criterion 3:** a known DC source. One multimeter reading converts
-every `PROVISIONAL` constant above into a `MEASURED` one, since the model
-structure is already fixed --- only a single scale factor is missing.
+**Criterion 3 met 2026-09-20, to about 2 %.** The scale is referred to an
+Arduino's 3.3 V regulator rail instead of the AWG's assumed amplitude; all five
+`PROVISIONAL` constants are now `MEASURED` and
+`ConverterCalibration.is_absolute` reports `True`. The correction was only
++0.11 %, so the assumed value was already inside the reference's own tolerance
+--- this is an *anchor*, not a precision calibration. The 2 % is entirely the
+rail's, and one meter reading replaces it with the meter's accuracy; the model
+is fitted and only `k` moves. Numbers and the rejected 5 V reference in
+ARCHITECTURE, "Absolute voltage scale"; the choice is D-0021.
 
 ---
 
@@ -319,13 +332,13 @@ actually show. Note that `numpy` is now a hard import dependency of the package
 root via `scope.py`, so even the protocol-only tests need it --- relevant when
 setting up any further environment.
 
-**Criterion 3 not met, and deliberately so (D-0013).** `v1.0.0` is not tagged. Two axes
-remain self-consistent but untraceable --- `volts_are_absolute` and
-`seconds_are_absolute` both report `False` --- and tagging a 1.0 whose voltage
-and time axes are both explicitly uncalibrated would overstate what the release
-provides. Both close with one measurement each; see Phase 4 and Phase 3.
-`spike/calibrate_absolute.py` runs either one and prints the corrected
-constants --- the models are fitted, only a scalar is missing in each case.
+**Criterion 3 still not met, but no longer blocked (D-0013).** `v1.0.0` is not
+tagged. As of 2026-09-20 **both** axes are referred to references outside the
+instrument: `seconds_are_absolute` and `volts_are_absolute` both report `True`,
+at ~25 ppm and ~2 % respectively. What remains is a judgement rather than a
+missing measurement --- whether a voltage axis anchored to a nominal regulator
+rail is what a 1.0 should ship. One meter reading would settle it. That is the
+bench owner's call, not a criterion this plan can mark met on its own.
 
 ### The bench session, when the gear is out
 
@@ -334,11 +347,15 @@ constants --- the models are fitted, only a scalar is missing in each case.
    Several voltages across the range give a better estimate than one.
    Paste the three corrected constants into `bitscope/models.py` and change
    their provenance from `PROVISIONAL` to `MEASURED`.
-2. **Time.** Feed in a square wave of known frequency --- an Arduino's
-   crystal-derived output is ample --- then
-   `python3 spike/calibrate_absolute.py time --applied <frequency>`.
-   Update `primary_clock_rate_hz` and change `INHERITED` to `MEASURED`.
-3. Re-run the matrix, rebuild the docs, and tag `v1.0.0`.
+2. ~~**Time.**~~ **Done 2026-09-20.** The advice this step used to give was
+   wrong and is worth keeping visible: it said an Arduino's crystal-derived
+   output "is ample". It is not. The board used here ran **+635 ppm** fast ---
+   ten times the effect being measured --- so its output must itself be
+   calibrated against the host's NTP-disciplined clock first, and on macOS that
+   means `time.time()`, not `time.monotonic()`. The estimator matters equally:
+   see D-0019.
+3. Re-run the matrix, rebuild the docs, and tag `v1.0.0`. **Blocked on step 1
+   only.**
 
 While the gear is out, this is also the session that unblocks all eight logic
 channels (Phase 6), since the external source removes the constraint that L4 is
@@ -371,8 +388,14 @@ without a GUI change.
 
 **Work.** A PySide6 + pyqtgraph application giving what the vendor's
 `bitscope-dso` did, plus three displays it never had: FFT/PSD, a waterfall, and
-a persistence display accumulating many triggers as a density heatmap. Scope
-and stack decisions are D-0014.
+a persistence display accumulating many triggers. Scope and stack decisions are
+D-0014.
+
+*Amended.* Persistence was planned here as a **density heatmap**; D-0015
+replaced that with a line overlay at low opacity after the heatmap was built and
+found to couple its fidelity to the zoom level. The original intent is left
+visible rather than rewritten away --- the M5 row and outcome below are what was
+actually built.
 
 Not covered: logic analyzer and protocol decode, both of which need logic
 capture (D-0009, Phase 6); and chart/logging, which is straightforward but
@@ -383,12 +406,141 @@ widens the first milestone.
 | | | |
 |---|---|---|
 | **M0** | Measure throughput before designing the interaction model | ✅ complete |
-| **M1** | `bitscope/analysis.py` --- pure numpy, no Qt, fully tested | next |
-| **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | |
-| **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | |
-| **M4** | Spectrum and waterfall | |
-| **M5** | Persistence display | |
-| **M6** | `[gui]` extra, `bitscope-scope` entry point, docs | |
+| **M1** | `bitscope/analysis.py` --- pure numpy, no Qt, fully tested | ✅ complete |
+| **M2** | Acquisition worker thread + minimal scope view; proves the threading contract | ✅ complete |
+| **M3** | A usable oscilloscope: both channels, timebase, trigger, window, generator, meters | ✅ complete |
+| **M4** | Spectrum, waterfall and X/Y | ✅ complete |
+| **M5** | Persistence and cursors on the curve views --- line overlay at low opacity, not a heatmap (D-0015) | ✅ complete |
+| **M6** | `[gui]` extra, `bitscope-scope` entry point, docs | next |
+
+### M5 outcome
+
+Persistence landed as D-0015 specified --- overlaid lines at low opacity, not a
+density heatmap --- on all three curve views, with the depth and the fade rate
+exposed as controls rather than baked into `XYView`'s source. Cursors were added
+to the milestone at the bench owner's request (2026-09-28) because they belong
+in the same control bar. The shape of both, and what the trail costs per frame,
+are in `ARCHITECTURE.md` under "Displays"; the two choices that had real
+alternatives are D-0025.
+
+**Exit criteria not met, deliberately.** The waterfall has neither persistence
+nor cursors: it is already a history display, and its data is an image rather
+than a curve, so a cursor there needs a second implementation against pixels.
+Recorded in D-0025 rather than left as an omission.
+
+**A known limitation, left in.** A capture already in flight when the settings
+change is still drawn after the views have been cleared, because
+`AcquisitionWorker._capture_once` reads the settings once and then blocks for
+the whole capture. One frame at the old scale lands, and with persistence on it
+becomes one ghost that lingers until it ages out. Fixing it needs a settings
+generation stamped onto each capture and checked by the views, which changes the
+`traceReady` contract all four views depend on --- too much structure to move
+for one stale frame out of a trail of twenty-four, and it is left for whoever
+next has reason to touch that contract.
+
+### M4 outcome
+
+Spectrum, waterfall and X/Y, each in a dock hidden until switched on from a
+**View** menu. Driven against the instrument with all three open: 65 captures,
+no errors, no dropped frames, every view painting every frame.
+
+**X/Y was not in the plan.** It was asked for during the milestone and is a
+good fit: plotting A against B with time eliminated makes the *relationship*
+between two signals the visible thing, and it falls straight out of
+dual-channel capture. It needs both channels and says so in the pane rather
+than showing an empty box, because "why is this blank" otherwise has its answer
+in a different panel.
+
+**A shared base was worth extracting first.** Three more views would have meant
+three more copies of the pending-trace/refresh-timer/frame-counter pattern, so
+it moved to `ThrottledView`. `ScopeView` was refactored onto it with no test
+changes, which is the useful evidence that the base kept the behaviour.
+
+**Three defects, all found by looking at the picture rather than the tests.**
+The unit tests passed throughout:
+
+- The spectrum's log frequency axis read `10^-227` to `10^173` and was labelled
+  "frequency (e27Hz)". pyqtgraph's log mode transforms the *data* to log10 and
+  the axis shows exponents; an automatic SI prefix on top of that is nonsense.
+- The peak marker was positioned with a raw frequency --- 1000 on an axis
+  running 2 to 5, so far off-screen, while the readout beside it still showed
+  the right number. Nothing would have looked wrong.
+- The waterfall sized its image rectangle by the *filled* row count while the
+  buffer is always `depth` rows with the newest last and unfilled rows as
+  `-inf` at the top. The result was mostly empty, upside down, and labelled
+  "captures ago" from the oldest end.
+
+Each now has a test that fails against the old behaviour. A fourth issue was
+usability rather than correctness: at full span a few-kilohertz tone inside a
+300 kHz Nyquist is one pixel wide, so the waterfall gained a span control and
+defaults to 10 kHz.
+
+### M3 outcome
+
+A usable oscilloscope. Both channels, timebase and sample count, input window,
+trigger source/level/edge/position, the built-in generator, and per-channel
+measurements. Driven against the instrument end to end: 67 captures with no
+errors while changing waveform, timebase, window, trigger position and channel
+count mid-run.
+
+**The panels are independent by construction.** Each turns widget state into a
+settings object and knows nothing about the others, which is what makes them
+testable by moving one widget and comparing a dataclass. The two places where
+controls genuinely interact are resolved in the window, visibly, rather than
+spread between panels: the trigger level is bounded by the input window, and
+the trigger source is restricted to channels actually being captured. Both are
+combinations the driver rejects, and a rejection mid-run stops acquisition over
+a setting.
+
+**A UI limit that rounds outwards is a bug, not a cosmetic issue.** The first
+run of the finished window failed on its own first capture:
+`9.96 V needs ConverterHi 0.950, above the usable maximum 0.95`. The device's
+top of range is 9.9555 V; a spin box showing two decimals rounds its range to
+the *nearest* hundredth, offering 9.96 V --- which cannot be selected. Limits
+taken from the instrument are now rounded inwards. Worth noting what it was
+not: the first guess was a round-trip defect in `ConverterCalibration`, and
+checking rather than assuming showed that round-trip to be exact.
+
+**A readout that cannot fail is not a measurement.** A grounded channel B
+reported 1,950.6 Hz, because estimating a frequency from noise always succeeds
+--- the FFT has a largest bin either way. A channel whose peak-to-peak is under
+1 % of the window now reads `--`.
+
+### M2 outcome
+
+The threading contract holds, and is covered by tests at three levels: a
+stand-in scope for the contract itself, widgets under
+``QT_QPA_PLATFORM=offscreen``, and the worker driving the real instrument.
+Measured end to end against hardware: 50 captures in 4.7 s with no errors, no
+untriggered traces and no dropped frames, including a mid-run switch from one
+channel to two.
+
+**Four Qt failure modes were hit building it,** all of the same family --- code
+that looks correct, runs, and is wrong about *which thread* something happens
+on. They are written up in `JOURNAL.md` C-14 because none of them announced
+itself:
+
+- `QMetaObject.invokeMethod` with a slot name resolves at run time and returns
+  `False` on failure. Nothing was delivered and nothing was raised. Replaced
+  throughout by signals, which are checked when connected.
+- `worker.finished -> thread.quit()` is a *queued* connection, because the
+  QThread object lives on the GUI thread --- which `shutdown()` was blocking
+  inside `thread.wait()`. Deadlock. Now an explicit direct connection.
+- A `QTimer.singleShot` still pending when a thread exits is destroyed later
+  from another thread. Replaced by timers owned by the worker and stopped in
+  `shutdown()`.
+- Qt picks a connection type from the *receiver*: a bare callable is connected
+  **directly** and runs on the emitting thread. A test asserts this rather than
+  assuming it, because the safety of `traceReady -> ScopeView.show_traces`
+  depends on the view being a QObject.
+
+**Deliberately not met.** M2 was specified as "one channel"; a channel-B toggle
+went in anyway, because the single-to-dual transition is exactly the path that
+C-13 showed to be fragile and it was worth covering while the fix was fresh.
+`AcquisitionWorker.set_generator` also went in without a UI --- the generator
+shares the instrument, so without a slot for it nothing on the GUI side can
+reach the AWG at all, and the hardware tests could not have produced a signal
+to look at. Its panel remains M3.
 
 ### M0 outcome
 

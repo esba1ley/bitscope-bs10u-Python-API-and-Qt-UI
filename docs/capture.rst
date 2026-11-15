@@ -25,6 +25,17 @@ to masquerade as one another.
    print(len(result), result.cause.name, result.trigger_index)
    print(result.samples[:8])
 
+.. note::
+
+   **Capturing both channels costs an extra capture on the first one.** The two
+   channels interleave in a shared buffer, and the first dual-channel capture
+   after a single-channel one lands on the wrong interleave phase about a
+   quarter of the time, transposing them. No reset settles the phase; taking a
+   capture does, so :func:`~bitscope.capture.capture` discards one and returns
+   the next. The cost --- roughly 105 ms --- is paid on the transition only, not
+   on a run of dual captures, and the reverse transition costs nothing. See
+   ``.claude/JOURNAL.md`` C-13.
+
 Planning is separated from execution. :func:`~bitscope.capture.plan_capture`
 resolves a requested window into a capture mode and timebase without touching the
 device, so the arithmetic --- where the subtle errors live --- is testable with

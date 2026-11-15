@@ -26,7 +26,9 @@ is in ``.claude/PLAN.md``.
    * - 3
      - Triggered analog capture
      - **Complete** on both channels. The sample-rate criterion was
-       unachievable as written --- see below.
+       unachievable as written --- it needed a reference external to the
+       device, which the built-in generator cannot be. Settled on the bench
+       2026-09-20.
    * - 4
      - Calibration to volts
      - **Partial.** The converter model is settled; the absolute scale is not.
@@ -39,8 +41,12 @@ is in ``.claude/PLAN.md``.
      - Unscheduled: logic capture, protocol decode, GPI/GPO, ``STREAM`` mode.
    * - 7
      - Real-time GUI
-     - **In progress.** PySide6 + pyqtgraph; oscilloscope plus FFT/PSD,
-       waterfall and persistence displays (D-0014).
+     - **In progress.** PySide6 + pyqtgraph (D-0014). A usable oscilloscope
+       runs against the instrument --- both channels, timebase, window,
+       trigger, generator and measurements --- with optional spectrum,
+       waterfall and X/Y displays, and a persistence trail and measurement
+       cursors on each display that draws a curve. Packaging and documentation
+       are what remain. See :doc:`gui`.
 
 The suite runs in tiers: protocol tests needing no instrument, and
 hardware-in-the-loop tests against a real BS10U, with the protocol tier green
@@ -51,29 +57,71 @@ stale by the next commit.
 Why v1.0 is not tagged
 ----------------------
 
-Two axes are **self-consistent but not traceable**, and the driver says so
-rather than letting a caller assume otherwise:
+Both axes are now referred to references outside the instrument, and both flags
+report ``True``:
 
-- ``Trace.volts_are_absolute`` is ``False`` --- the converter scale rests on a
-  generator amplitude assumed to be exactly 3.3 V.
-- ``Trace.seconds_are_absolute`` is ``False`` --- the primary clock rate is
-  inherited from a BS05, not measured on this unit.
+- ``Trace.seconds_are_absolute`` --- the primary clock rate was measured on this
+  unit on 2026-09-20 against an NTP-traceable reference, confirming the
+  inherited 40 MHz to within **67 ppm**, with a combined uncertainty of about
+  25 ppm.
+- ``Trace.volts_are_absolute`` --- the converter scale was referred the same day
+  to an external 3.3 V regulator rail, replacing the AWG amplitude previously
+  assumed, which was circular. Uncertainty about **2 %**, entirely the rail's
+  own tolerance.
 
-Ratios, shapes and comparative measurements are trustworthy. Absolute
-magnitudes are not. Each closes with a single measurement against a reference,
-and ``spike/calibrate_absolute.py`` reduces each to one command. Tagging a 1.0
-whose volts and seconds are both uncalibrated would overstate the release.
+**Read these flags as "anchored outside the instrument", never as "accurate".**
+Each constant's note carries its own uncertainty, and 2 % is a long way from a
+calibrated instrument.
+
+What remains before tagging is therefore a judgement, not a missing
+measurement: whether a voltage axis anchored to a nominal regulator rail is
+what a 1.0 should ship. One reading from a trusted meter would settle it, and
+would need no new model --- ``spike/calibrate_absolute.py voltage`` reduces it
+to one command and only a scale factor moves.
 
 Settled
 -------
 
 Questions that were open and are now answered:
 
+**The absolute voltage scale.** Referred on 2026-09-20 to an external 3.3 V
+regulator rail rather than to the waveform generator's own assumed amplitude,
+which was circular --- the generator being the thing measured. All five
+converter constants are now ``MEASURED``. The correction was only **+0.11 %**,
+so the assumed scale had been well inside the reference's tolerance all along.
+Accuracy is about 2 %, which is the rail's, not the instrument's.
+
+Two candidate references on the same board disagreed by 2.09 %, and the
+disagreement settled which to trust: the converter is linear to 1.1 %, so three
+known points must be collinear, and ground plus the regulated rail plus a
+nominal 5 V logic high are not. The logic high is the odd one out --- its true
+level is 4.905 V, which is what an AVR output sitting at USB-derived V_CC
+actually is. See :doc:`calibration`.
+
+**The primary clock rate.** Measured at **40.0027 MHz +/- 0.0010 MHz** on
+2026-09-20, confirming rather than overturning the 40 MHz inherited from a
+BS05: the difference is +67 ppm against a combined uncertainty of about
+25 ppm. The built-in generator cannot settle this, since it runs from the same
+clock and the measurement is therefore self-referential. An Arduino's
+crystal-derived 10 kHz square wave served as the reference, itself first
+calibrated against the host's NTP-disciplined clock --- necessary, not
+fastidious, because the stock board ran **635 ppm fast**, ten times the effect
+being looked for. See :doc:`calibration`.
+
 **How the analog range is implemented.** There are no discrete ranges.
 ``ConverterLo`` and ``ConverterHi`` each select one end of a continuous window
 through the *same* affine map --- slopes agreeing within 1.1 %, offsets within
 0.3 %, cross-coupling below 0.2 %. bitlib's four "ranges" are host-side presets.
 See :doc:`calibration`.
+
+**Why dual-channel capture transposed its channels.** The first capture with
+both channels enabled, following a single-channel one, landed on the wrong
+interleave phase in about a quarter of attempts --- returning each channel's
+samples under the other's name. No reset settles the phase (``!``, ``K``, ``U``
+and rewriting the dump registers all left the rate unchanged at 8--11 in 30);
+taking a capture does. :func:`~bitscope.capture.capture` now discards one
+capture on entry to dual-channel mode, which costs about 105 ms on the
+transition only. Measured 0 in 30 after the fix, against 9 in 30 before.
 
 **Does a USB power cycle restore register defaults?** Yes. ``!`` does not ---
 it resynchronises the command interpreter only --- but a power cycle restores
@@ -85,23 +133,20 @@ layers, confirmed identical. Forty-one capture-path registers are full-width
 read/write at exactly the declared addresses and widths. What remains
 unverified is semantic: whether each register *means* the same thing.
 
+**Where does the register map come from?** It was inherited from
+``jonathanhogg/scopething`` as data, with attribution, and was marked
+provisional because it had never been checked against anything the vendor said.
+BitScope's own Virtual Machine documentation is now archived in
+``reference/bitscope-vm-docs/``, and a comparison against it finds **zero
+address mismatches and zero width mismatches** across the 70 registers the two
+have in common. Two of ours carry ``scopething``'s names for the vendor's
+registers; two more (the EEPROM address and data registers) are not in the
+vendor's table and stay marked unconfirmed. The check runs as part of the test
+suite, so the archive and the driver cannot drift apart. The archive is
+**CC BY-NC-ND 4.0**, not MIT --- see ``THIRD_PARTY_NOTICES.md``.
+
 Still open
 ----------
-
-.. todo::
-
-   **The absolute voltage scale.** ``converter_scale_v`` and
-   ``converter_offset_v`` are referred to an assumed 3.3 V generator amplitude
-   and are marked ``PROVISIONAL``. Upstream's BS05 figures differ by about 1 %,
-   which is *inside* that uncertainty --- so the data is consistent with the two
-   sharing an analog scale and cannot establish a difference either way.
-
-.. todo::
-
-   **The primary clock rate.** Inherited from a BS05 at 40 MHz. It cannot be
-   checked against the built-in generator, which runs from the same clock, so a
-   loopback measurement is self-referential. Needs an external frequency
-   reference.
 
 .. todo::
 

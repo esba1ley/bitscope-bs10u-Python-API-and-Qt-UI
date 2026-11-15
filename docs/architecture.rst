@@ -11,11 +11,11 @@ Components
    From the consumer down to the dsPIC. Everything above the device node is
    ordinary userspace serial I/O --- there is no driver to install, port or sign.
 
-Classes
--------
+Classes: the transport and virtual machine layer
+------------------------------------------------
 
 .. figure:: uml/class-structure.svg
-   :alt: Class diagram
+   :alt: Class diagram of the transport and virtual machine layer
    :width: 100%
 
    The load-bearing seam is ``Link`` / ``Transport``: the transport owns the
@@ -42,6 +42,17 @@ Batched writes
 
    A transaction stages *values*, not commands, and compiles them once on exit
    so the address pointer is seeded once for the whole batch.
+
+The GUI's threading contract
+----------------------------
+
+.. figure:: uml/sequence-acquisition-thread.svg
+   :alt: Sequence diagram of the GUI acquisition worker thread
+   :width: 100%
+
+   The instrument is opened, driven and closed entirely on the worker thread.
+   The GUI thread sends settings and receives traces, both by signal, and never
+   touches ``Scope``, ``VirtualMachine`` or ``Transport``. See :doc:`gui`.
 
 Regenerating the diagrams
 -------------------------

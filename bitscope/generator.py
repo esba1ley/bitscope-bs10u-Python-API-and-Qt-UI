@@ -253,7 +253,23 @@ def start_waveform(
 
 
 def stop_waveform(vm: VirtualMachine) -> None:
-    """Stop the waveform generator and stop driving the output pin."""
+    """Stop the waveform generator and stop driving the output pin.
+
+    Undoes both halves of :func:`start_waveform`, in reverse. Halting the
+    **clock generator** is the part that matters: clearing
+    ``KitchenSinkB.WaveformGeneratorEnable`` alone leaves the buffer still
+    being clocked out to the pin, and the output continues at full amplitude.
+
+    Measured on a BS10U, 2026-09-13: after ``KitchenSinkB = 0`` and ``U``, the
+    output stayed at 3.298 V peak-to-peak, unchanged. ``Cmd = 2`` with ``Z``
+    runs the clock generator and every other command vector tried (0, 1, 3, 4,
+    5) halts it; ``Cmd = 0`` is used here for symmetry with the staging writes
+    in :func:`start_waveform`. See ``.claude/JOURNAL.md`` C-17.
+    """
+    # Halt the clock generator first, so the pin stops being driven at once.
+    with vm.transaction():
+        vm.set_registers(Cmd=0, Mode=0)
+    vm.control_clock_generator()
     with vm.transaction():
         vm.set_registers(KitchenSinkB=0)
     vm.configure_device_hardware()

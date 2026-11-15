@@ -1,0 +1,127 @@
+@startuml 2026-09-20-per-channel-calibration
+title Converter calibration — today vs proposed (UML 2.0)
+
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam roundcorner 4
+skinparam class {
+  BackgroundColor #F7F9FB
+  BorderColor #33658A
+  ArrowColor #2F4858
+}
+skinparam package {
+  BackgroundColor #FCFDFE
+  BorderColor #86A5BC
+}
+skinparam NoteBackgroundColor #FFF8E1
+skinparam NoteBorderColor #C8B900
+hide empty members
+
+package "Today — one calibration serves both channels" as Now {
+
+  class "Scope" as ScopeNow {
+    - _calibration : ConverterCalibration
+    + calibration : ConverterCalibration
+    + widest_window_v : tuple
+  }
+
+  class "ConverterCalibration" as CalNow <<shared>> {
+    + scale_v : float
+    + offset_v : float
+    + lo_min : float
+    + hi_max : float
+    + bottom_limit_v : float
+    + is_absolute : bool
+    --
+    + counts_to_volts(counts, lo, hi, full_scale)
+    + volts_to_register(volts)
+    + settings_for(low_v, high_v)
+    + window(lo, hi)
+  }
+
+  ScopeNow "1" *-- "1" CalNow
+
+  note bottom of CalNow #FFE0E0
+    Fitted with the reference on **channel B**.
+    Channel A's volts therefore come from a
+    calibration nothing measured on channel A.
+
+    ""zero_volt_counts"" has the same shape of
+    problem: one constant, two measurements
+    (22496 on A, 22464 on B).
+  end note
+}
+
+package "Proposed — shared converter, per-channel correction" as Next {
+
+  class "Scope" as ScopeNew {
+    - _calibration : ConverterCalibration
+    - _corrections : dict[str, ChannelCorrection]
+    + calibration : ConverterCalibration
+    + correction(channel) : ChannelCorrection
+  }
+
+  class "ConverterCalibration" as CalNew <<shared, unchanged>> {
+    + scale_v : float
+    + offset_v : float
+    + lo_min : float
+    + hi_max : float
+    + bottom_limit_v : float
+    + is_absolute : bool
+  }
+
+  class "ChannelCorrection" as Corr <<per channel>> {
+    + gain : float = 1.0
+    + offset_v : float = 0.0
+    + is_absolute : bool = False
+    --
+    + apply(volts) : converter -> input
+    + unapply(volts) : input -> converter
+  }
+
+  ScopeNew "1" *-- "1" CalNew
+  ScopeNew "1" *-- "2" Corr : channel A, channel B
+
+  note right of CalNew
+    **Why this stays shared.**
+    ""ConverterLo"" (0x64) and ""ConverterHi""
+    (0x66) are **single registers**: one ADC
+    window, chopped between channels. A
+    per-channel difference cannot live here,
+    so duplicating this class per channel
+    would encode something false.
+  end note
+
+  note bottom of Corr
+    Lives in each channel's analog front end,
+    **ahead of** the shared ADC. Identity until
+    measured, so an unknown model still converts
+    and simply reports ""is_absolute = False""
+    for that channel.
+  end note
+}
+
+note as Flow
+  **Conversion path (proposed)**
+
+  counts  ──►  ConverterCalibration.counts_to_volts  ──►  converter volts
+          ──►  ChannelCorrection.apply               ──►  input volts
+
+  **Trigger level runs the other way**, because the comparator
+  taps the signal after the channel's front end:
+
+  input volts  ──►  ChannelCorrection.unapply  ──►  ConverterCalibration.volts_to_register
+
+  **Window selection** takes the //union// over captured channels:
+  unapply the requested window through each channel's correction,
+  then select one converter window covering all of them, so no
+  captured channel clips.
+end note
+
+' Hidden edges between *classes* place the packages; edges between packages
+' are ignored by the layout engine, and horizontal hints were ignored too.
+' Vertical stacking is what dot ranks naturally, and reads as before -> after.
+ScopeNow -[hidden]down- ScopeNew
+Corr -[hidden]down- Flow
+
+@enduml

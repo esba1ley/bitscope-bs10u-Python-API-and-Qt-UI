@@ -23,14 +23,21 @@ What this settles, and what it does not
 ---------------------------------------
 The **structure** is settled and needs no voltage reference: one affine map,
 applied independently to each end, no discrete ranges, no cross-coupling. That
-conclusion is invariant to the generator's true amplitude, because both ends
-inherit that assumption equally.
+conclusion was invariant to the generator's assumed amplitude, because both ends
+inherited that assumption equally.
 
-The **absolute scale** is not settled. ``scale`` and ``offset`` were measured
-against a generator amplitude assumed to be exactly 3.3 V, which is
-uncalibrated. They are therefore :attr:`~bitscope.models.Provenance.PROVISIONAL`
-and :meth:`~bitscope.models.DeviceModel.require` will refuse them. Closing that
-needs a known DC source — see ``.claude/PLAN.md`` Phase 4.
+The **absolute scale** is anchored but not sharp. ``scale`` and ``offset`` were
+referred on 2026-09-20 to an external regulated rail — an Arduino's nominal
+3.3 V regulator output — replacing the generator amplitude previously assumed,
+which was circular. :attr:`is_absolute <ConverterCalibration.is_absolute>`
+therefore reports ``True``, meaning only *referred to something outside the
+instrument*. The uncertainty is **~2 %** and is entirely the rail's own: a
+nominal LDO output is not a calibrated source. One reading from a trusted meter
+replaces that with the meter's accuracy and needs no new model.
+
+The shared converter is only half of it. ``ConverterLo`` and ``ConverterHi`` are
+single registers — one ADC window chopped between the channels — so a difference
+between the channels lives in :class:`ChannelCorrection`, applied after this.
 """
 
 from __future__ import annotations
@@ -139,7 +146,13 @@ class ConverterCalibration:
             lo = self.lo_min
         return lo, hi
 
-    def counts_to_volts(self, counts, converter_lo: float, converter_hi: float) -> list[float]:
+    def counts_to_volts(
+        self,
+        counts,
+        converter_lo: float,
+        converter_hi: float,
+        full_scale: int = FULL_SCALE_COUNTS,
+    ) -> list[float]:
         """Convert raw sample counts to volts for a given converter setting.
 
         Parameters
@@ -148,6 +161,13 @@ class ConverterCalibration:
             Raw counts as returned by :class:`~bitscope.capture.Capture`.
         converter_lo, converter_hi : float
             The setting the capture was taken with.
+        full_scale : int
+            Count corresponding to the top of the window. **Pass
+            :attr:`~bitscope.capture.Capture.full_scale`**: the fast capture
+            modes return one byte per sample, not two, so this is 255 rather
+            than 65535 at every rate from 2 MSa/s upward. Defaulting it to
+            16 bits regardless made those captures come back compressed 256x
+            toward the window bottom and look flat. See JOURNAL C-27.
 
         Returns
         -------
@@ -156,21 +176,117 @@ class ConverterCalibration:
         """
         bottom, top = self.window(converter_lo, converter_hi)
         span = top - bottom
-        return [bottom + (count / FULL_SCALE_COUNTS) * span for count in counts]
+        return [bottom + (count / full_scale) * span for count in counts]
 
-    def volts_to_counts(self, volts, converter_lo: float, converter_hi: float) -> list[float]:
-        """Convert volts to the raw counts they would produce."""
+    def volts_to_counts(
+        self,
+        volts,
+        converter_lo: float,
+        converter_hi: float,
+        full_scale: int = FULL_SCALE_COUNTS,
+    ) -> list[float]:
+        """Convert volts to the raw counts they would produce.
+
+        ``full_scale`` matches :meth:`counts_to_volts`.
+        """
         bottom, top = self.window(converter_lo, converter_hi)
         span = top - bottom
         if span == 0:
             raise CalibrationError("degenerate window")
-        return [(value - bottom) / span * FULL_SCALE_COUNTS for value in volts]
+        return [(value - bottom) / span * full_scale for value in volts]
 
     @property
     def resolution_v(self) -> float:
         """Volts per count at the widest selectable window."""
         bottom, top = self.window(self.lo_min, self.hi_max)
         return (top - bottom) / FULL_SCALE_COUNTS
+
+
+@dataclass(frozen=True)
+class ChannelCorrection:
+    """Maps converter volts to true input volts, for one channel.
+
+    ``ConverterLo`` and ``ConverterHi`` are single registers: one ADC window,
+    chopped between channels. A per-channel difference therefore cannot live in
+    :class:`ConverterCalibration`, which describes that shared converter. It
+    lives here, in the channel's own analog front end ahead of the ADC.
+
+    Identity by default, so an unknown model still converts and simply reports
+    ``is_absolute = False`` for that channel rather than refusing.
+
+    Parameters
+    ----------
+    gain : float
+        Multiplies the converter's volts.
+    offset_v : float
+        Added after the gain. Established by grounding the channel.
+    is_absolute : bool
+        Whether this channel's gain was referred to a reference outside the
+        instrument. Never means "accurate" --- the reference contributes its
+        own uncertainty, recorded in the constant's note.
+    """
+
+    gain: float = 1.0
+    offset_v: float = 0.0
+    is_absolute: bool = False
+
+    def apply(self, volts) -> list[float]:
+        """Convert converter volts to input volts.
+
+        Parameters
+        ----------
+        volts : iterable of float
+
+        Returns
+        -------
+        list of float
+        """
+        return [self.gain * value + self.offset_v for value in volts]
+
+    def unapply(self, volt: float) -> float:
+        """Convert one input voltage back to converter volts.
+
+        Scalar rather than a sequence because the callers are a trigger level
+        and two window bounds, never a record.
+
+        Parameters
+        ----------
+        volt : float
+
+        Returns
+        -------
+        float
+        """
+        return (volt - self.offset_v) / self.gain
+
+
+def corrections_for(model) -> dict[str, ChannelCorrection]:
+    """Build the per-channel corrections for a device model.
+
+    A channel with no constants established gets the identity correction and
+    ``is_absolute = False``, so an unrecognised BitScope stays usable.
+
+    Parameters
+    ----------
+    model : bitscope.models.DeviceModel
+
+    Returns
+    -------
+    dict of str to ChannelCorrection
+        Keyed ``"A"`` and ``"B"``.
+    """
+    corrections = {}
+    for name in ("A", "B"):
+        prefix = f"channel_{name.lower()}_"
+        gain = model.get(prefix + "gain")
+        offset_v = model.get(prefix + "offset_v")
+        entry = model.constants.get(prefix + "gain")
+        corrections[name] = ChannelCorrection(
+            gain=1.0 if gain is None else gain,
+            offset_v=0.0 if offset_v is None else offset_v,
+            is_absolute=bool(entry is not None and entry.trusted),
+        )
+    return corrections
 
 
 def calibration_for(model) -> ConverterCalibration:

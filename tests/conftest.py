@@ -35,6 +35,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         choices=("A", "B"),
         help="analog channel the generator output is jumpered to",
     )
+    parser.addoption(
+        "--both-grounded",
+        action="store_true",
+        default=False,
+        help=(
+            "both analog inputs are tied to ground, enabling the cross-channel "
+            "calibration checks; incompatible with the loopback wiring"
+        ),
+    )
 
 
 class FrozenClock:
@@ -117,6 +126,20 @@ def vm_from_script(script, **kwargs) -> tuple[VirtualMachine, FakeLink]:
 @pytest.fixture
 def port(request: pytest.FixtureRequest) -> str:
     return request.config.getoption("--port")
+
+
+@pytest.fixture
+def both_grounded(request: pytest.FixtureRequest) -> None:
+    """Skip unless both analog inputs are tied to ground.
+
+    The cross-channel calibration checks need wiring the rest of the tier does
+    not: no generator loopback, both inputs at zero. Declared with a flag rather
+    than detected, for the same reason as :func:`loopback_channel` --- a rig that
+    is merely miswired would otherwise be indistinguishable from a correct one,
+    and these tests would pass on a bench where nothing was connected at all.
+    """
+    if not request.config.getoption("--both-grounded"):
+        pytest.skip("needs --both-grounded: tie both analog inputs to ground")
 
 
 @pytest.fixture

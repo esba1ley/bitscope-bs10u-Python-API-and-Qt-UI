@@ -5,6 +5,451 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0025 — Persistence lives per view, and fades by half-life
+
+**Status:** Accepted · 2026-10-14
+
+**Context:** `XYView` had persistence with its depth and opacity baked into the
+source --- `GHOSTS = 24` and a flat 0.25, neither reachable from the UI --- and
+the scope view, where jitter and a glitch that fires once in fifty captures are
+exactly what a trail is for, had none. Putting it on all three curve views
+raised two questions with real alternatives: where the controls live, and how
+the trail fades. Cursors were added to the same milestone at the bench owner's
+request (2026-09-28) because they land in the same place: each view's control
+bar.
+
+**Decision:** Each curve view owns its own `PersistenceTrail` and
+`CursorOverlay` and carries their controls in a second row of its own control
+bar. The trail fades exponentially, by a **half-life in captures**, rather than
+as a linear ramp to zero across the depth.
+
+**Consequences:** The depth and the fade rate become independent. A half-life
+says how fast a trace dims however many are kept, whereas a ramp is defined over
+the whole trail, so changing the depth would re-scale the brightness of
+everything already on screen --- a control that silently reaches into a
+measurement already being looked at. The cost is that the curve asymptotes: the
+oldest frame is never quite invisible, and what removes it is the depth. Fade
+*off* sets every ghost to the flat 0.25.
+
+**Amendment (2026-10-14).** The sentence above originally continued "...so the
+display this replaced is still reachable", comparing the new flat opacity only
+to its own default rather than to what `XYView._add_ghost` actually drew
+before persistence became configurable: `pg.mkPen(..., alpha=40)` *and*
+`setOpacity(0.25)` together, an effective opacity near 0.039
+(`(40 / 255) * 0.25`). Fade off is about six times brighter than that, not a
+reproduction of it. The brighter trail is almost certainly the better choice
+--- 0.039 was barely visible --- but the record must not assert a
+non-regression that was never checked.
+
+Nothing went into `ThrottledView`, which stays a small contract that does not
+import pyqtgraph --- the waterfall would otherwise inherit machinery it must not
+use. **Rejected: a single shared persistence panel in the side column.** It
+contradicts the per-view control bars every other display uses, would fight the
+column's 300 px fixed width, and would have to name which view it was acting on;
+the control belongs beside the plot it changes.
+
+**Persistence and cursors were both kept off the waterfall** (2026-09-28, bench
+owner). It is already a history display, so a trail there would stack a history
+on a history, and its data is an image rather than a curve, so a cursor on it
+needs a second implementation against pixels. Recorded here rather than left as
+an omission; `PLAN.md`'s M5 outcome carries it as a criterion deliberately unmet.
+
+**The drag cursors never snap to samples and the hover readout always does**,
+which is one rule, not two. A cursor is the operator's instrument placed
+deliberately: snapping would quantise the measurement to the sample grid and
+make Δ a function of the sample rate, so the same gap between the same two
+features would read differently at 2 MSa/s and at 200 kSa/s. Hover is the
+opposite --- it names a measurement that was actually taken, so it must land on
+one. **Rejected: snap-to-curve drag cursors**, the familiar behaviour on some
+bench scopes, for that reason. The two readouts share one label, joined by a
+separator, rather than occupying two: a view has one thing to say about where
+the pointer and the cursors are, and two labels would compete for the same
+glance.
+
+## D-0024 — The GUI opens on a usable window, not the widest one
+
+**Status:** Accepted
+
+**Context:** `ChannelPanel.set_limits` ended by calling `select_widest`, so
+connecting an instrument replaced the panel's own `-1 … +4.5 V` default with the
+widest window the device can reach. That window's bottom sits in the converter's
+saturation knee, where the affine model in `ConverterCalibration` is a straight
+line through a curve — the case ARCHITECTURE records under "Converter
+saturation" and CLAUDE.md summarises as "never calibrate at the widest input
+window". The GUI was therefore opting every fresh session into the least
+accurate setting the instrument offers, without saying so. Reading a unipolar
+0 … 3.3 V source through it, the displayed trace ran −0.247 … +3.146 V: a signal
+that cannot go below ground, shown going a quarter of a volt below ground, with
+its span 2.9 % wide.
+
+**Decision:** `set_limits` bounds the window and nothing else. The spin boxes'
+`setRange` still pulls a selection that has become unreachable back inside,
+which is the only adjustment connecting justifies. Reaching the widest window
+stays available through the **Widest** button, which is now the only thing that
+selects it.
+
+**Consequences:** The default view is accurate to the ~2 % the voltage reference
+contributes rather than to 5 %, and a unipolar signal reads as unipolar. It can
+clip: the default window is narrower than the device's range, so a signal
+outside `-1 … +4.5 V` is flat-topped until the user widens it. That is the
+intended trade — clipping is visible and self-explaining, whereas a 0.15 V shift
+is neither, and it took bench measurement against a known source to notice.
+
+Rejected: keeping the widest default and correcting for the knee in
+`ConverterCalibration`. The knee is a curve; modelling it means a second fit and
+a second set of measured constants, for a window whose resolution is the
+coarsest available anyway. Also rejected: warning in the UI while leaving the
+default alone — a warning that fires on every connect is one nobody reads.
+
+## D-0023 — A channel this device lacks raises `KeyError`, not `ValueError`
+**Status:** accepted · 2026-09-21
+
+**Context.** D-0022 moved what a bad channel name meets first. `Scope.capture`
+now unapplies the window through each captured channel's correction *before*
+anything reaches `bitscope.capture.capture`, so the descriptive
+`ValueError("channels must be from 'A', 'B'; got ['C']")` that layer raises is
+no longer reachable from the instrument API: a mistyped channel hit a dict and
+came back as a bare `KeyError: 'C'`, naming nothing.
+
+**Decision.** Route those lookups through the existing `Scope.correction`
+accessor and keep its error type. At the `Scope` layer a channel that does not
+exist raises **`KeyError`**, naming the channels that do; a channel that exists
+but is used wrongly — not among those captured, named twice, or no channel at
+all — keeps raising **`ValueError`**. Both are pinned by tests in
+`tests/test_scope.py`.
+
+**Alternative rejected: translate back to `ValueError`** to preserve the type
+this call raised before the branch. It needs either a second copy of
+`capture()`'s channel validation inside `Scope`, or a catch-and-retype around
+the lookups — two places to keep in step for a cosmetic match. It would also
+make one mistake answer differently depending on which method saw it:
+`scope.correction("C")` raises `KeyError` and always has, as does
+`TraceSet["C"]`. A channel name indexes a per-channel mapping everywhere else
+at this layer.
+
+**Consequences.** A caller catching `ValueError` around `capture()` for a
+mistyped channel now sees `KeyError` — a real behaviour change, small and
+deliberate. The distinction is worth having on its own: "no such channel"
+and "that channel cannot be used this way" are different mistakes with
+different fixes. `KeyError`'s `repr` quotes the whole message at a REPL, which
+is uglier than `ValueError`'s; `TraceSet.__getitem__` already accepted that.
+
+---
+
+## D-0022 — Split the calibration: shared converter, per-channel correction
+**Status:** accepted · 2026-09-21
+
+**Context.** Both analog channels shared one `ConverterCalibration`, fitted with
+the voltage reference on channel B — so channel A's volts came from a
+calibration nothing had measured on channel A. `zero_volt_counts` had the same
+shape of problem: one constant whose note recorded 22496 for A and 22464 for B.
+Neither was a large error (the channels agree to 0.08 %, against a reference
+contributing ~2 %), but a per-channel difference bounded by nothing measured is
+invisible in output: a gain error leaves every ratio and shape looking perfect.
+
+**Decision.** Keep one `ConverterCalibration` describing the shared converter,
+and add a per-channel `ChannelCorrection` (gain, offset, `is_absolute`) applied
+after it. Identity until measured, so an unknown model still converts and
+reports `is_absolute = False` rather than refusing.
+
+**The register-level fact that decided the shape, and is easiest to lose.**
+`ConverterLo` (0x64) and `ConverterHi` (0x66) are **single registers**. There is
+one ADC window, chopped between channels. A per-channel difference therefore
+*cannot* live in the converter window; it lives in each channel's front end.
+
+**Alternative rejected: one `ConverterCalibration` per channel.** It reads more
+naturally — "each channel has a calibration" — and is wrong about the hardware.
+It would imply per-channel windows the device cannot select, duplicate three
+fields (`lo_min`, `hi_max`, `bottom_limit_v`) that cannot differ per channel,
+and make `settings_for` genuinely ambiguous on a dual capture: asked for
+`volts=(-1, 4.5)`, whose calibration picks `ConverterLo`? Any answer is
+arbitrary, and the ambiguity would be a standing bug source.
+
+**How that same ambiguity is answered within the chosen design.** Window
+selection unapplies the request through *each captured channel* and takes the
+union — lowest bottom, highest top — so nothing clips. `widest_window_v` takes
+the intersection instead, because it is a bound offered to a caller and must be
+achievable on every channel. The two directions are opposite on purpose.
+
+**Consequences.** `Trace.volts_are_absolute` is now per trace, so a dual capture
+may return one `True` and one `False`; `Scope.volts_are_absolute` is the
+conservative device-level answer the GUI's axis label uses. `Trace.window_v` is
+reported in that channel's input volts, so two traces of one capture may report
+windows a few millivolts apart — intended, not a wart. The trigger level travels
+through the trigger channel's `unapply`, which is unambiguous because a trigger
+names exactly one channel.
+
+**What this does not buy.** The channels differ by 0.08 % and the offsets are
+resolvable only to ~±8 mV (see ARCHITECTURE, "A channel's zero is not a single
+number"), both far inside the ~2 % the voltage reference contributes. This
+removes an unbounded assumption; it does not improve any measurement anyone can
+take today.
+
+---
+
+## D-0021 — Anchor the voltage scale on the regulator rail, not the 5 V logic high
+**Status:** accepted · 2026-09-20
+
+**Context.** The bench Arduino offers two candidate voltage references: a 3.3 V
+regulator rail and a nominally 5 V logic high. They disagree by **2.09 %**, so
+at most one can be right, and which one is chosen skews every voltage this
+driver reports.
+
+**Decision.** Anchor on the 3.3 V regulator rail, with ground confirming the
+offset. Record the resulting scale as `MEASURED` with the reference and its
+~2 % uncertainty named in the note.
+
+**Why the rail wins, on evidence rather than preference.** The converter is
+linear to 1.1 % (established in Phase 4 without needing any voltage reference),
+so three known points must be collinear. Ground, the rail and a true 5.000 V
+logic high are not: the slopes are 0.99641 and 0.93777. Ground is certain and
+the rail is actively regulated, so the pair stands and the logic high is the odd
+one out — its true level is 4.905 V, which is what an AVR output high on
+USB-derived V_CC actually is. A nominal rating is not a measurement.
+
+**Consequences.** Every reported voltage is ~2 % different from what anchoring
+on the nominal 5 V would have given, and the driver now reports that logic high
+as 4.88 V rather than 5.00 V. Anyone expecting 5.00 V there will think the
+driver is wrong; it is the board that is not at 5 V.
+
+The scale is good to about 2 %, entirely the rail's tolerance — this is an
+anchor, not a precision calibration, and `is_absolute` should be read as "tied
+to something outside the instrument", never as "accurate". One meter reading
+replaces the 2 % with the meter's accuracy and changes nothing structural: the
+model is fitted and only `k` moves.
+
+**Alternative rejected.** Anchoring on the 5 V rail, as originally asked for.
+It would have been self-consistent and wrong by 2 %, and nothing in the driver's
+own output would ever have revealed it — the error is a pure gain, so every
+ratio, shape and relative measurement would still have looked perfect.
+
+**Confirmed by measurement, not left as inference.** The 5 V rail was then put
+on a channel directly. It reads 4.8151 V against the logic high's 4.8217 V, a
+difference of 7 mV: the logic high merely follows that rail and was never a
+separate reference. The rail is also 90x noisier than the regulator (18 mV
+against 0.2 mV) and drifted 71 mV, 1.5 %, within one session, while the
+regulator held to 3 mV. For it to be a true 5.000 V the regulator would have to
+sit at 3.427 V, about 4 % out of spec. The linearity argument alone was enough
+to decide this; the direct measurement now agrees with it. Numbers in
+ARCHITECTURE, "Absolute voltage scale".
+
+---
+
+## D-0020 — Broaden `Provenance.MEASURED` to cover an external reference
+**Status:** accepted · 2026-09-20
+
+**Context.** `MEASURED` was documented as "read directly off this unit's
+registers". The primary clock rate cannot be read off any register --- the PLL
+prescale and multiplier can, but the oscillator *input* frequency cannot --- so
+it is establishable only against an external standard. That is stronger
+evidence than a register read, not weaker, but it did not fit the stated
+meaning, and stretching the meaning silently is how a provenance system stops
+being worth having.
+
+**Decision.** Broaden the docstring to "established by direct measurement on
+this unit", covering both a register read and a measurement against an external
+reference, and require the note to say which. Where an external reference was
+involved the note must also carry the uncertainty, because unlike a register
+read the value is not exact.
+
+**Alternatives rejected.**
+
+- *A new `TRACEABLE` provenance.* More precise, but it adds an enum member and
+  touches every consumer and its tests for the sake of one constant. Worth
+  revisiting if a second externally-referenced constant appears --- the voltage
+  scale will be one, so this may not survive long.
+- *Use `DERIVED`.* It means "computed or inferred from measured values", which
+  describes derivation from the device's own constants. It would misdescribe a
+  measurement against an outside standard.
+
+**Consequences.** `MEASURED` now spans two kinds of evidence, so the note
+carries more weight than before. `TRUSTED` membership is unchanged, so
+`require()` and the `volts_are_absolute` / `seconds_are_absolute` flags behave
+exactly as they did. See ARCHITECTURE, "Primary clock, measured".
+
+---
+
+## D-0019 — Estimate calibration frequencies from crossings, not an FFT peak
+**Status:** accepted · 2026-09-20
+
+**Context.** `spike/calibrate_absolute.py` estimated frequency by interpolating
+a parabola through an FFT peak. Swept across a full bin against synthetic
+signals of known frequency, that estimator is wrong by up to **264 ppm**
+depending on where the tone happens to fall within a bin. It is a *bias*, not
+scatter, so repeating the capture cannot average it away. The constant being
+derived from it is good to about 25 ppm, so the estimator would have dominated
+the error --- and done so invisibly, since nothing in the output looks wrong.
+On the bench the two estimators disagreed by 141 ppm on identical records.
+
+**Decision.** Add `estimate_frequency_crossings` to `bitscope/analysis.py` and
+use it for calibration. Leave `estimate_frequency` untouched for the GUI
+readout and the spectrum view.
+
+Fit *all* rising crossings rather than differencing the first and last: an
+ideal square edge carries no slope to interpolate, so any single crossing is
+known only to within a sample, and only averaging recovers the accuracy. That
+choice alone cut per-capture scatter threefold on the bench.
+
+**Alternatives rejected.**
+
+- *Fix the FFT interpolator instead.* The exact three-point Hann formula was
+  tried and measured **worse** (500 ppm worst case) as implemented here. A
+  correct one exists, but it would still be bin-dependent and would need its own
+  validation against known signals --- which is the work anyway.
+- *Replace `estimate_frequency` outright.* Crossings are the worse estimator on
+  a noisy or multi-tone record, which is precisely the live-display case. Two
+  estimators with docstrings saying which is for what beats one that is wrong
+  half the time.
+
+**Consequences.** Two estimators to choose between, and a reader must pick
+correctly --- mitigated by each docstring naming the other and the conditions.
+The FFT estimator's bias is now documented rather than latent. Numbers in
+ARCHITECTURE, "Primary clock, measured".
+
+---
+
+## D-0018 — Frequency-analysis defaults chosen against the obvious ones
+**Status:** accepted · 2026-09-13
+
+**Context.** Two defaults in `bitscope/analysis.py` differ from what a reader
+would reasonably expect, and both look like oversights until the measurement is
+seen. Recorded so that neither is "fixed" by someone who has not measured it.
+
+**Decisions.**
+
+*Baseline removal defaults to `"constant"`, not `"linear"`.* MATLAB's `detrend`
+removes a linear trend by default, so the obvious choice is linear. It is wrong
+here: a straight line fitted to an oscillating record has a non-zero slope
+because it is fitting the *waveform*, not a trend, and subtracting it injects a
+ramp --- which is broadband low-frequency energy. `"linear"` remains available
+and genuinely wins when a baseline wanders.
+
+*Log resampling uses peak-hold, not averaging.* High in the band many FFT bins
+share one column of the waterfall. Averaging them buries a narrow line among
+quiet neighbours, which is the one thing a spectrum display exists not to do.
+Peak-hold is what a spectrum analyser's detector does.
+
+**Consequences.**
+
+- Both are exercised by tests that assert the *measured* difference, not the
+  code path, so changing the default fails loudly rather than silently
+  degrading a display.
+- The numbers are in `ARCHITECTURE.md` under "Frequency analysis" and are not
+  repeated here.
+
+## D-0017 — Archive the vendor VM documentation verbatim, under its own licence
+**Status:** accepted · 2026-09-13
+
+**Context.** BitScope's web presence went dark after 2025-09, but
+`docs.bitscope.com` was still serving "The BitScope Virtual Machine" --- the
+authoritative description of the protocol this driver speaks, and the only
+vendor statement of the register map. It could go at any time. The whole
+project exists because vendor material became unavailable once already.
+
+**Decision.** Archive it in `reference/bitscope-vm-docs/`, as the **original
+bytes**, with a plain-text rendition generated by a committed script.
+
+**Why bytes and not prose.** Two reasons that point the same way.
+
+*Licence.* The page is CC BY-NC-ND 4.0, © MetaChip Pty. Ltd. The ND clause
+permits redistributing the *unmodified* work; a rewrite or a hand-made summary
+would be a derivative and would not be permitted. A verbatim copy with the
+copyright notice is precisely what the licence allows.
+
+*Accuracy.* This project's corrections log is largely a history of register-map
+and encoding errors. Hand-transcribing 90 rows of register table would have
+been the single worst way to create a reference. The text rendition is
+mechanical and regenerable, so a value in it cannot differ from the vendor's
+except through a bug in a script anyone can re-run and diff.
+
+**Consequences.**
+
+- **That directory is not MIT.** `THIRD_PARTY_NOTICES.md` states the NC and ND
+  implications: a commercial user of this repository may not redistribute it,
+  though the driver stays MIT to them. This is *different terms from the rest of
+  `reference/`* --- the BitScope Library Software Licence covering `bitlib.h` is
+  an Ms-PL reword that does permit derivatives, and does not cover the docs.
+- **Nothing in `bitscope/` is derived from its text.** It is cited, not quoted.
+- The archive is **load-bearing**, not decorative:
+  `tests/test_registers_match_vendor_docs.py` checks the driver's register table
+  against it on every run, so the two cannot drift and the archive cannot be
+  deleted unnoticed.
+- It supersedes `scopething` as the primary protocol reference, and confirms the
+  register table inherited from it. The comparison and its numbers live in
+  `ARCHITECTURE.md` under "Register map", where the other measured facts are;
+  they are not repeated here. D-0002's attribution stands regardless --- where
+  the table came from is a fact about history, not about correctness.
+- It does **not** supersede D-0004. Like `bitlib.h`, the page is family-wide;
+  per-model capability is still probed at runtime.
+
+## D-0016 — GUI control travels by signal, never by named-slot invocation
+**Status:** accepted · 2026-09-13
+
+**Context.** The GUI thread has to ask the worker thread to do things:
+reconfigure, capture, run, stop, shut down. Qt offers two ways to cross that
+boundary --- `QMetaObject.invokeMethod` with the slot's name, or a signal
+connected to the slot.
+
+**Decision.** Signals, exclusively.
+`AcquisitionController` declares one private signal per control path and
+connects each to the worker's slot in its constructor.
+
+**Why.** `invokeMethod` resolves the slot by name at run time. When it fails ---
+a rename, an argument type it cannot marshal --- it returns `False` and delivers
+nothing, raising nothing. That happened here: `shutdown` was never delivered,
+the thread never quit, `wait()` timed out, `terminate()` followed, and the
+observable symptom was a segfault in an unrelated event loop. A signal
+connection is validated where it is written.
+
+**Consequences.**
+
+- `AcquisitionController` is a `QObject` rather than a dataclass, since only a
+  QObject can declare signals. It also parents the `QThread`, so the thread
+  cannot be collected while the worker still has affinity to it.
+- One connection is deliberately **direct**: `worker.finished -> thread.quit()`.
+  The QThread object lives on the GUI thread, so a queued connection would post
+  `quit()` to a loop that `shutdown()` is blocking inside. `QThread.quit()` is
+  thread-safe, so a direct call from the worker is correct.
+- Timers are owned by the worker and created on its thread, not
+  `QTimer.singleShot`, so that none is left pending when the thread exits.
+
+See `JOURNAL.md` C-14.
+
+## D-0015 — The persistence display draws lines, not a density heatmap
+**Status:** accepted · 2026-09-13
+
+**Context.** D-0014 planned the persistence display as a 2D density histogram
+(`PersistenceAccumulator`) rendered as a heatmap. Producing the documentation
+figures for it exposed what that costs in practice.
+
+A histogram's fidelity depends on how its grid resolution compares with the
+sample rate, and the comparison changes as the operator zooms. Two defects both
+traced to that single coupling:
+
+- Time was clipped to the window like voltage was, so a trace longer than the
+  view piled 96 % of its samples into two edge columns. Since `normalised()`
+  divides by the grid maximum, the real data rendered below 1 % brightness ---
+  a black image.
+- Spans were joined on the voltage axis but not the time axis, so zooming in
+  until the grid outresolved the sample rate broke each trace into vertical
+  stripes with gaps between them.
+
+**Decision.** Draw every capture as a **line at low opacity** and let them
+accumulate optically. Both approaches make brightness mean frequency of
+occurrence; the line overlay keeps each capture continuous at any zoom, with no
+dependence on grid geometry at all.
+
+**Consequences.**
+
+- `PersistenceAccumulator` stays in `bitscope/analysis.py`. Both defects above
+  are fixed and covered by tests, and it remains the right tool when a *numeric*
+  density is wanted rather than a picture. It is no longer what M5 renders.
+- M5 becomes a line-overlay view with a configurable capture depth and opacity,
+  which is also simpler: pyqtgraph draws N `PlotDataItem`s with alpha directly.
+- The documentation figure is a line overlay, generated from real captures with
+  the generator dithered +/-5 % in frequency and amplitude --- a static signal
+  demonstrates nothing, since a persistence display exists to show variability.
+
 ## D-0014 — GUI stack, scope and threading
 **Status:** accepted · 2026-09-13
 

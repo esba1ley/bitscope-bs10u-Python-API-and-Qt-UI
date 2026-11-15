@@ -4,12 +4,19 @@ API reference
 .. currentmodule:: bitscope
 
 Everything in the table below is re-exported from the top-level ``bitscope``
-package.
+package, except the ``bitscope.gui`` entries --- the GUI is an optional extra
+and is deliberately not importable from the driver.
 
 .. autosummary::
    :nosignatures:
 
    scope.Scope
+   analysis.spectrum
+   analysis.psd
+   analysis.PersistenceAccumulator
+   analysis.WaterfallBuffer
+   analysis.detrend
+   analysis.log_resample
    scope.Trace
    scope.TraceSet
 
@@ -31,10 +38,21 @@ package.
    calibrate.calibration_for
    generator.start_waveform
 
+   gui.acquisition.AcquisitionWorker
+   gui.acquisition.AcquisitionController
+   gui.acquisition.AcquisitionSettings
+   gui.views.scope.ScopeView
+   gui.views.spectrum.SpectrumView
+   gui.views.waterfall.WaterfallView
+   gui.views.xy.XYView
+   gui.acquisition.InstrumentInfo
+   gui.acquisition.GeneratorSettings
+
 .. toctree::
    :maxdepth: 2
 
    scope
+   analysis
    vm
    capture
    generator
@@ -43,3 +61,4 @@ package.
    models
    registers
    errors
+   gui

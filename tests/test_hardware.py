@@ -169,14 +169,43 @@ def test_capture_triggers_rather_than_timing_out(device, loopback, loopback_chan
 
 
 def test_the_trigger_lands_where_it_was_asked_to(device, loopback, loopback_channel):
+    """The reported index must match the requested position to within a sample.
+
+    The tolerance used to be sixteen samples, which hid an eight-sample error
+    in the reported index --- see JOURNAL C-24.
+    """
     result = _grab(device, loopback_channel, trigger_position=0.25)
-    assert result.trigger_index == pytest.approx(0.25 * len(result), abs=16)
+    assert result.trigger_index == pytest.approx(0.25 * len(result), abs=1)
 
 
 def test_a_signal_is_actually_present(device, loopback, loopback_channel):
     result = _grab(device, loopback_channel)
     span = max(result.samples) - min(result.samples)
     assert span > result.full_scale * 0.05, "flat capture; is the AWG jumpered to CHA?"
+
+
+def test_dual_channel_capture_keeps_its_channels_straight(device, loopback, loopback_channel):
+    """The jumpered channel must carry the signal every time, not most of the time.
+
+    Repeated because the fault is intermittent: a single capture passes about
+    three times in four, which is exactly how it went unnoticed.
+    """
+    other = "B" if loopback_channel == "A" else "A"
+    wrong = 0
+    for index in range(30):
+        # A single-channel capture first is what provokes the fault this guards
+        # against (JOURNAL C-13). Without one, 30 dual captures in a row come
+        # back correct and a regression would stay hidden.
+        _grab_set(device, channels=(("A", "B")[index % 2],))
+        both = _grab_set(device, channels=("A", "B"))
+        quiet = max(both[other].samples) - min(both[other].samples)
+        live = max(both[loopback_channel].samples) - min(both[loopback_channel].samples)
+        if quiet > live:
+            wrong += 1
+    assert wrong == 0, (
+        f"{wrong} of 30 dual-channel captures put the signal on {other} when the "
+        f"generator is jumpered to {loopback_channel}"
+    )
 
 
 def test_samples_are_within_the_representable_range(device, loopback, loopback_channel):
@@ -198,11 +227,14 @@ def test_the_captured_frequency_matches_what_was_programmed(device, loopback, lo
     assert measured == pytest.approx(loopback.actual_frequency_hz, rel=0.02)
 
 
-def test_the_sample_rate_is_reported_as_unverified(device, loopback, loopback_channel):
-    """It is derived from an inherited clock rate and must say so."""
+def test_the_sample_rate_is_reported_as_verified(device, loopback, loopback_channel):
+    """The clock rate was measured against an external reference on 2026-09-20.
+
+    Before that it was inherited from a BS05 and the capture had to say so.
+    """
     result = _grab(device, loopback_channel)
-    assert result.sample_rate_is_verified is False
-    assert any("inherited" in note for note in result.notes)
+    assert result.sample_rate_is_verified is True
+    assert not any("inherited" in note for note in result.notes)
 
 
 def test_repeat_captures_agree(device, loopback, loopback_channel):
@@ -466,8 +498,15 @@ def test_a_narrower_window_resolves_more_finely(device, loopback, loopback_chann
         assert max(measured) == pytest.approx(3.3, abs=0.2)
 
 
-def test_the_converter_clamp_is_where_it_was_measured(device, loopback_channel):
-    """Below the clamp, ConverterLo stops moving the window bottom."""
+def test_the_converter_clamp_is_where_it_was_measured(device, loopback, loopback_channel):
+    """Below the clamp, ConverterLo stops moving the window bottom.
+
+    Takes the ``loopback`` fixture so it has a signal of its own. It used to
+    pass ``awg_running=True`` without starting anything, and worked only
+    because ``stop_waveform`` did not stop the generator (C-17): whichever test
+    ran last had left one running. With that fixed, this measured noise --- 16
+    and 32 counts --- and a 2 % tolerance on noise fails.
+    """
     from bitscope.capture import ConfigurationError, capture
 
     spans = []
@@ -492,11 +531,17 @@ def test_the_converter_clamp_is_where_it_was_measured(device, loopback_channel):
     assert max(spans) - min(spans) < 0.02 * max(spans), spans
 
 
-def test_the_calibration_reports_itself_as_not_absolute(device):
-    """Anything converting to volts must be able to say the scale is unverified."""
+def test_the_calibration_reports_itself_as_absolute(device):
+    """The scale was referred to an external 3.3 V rail on 2026-09-20.
+
+    It rested on the AWG's own assumed amplitude before that, which was
+    circular: the generator was the thing being measured. The flag says the
+    scale is anchored outside the instrument, not that it is highly accurate
+    --- the reference rail contributes about 2%.
+    """
     from bitscope.calibrate import calibration_for
 
-    assert calibration_for(device.model()).is_absolute is False
+    assert calibration_for(device.model()).is_absolute is True
 
 
 # -- Phase 5: the instrument API ------------------------------------------
@@ -569,19 +614,314 @@ def test_a_narrower_window_gives_the_same_volts(scope, loopback_channel):
     assert narrow.mean_v == pytest.approx(wide.mean_v, abs=0.2)
 
 
-def test_the_scope_reports_both_axes_as_untraceable(scope, loopback_channel):
-    """Neither the voltage scale nor the clock rate is calibrated yet."""
+def test_the_scope_reports_both_axes_as_traceable(scope, loopback_channel):
+    """Both calibrations were closed on 2026-09-20, against separate references.
+
+    The flags stayed deliberately independent throughout, so closing one never
+    implied the other: time was settled against a transferred crystal hours
+    before voltage was settled against a regulator rail. Neither flag claims
+    accuracy --- each constant's note carries its own uncertainty, 25 ppm for
+    the clock and about 2% for the voltage scale.
+    """
     scope.generate(1000.0)
     try:
         trace = scope.capture(channels=(loopback_channel,), duration_s=4e-3)[loopback_channel]
     finally:
         scope.stop_generator()
-    assert trace.volts_are_absolute is False
-    assert trace.seconds_are_absolute is False
+    assert trace.seconds_are_absolute is True
+    assert trace.volts_are_absolute is True
 
 
-def test_closing_stops_the_generator(port):
-    """A pin must not be left driven after the instrument is closed."""
+def test_the_time_axis_zero_lands_on_the_triggering_edge(scope, loopback_channel):
+    """t=0 must be where the signal actually crosses the trigger level.
+
+    It was eight samples early, because the reported trigger index was
+    ``trace_intro`` and excluded the edge filter the device counts before
+    declaring a trigger. Nothing caught it: the tests compared the *reported*
+    index against the *requested* position with a tolerance wider than the
+    error, and never once looked at the waveform. JOURNAL C-24.
+
+    **A square wave is essential here, not incidental.** The first version of
+    this test used a sine and failed at +18.7 samples with the fix in place. A
+    slow sine crosses the trigger level at only about 0.02 V per sample, so any
+    disagreement between the comparator threshold and the ADC's reading of the
+    same voltage becomes tens of samples of apparent *timing* error --- it was
+    0.36 V at the time, which is what C-26 later turned out to be. C-26 is
+    fixed and the disagreement is now under 25 mV, so a sine would pass today;
+    the square stays because the test should not depend on that staying true.
+    JOURNAL C-25.
+    """
+    import numpy as np
+
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    level = 1.65
+    scope.generate(1000.0, waveform=Waveform.SQUARE)
+    try:
+        trace = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=4e-3,
+            samples=2000,
+            volts=(-1.0, 4.5),
+            trigger_level_v=level,
+            trigger_position=0.25,
+            timeout_s=0.3,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert trace.cause is TraceStatus.Done, "no trigger; is the AWG jumpered?"
+    y, t = trace.volts, trace.seconds
+    side = np.sign(y - level)
+    rising = np.where((side[:-1] < 0) & (side[1:] >= 0))[0]
+    assert len(rising), "no rising crossing of the trigger level in the record"
+    frac = (level - y[rising]) / (y[rising + 1] - y[rising])
+    times = t[rising] + frac * (t[rising + 1] - t[rising])
+    nearest = times[np.argmin(np.abs(times))] * trace.sample_rate_hz
+    assert abs(nearest) < 3.0, (
+        f"the triggering edge sits {nearest:+.1f} samples from t=0; only the "
+        "analog trigger delay of a sample or two should separate them"
+    )
+
+
+@pytest.mark.parametrize("level", [0.5, 1.2, 2.0, 2.8])
+def test_the_trigger_fires_at_the_voltage_it_was_asked_for(scope, loopback_channel, level):
+    """A linear ramp makes the threshold directly readable at ``t = 0``.
+
+    The level used to be normalised against the requested capture window rather
+    than the converter's full range. Inside a (-1, 4.5) window that made asking
+    for 1.60 V fire at 1.13 V and asking for 2.20 V fire at 3.13 V, while any
+    level outside roughly 1.27--2.25 V never fired at all --- the capture fell
+    back to its timeout with nothing to say about it. JOURNAL C-26.
+    """
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    scope.generate(500.0, waveform=Waveform.TRIANGLE)
+    try:
+        trace = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=4e-3,
+            samples=2000,
+            volts=(-1.0, 4.5),
+            trigger_level_v=level,
+            trigger_position=0.25,
+            timeout_s=0.3,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert trace.cause is TraceStatus.Done, (
+        f"no trigger at {level} V on a 0-3.3 V ramp: the threshold is landing "
+        "outside the signal entirely"
+    )
+    assert trace.volts[trace.trigger_index] == pytest.approx(level, abs=0.15)
+
+
+@pytest.mark.parametrize("duration_s,samples", [(2e-3, 4000), (1e-3, 4000), (5e-4, 4000)])
+def test_fast_capture_modes_report_the_same_amplitude_as_slow_ones(
+    scope, loopback_channel, duration_s, samples
+):
+    """A 1-byte capture mode must not come back 256x too small.
+
+    At 2 MSa/s and above the planner switches to a 1-byte mode, and
+    ``counts_to_volts`` was dividing by a 16-bit full scale regardless. The
+    counts were always correct; only the conversion was wrong, which is why
+    this is checked in volts against a 2-byte capture of the same signal.
+    JOURNAL C-27.
+    """
+    from bitscope.generator import Waveform
+
+    scope.generate(2000.0, waveform=Waveform.SQUARE)
+    try:
+        slow = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=4e-3,
+            samples=2000,
+            volts=(-1.0, 4.5),
+            timeout_s=0.3,
+        )[loopback_channel]
+        fast = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=duration_s,
+            samples=samples,
+            volts=(-1.0, 4.5),
+            timeout_s=0.3,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert slow.peak_to_peak_v > 1.0, "no signal on the slow capture; is the AWG jumpered?"
+    assert fast.peak_to_peak_v == pytest.approx(slow.peak_to_peak_v, rel=0.25), (
+        f"fast mode reports {fast.peak_to_peak_v:.3f} V p-p against "
+        f"{slow.peak_to_peak_v:.3f} V for the same signal"
+    )
+
+
+def test_a_shot_mode_capture_reports_its_two_sample_rates(scope, loopback_channel):
+    """Shot modes fill the pre-trigger buffer at a fixed rate, not the asked one.
+
+    Measured 2026-09-21 by peak spacing either side of the trigger: the
+    pre-trigger rate is primary_clock / 8 for every AnalogShot tick value from
+    2 to 5, while the post-trigger rate is the one requested. A uniform time
+    axis put every pre-trigger sample at the wrong time. JOURNAL C-30.
+    """
+    import numpy as np
+
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    scope.generate(50000.0, waveform=Waveform.SINE, min_samples=20)
+    try:
+        # 4000 samples over 0.5 ms selects AnalogShot at ticks 5.
+        trace = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=0.5e-3,
+            samples=4000,
+            volts=(-1.0, 4.5),
+            trigger_level_v=1.65,
+            trigger_position=0.25,
+            timeout_s=0.3,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert trace.cause is TraceStatus.Done
+    assert not trace.uniformly_sampled, "AnalogShot should report two rates"
+    clock = scope.model["primary_clock_rate_hz"]
+    assert trace.pre_trigger_sample_rate_hz == pytest.approx(clock / 8, rel=1e-6)
+    assert trace.sample_rate_hz == pytest.approx(clock / 5, rel=1e-6)
+
+    # The time axis must change spacing at the trigger, not run uniformly.
+    steps = np.diff(trace.seconds)
+    assert steps[0] == pytest.approx(8 / clock, rel=1e-6)
+    assert steps[-1] == pytest.approx(5 / clock, rel=1e-6)
+
+
+def test_a_shot_mode_post_trigger_span_measures_the_right_frequency(scope, loopback_channel):
+    """The uniform span is what analysis must use, and it gives the right answer.
+
+    Estimating across the whole record reported 56.4 kHz for a 50.0 kHz tone;
+    the post-trigger span alone gets it right. JOURNAL C-30.
+    """
+    from bitscope.analysis import estimate_frequency_crossings
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    plan = scope.generate(50000.0, waveform=Waveform.SINE, min_samples=20)
+    try:
+        trace = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=0.5e-3,
+            samples=4000,
+            volts=(-1.0, 4.5),
+            trigger_level_v=1.65,
+            trigger_position=0.25,
+            timeout_s=0.3,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert trace.cause is TraceStatus.Done
+    volts, rate = trace.uniform_span()
+    assert len(volts) < len(trace.volts), "the span should drop the pre-trigger part"
+    measured = estimate_frequency_crossings(volts, rate)
+    assert measured == pytest.approx(plan.actual_frequency_hz, rel=0.02)
+
+
+def test_both_channels_report_the_same_voltage_for_one_source(scope, both_grounded):
+    """One source must read the same on both channels.
+
+    The check this whole change exists for. Whatever each channel's own gain
+    turns out to be, a single source has one voltage. Substitution measured the
+    two channels within 0.08% on 2026-09-20; this holds that on every run.
+    Ground is used as the shared source, so no jumper moves between the two
+    readings and nothing can drift between them.
+    """
+    traces = scope.capture(
+        channels=("A", "B"),
+        duration_s=2e-3,
+        samples=1000,
+        volts=(-1.0, 4.5),
+        timeout_s=0.3,
+    )
+    a, b = traces["A"].mean_v, traces["B"].mean_v
+    assert abs(a - b) < 0.05, (
+        f"grounded channels disagree by {abs(a - b) * 1000:.1f} mV; "
+        "one channel's correction is wrong"
+    )
+
+
+def test_a_grounded_channel_reads_zero_on_both_channels(scope, both_grounded):
+    """A grounded input reads zero on each channel, not only on one.
+
+    Each channel's offset comes from its own grounded reading, so each must
+    read zero when grounded --- not merely the one the shared calibration was
+    originally fitted from.
+    """
+    traces = scope.capture(
+        channels=("A", "B"),
+        duration_s=2e-3,
+        samples=1000,
+        volts=(-1.0, 4.5),
+        timeout_s=0.3,
+    )
+    for name in ("A", "B"):
+        assert abs(traces[name].mean_v) < 0.05, (
+            f"grounded channel {name} reads {traces[name].mean_v:+.4f} V"
+        )
+
+
+def test_stopping_the_generator_silences_the_pin(device, loopback_channel):
+    """Measure the pin, do not trust the flag.
+
+    ``stop_waveform`` cleared ``KitchenSinkB`` and called ``U``, and for a long
+    time nothing checked what that achieved: the clock generator kept clocking
+    the buffer out and the output continued at full amplitude. Every test
+    asserted the driver's own bookkeeping instead of the signal. See JOURNAL
+    C-17.
+    """
+    from bitscope.generator import start_waveform, stop_waveform
+
+    start_waveform(device, 1000.0)
+    try:
+        loud = _grab(device, loopback_channel)
+        span = max(loud.samples) - min(loud.samples)
+        assert span > loud.full_scale * 0.05, "the generator never started"
+    finally:
+        stop_waveform(device)
+
+    quiet = _grab(device, loopback_channel)
+    span = max(quiet.samples) - min(quiet.samples)
+    assert span < loud.full_scale * 0.01, (
+        f"the pin is still driven after stop_waveform: {span} counts "
+        f"peak-to-peak against {max(loud.samples) - min(loud.samples)} while running"
+    )
+
+
+def test_the_generator_can_be_restarted_after_being_stopped(device, loopback_channel):
+    """Whatever stops the generator must not leave it unable to start again."""
+    from bitscope.generator import start_waveform, stop_waveform
+
+    start_waveform(device, 1000.0)
+    stop_waveform(device)
+    start_waveform(device, 2000.0)
+    try:
+        again = _grab(device, loopback_channel)
+        span = max(again.samples) - min(again.samples)
+        assert span > again.full_scale * 0.05, "the generator did not restart"
+    finally:
+        stop_waveform(device)
+
+
+def test_closing_stops_the_generator(port, loopback_channel):
+    """A pin must not be left driven after the instrument is closed.
+
+    Reopening to measure, rather than believing ``generator_running``: register
+    state is volatile RAM that survives the host disconnect, so a pin left
+    driven stays driven into the next session.
+    """
     from bitscope.scope import Scope
 
     instrument = Scope(port)
@@ -589,6 +929,18 @@ def test_closing_stops_the_generator(port):
     assert instrument.generator_running
     instrument.close()
     assert not instrument.generator_running
+
+    reopened = Scope(port)
+    try:
+        trace = reopened.capture(
+            channels=(loopback_channel,), duration_s=4e-3, samples=1000, volts=(-1.0, 4.5)
+        )[loopback_channel]
+        assert trace.peak_to_peak_v < 0.1, (
+            f"{trace.peak_to_peak_v:.3f} V p-p still on the pin in a new session; "
+            "closing did not actually stop the generator"
+        )
+    finally:
+        reopened.close()
 
 
 def test_the_context_manager_closes(port, loopback_channel):

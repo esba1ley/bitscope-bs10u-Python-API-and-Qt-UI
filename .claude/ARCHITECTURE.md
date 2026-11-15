@@ -1,9 +1,19 @@
 # Architecture
 
-> **Diagrams.** A UML 2.0 set lives in `docs/uml/` (component, class, two
+> **Diagrams.** A UML 2.0 set lives in `docs/uml/` (component, class, three
 > sequence, state machine, activity), rendered to SVG and regenerated with
 > `make -C docs/uml`. The ASCII sketches below are a quick orientation; the
 > diagrams are the detailed view.
+
+> **This file owns the measurements.** Every number established on the bench
+> belongs here, with the evidence that produced it. `DECISIONS.md` says *why* a
+> choice was made and cites this file rather than repeating a table;
+> `PLAN.md` records outcomes in a line and points here for the detail. See
+> "One fact, one home" in `CLAUDE.md`.
+
+Sections run outward from the hardware: the instrument itself, the API over it,
+the software layering, the virtual machine and everything measured through it,
+the optional GUI, then testing.
 
 
 ## The instrument
@@ -88,11 +98,20 @@ See `docs/uml/component-layers.svg` for the component view and
 
 
 ```
-  ┌──────────────────────────────────────────────────────────────┐
-  │  consumers: REPL / SciPy / Matplotlib / future Qt GUI        │
-  └──────────────────────────────┬───────────────────────────────┘
-                                 │  traces as numpy arrays, volts & seconds
-  ┌──────────────────────────────▼───────────────────────────────┐
+  ┌──────────────────────────────┐   ┌───────────────────────────┐
+  │ bitscope/gui/  «[gui] extra» │   │ consumers: REPL / SciPy / │
+  │   app, panels, views;        │   │ Matplotlib / notebooks    │
+  │   acquisition worker thread  │   └─────────────┬─────────────┘
+  └──────────────┬───────────────┘                 │
+                 │   both use bitscope/analysis.py --- spectra, PSD,
+                 │   frequency estimates, persistence and waterfall
+                 │   accumulators. Pure numpy, free of Qt, so it is
+                 │   usable from a REPL and testable without a widget.
+                 └────────────────┬────────────────┘
+                                  │  traces as numpy arrays, volts & seconds
+                                  │  (the worker is the only thread that
+                                  │   touches the Scope --- D-0008, D-0014)
+  ┌───────────────────────────────▼──────────────────────────────┐
   │  bitscope/scope.py      instrument-level API                 │
   │    "give me N samples over T seconds at ±V" → picks mode,    │
   │    clock divider, buffer layout, trigger encoding            │
@@ -103,7 +122,8 @@ See `docs/uml/component-layers.svg` for the component view and
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
   │  bitscope/capture.py    trace modes, pre/post-trigger counts,│
-  │                         timebase, dump modes, sample decode  │
+  │  bitscope/generator.py  timebase, dump modes, sample decode; │
+  │                         wavetables and the AWG               │
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
   │  bitscope/vm.py         register map + opcode encoding +     │
@@ -115,10 +135,17 @@ See `docs/uml/component-layers.svg` for the component view and
   └──────────────────────────────────────────────────────────────┘
 ```
 
-The boundary that matters is **transport ↔ vm**. `transport` owns the echo
+Two boundaries matter. The first is **transport ↔ vm**. `transport` owns the echo
 discipline and `\r` reply framing and knows nothing about registers; `vm` owns the
 register map and opcode grammar and knows nothing about serial ports. Keeping that
 seam clean is what makes the protocol testable without an instrument attached.
+
+The second is **gui ↔ everything else**. `bitscope/gui/` is an optional extra;
+importing `bitscope` must not import Qt, and `bitscope/analysis.py` sits
+deliberately outside the GUI package so the part worth testing hardest is
+testable without a widget and usable from a REPL. Three tests enforce the
+separation, one of which greps the driver source for Qt names so an import
+hidden inside a function cannot slip through.
 
 ## The virtual machine
 
@@ -197,8 +224,9 @@ transcripts in `tests/fixtures/`.
   - `TraceIntro` = **12288** — exactly 12 x 1024, the documented capture buffer
     size. Likely the buffer length in samples rather than an arbitrary default.
   - `PrimaryClockN` = **3**, `PrimaryClockM` = **40** — the PLL prescale and
-    multiplier. Directly relevant to establishing the primary clock rate in
-    Phase 2 rather than inheriting the BS05's assumed 40 MHz.
+    multiplier. These alone cannot give the primary clock rate: the oscillator
+    *input* frequency is not readable anywhere, so the rate had to be measured
+    against an external reference. See "Primary clock, measured" below.
   - `ConverterLo` = **0.0758**, `ConverterHi` = **0.9242** — upstream clamps a
     BS05 to `analog_lo_min` 0.07 and `analog_hi_max` 0.88. Ours power up
     *outside* that upper bound, which is the first concrete hint that the BS10's
@@ -247,8 +275,164 @@ With the waveform generator looped back to channel A:
   about 17 counts RMS. Whether the distortion arises in the generator output
   stage, the channel A input, or loading between them cannot be separated
   without an external reference.
-- **The sample rate remains unverified.** The generator runs from the same
-  primary clock as the sampler, so loopback cannot measure absolute time.
+- **The sample rate cannot be verified this way.** The generator runs from the
+  same primary clock as the sampler, so loopback cannot measure absolute time —
+  the observed samples-per-cycle is the programmed ratio however wrong the clock
+  is. Settled separately against an external reference; see "Primary clock,
+  measured" below.
+
+### Primary clock, measured (2026-09-20)
+
+**40,002,700 Hz ± 1000 Hz** (~25 ppm). This *confirms* the 40 MHz inherited
+from upstream's BS05 rather than overturning it: the difference is +67 ppm, or
+about 2.7σ. Provenance `MEASURED`, so `Trace.seconds_are_absolute` and
+`Capture.sample_rate_is_verified` both report `True`.
+
+**Why an external reference was unavoidable.** See the Phase 3 note above: the
+generator shares the sampler's clock, so loopback is self-referential. Phase 3's
+0.001 % agreement was a consistency check and never evidence about absolute time.
+
+**The reference chain — every link measured, none assumed.**
+
+| Link | Value | How established |
+|---|---|---|
+| BitScope reports D9 as | 10,005.677 Hz ± 0.306 (15 captures) | `estimate_frequency_crossings` |
+| D9 actually is | 10,006.351 Hz ± 0.007 | 296 one-second marks fitted against the host wall clock over 300 s |
+| reference crystal error | **+635 ppm** from its nominal 16 MHz | the same fit |
+| host clock error | +4.2 ppm, monotonic against NTP | both host clocks logged per mark |
+
+The source was an OSEPP Uno (16 MHz crystal, not a resonator) with Timer1 in
+CTC mode toggling OC1A. The edge is produced by timer hardware, so neither the
+ISR nor serial traffic can jitter it.
+
+**Uncertainty budget.**
+
+| Source | ppm |
+|---|---|
+| reference crystal, run-to-run thermal drift | 16 |
+| host wall clock against true time | ~10 |
+| BitScope measurement, 15 captures | 8 |
+| crossing-estimator residual bias | ≤ 15 |
+| **combined (RSS)** | **~25** |
+
+Dominated by the reference crystal, so improving this needs a better reference
+— a TCXO or a GPS-disciplined source — not more captures.
+
+**Two traps, both of which nearly reached the constant.**
+
+- *Trusting the sketch's nominal frequency.* "The sketch says 10 kHz" was wrong
+  by 635 ppm, an order of magnitude larger than the effect being measured. Taken
+  at face value it would have written **39,978,478 Hz** and marked it `MEASURED`.
+  The transfer step against the host clock is what makes the number defensible.
+- *Trusting `time.monotonic()` as the host reference.* On macOS it is
+  `mach_absolute_time()`, a free-running counter with **no** NTP correction;
+  `time.time()` is the disciplined one. Measured here as only +4.2 ppm apart, but
+  that was luck, not design — it is not bounded by anything.
+
+**The frequency estimator matters as much as the reference.** Interpolating a
+parabola through an FFT peak — what `estimate_frequency` does, and what this
+project's calibration spike originally did — is *biased* by where the tone falls
+within a bin, by up to 264 ppm measured across a full bin, in a direction no
+amount of repetition averages away. `estimate_frequency_crossings` fits every
+rising crossing instead and is flat to ≤ 15 ppm. On the bench the two disagreed
+by 141 ppm on the same records. See D-0019.
+
+### Trigger timing, measured (2026-09-20)
+
+**Where the trigger actually is in the record.** A capture tiles as four
+consecutive windows that sum to `nsamples`:
+
+```
+  |<-- trace_intro -->|<- trigger_intro ->|<- trigger_outro ->|<-- trace_outro -->|
+                                          ^
+                                          the edge that caused the trigger
+```
+
+The device declares its trigger only after the edge filter `trigger_intro` has
+run, so the edge sits at **`trace_intro + trigger_intro`**, not at
+`trace_intro`. `plan_capture` shortens `trace_intro` by exactly `trigger_intro`
+so the edge lands at the position the caller asked for — which means
+`trace_intro` alone is always early by the filter length. Exposed as
+`CapturePlan.trigger_sample`.
+
+**Residual analog delay: ~1.7 µs.** With the index corrected, the signal still
+crosses the trigger level slightly *after* `t = 0`. Measured against a 10 kHz
+square wave on channel A, across trigger positions 0.10–0.75:
+
+| Rate | Residual, samples | Residual, µs |
+|---|---|---|
+| 200 kSa/s | +0.18 … +0.52 | +0.9 … +2.6 |
+| 1 MSa/s | +1.35 … +1.85 | +1.3 … +1.9 |
+
+Constant in **time**, not in samples, so it is propagation delay in the analog
+and comparator path rather than an index error — sub-sample below about
+500 kSa/s and never more than about two samples. Not corrected for, because it
+has not been separated from its causes; `analog_filter` is enabled by default
+and is the first suspect, untested as yet.
+
+**How the index error was isolated.** `trigger_intro` is 8 normally and 4 with
+`hair_trigger`. Forcing each and re-measuring moved the offset by exactly 4.00
+samples while leaving the residual identical at +1.72 — which separates the
+index error from the analog delay without needing to model either.
+
+### Trigger level, measured (2026-09-20)
+
+**`TriggerLevel` is a fraction of the converter's full range, not of the
+selected window.** The register is `U0.16` and the hardware comparator passes
+it through the *same* affine map as `ConverterLo`/`ConverterHi` — so the
+correct conversion is `ConverterCalibration.volts_to_register`, and a window
+normalisation `(v - bottom) / (top - bottom)` is simply the wrong denominator.
+
+Measured on a 0–3.3 V triangle inside a `(-1.0, 4.5)` window. The "before"
+column is what the driver did until this was found:
+
+| Asked | Fired at, before | Fired at, after | Triggered at all, before |
+|---|---|---|---|
+| 0.40 V | — | 0.390 V | never |
+| 0.80 V | — | 0.780 V | never |
+| 1.20 V | — | 1.175 V | never |
+| 1.60 V | 1.126 V | 1.590 V | yes |
+| 2.00 V | ~2.4 V | 1.991 V | yes |
+| 2.40 V | — | 2.392 V | never |
+| 2.80 V | — | 2.789 V | never |
+
+Only asked-levels in roughly **1.27–2.25 V** landed anywhere inside the signal;
+everything else put the threshold outside it, and the capture fell back to its
+timeout with no indication that the level was at fault. After the fix every
+level fires 5/5 with an error of **≤ 25 mV**, consistently about −15 mV — the
+analog delay along the ramp plus comparator offset.
+
+The bug was confirmed before it was fixed by *predicting* it: modelling the
+threshold as `register_to_volts((asked - bottom) / (top - bottom))` reproduced
+all four measurable points to within 0.03 V. See JOURNAL C-26.
+
+### Sample width and the volts conversion (2026-09-20)
+
+**The fast capture modes return one byte per sample, not two.** `Macro` and
+`MacroChop` are 2-byte modes; `Analog`, `AnalogFast` and `AnalogShot` are
+1-byte. The planner switches at **2 MSa/s**, so every rate at or above that
+yields counts on a 0–255 scale rather than 0–65535.
+
+`ConverterCalibration.counts_to_volts` divided by a fixed 16-bit full scale
+regardless, so every fast capture came back compressed 256x toward the window
+bottom. Measured on a 5.02 V square wave, a 1-byte capture read **0.019 V
+peak-to-peak**. The counts were never wrong — only the conversion.
+
+Amplitude of the same signal, before and after passing `Capture.full_scale`
+through:
+
+| Rate | Mode | Width | p-p before | p-p after |
+|---|---|---|---|---|
+| 1 MSa/s | Macro | 2 | 5.05 V | 5.05 V |
+| 2 MSa/s | Analog | 1 | 0.019 V | 4.97 V |
+| 4 MSa/s | AnalogFast | 1 | 0.019 V | 5.02 V |
+| 8 MSa/s | AnalogShot | 1 | 0.019 V | 5.02 V |
+| 13.3 MSa/s | AnalogShot | 1 | — | 4.97 V |
+| 20 MSa/s | AnalogShot | 1 | — | 5.00 V |
+
+**The usable rate range is therefore 20 MSa/s, not 1.** Half the rated 40 MSa/s
+maximum was returning a flat line. Resolution at 8 bits is 27 mV per count on a
+7 V window, which is visible in the rails above. See JOURNAL C-27.
 
 ### Channel selection, measured
 
@@ -340,6 +524,47 @@ element --- the generator output stage, or the loopback wiring. Not proof, since
 the two channels may share input circuitry, but it makes per-channel input
 distortion the less likely explanation.
 
+
+### Dual-channel capture: the interleave phase is not observable
+
+With two analog channels enabled the capture buffer is shared and the samples
+interleave. The driver reads the trace address where writing stopped, rounds it
+down to even, and dumps `nsamples` back from there, assuming channel 0 occupies
+even buffer offsets.
+
+**That assumption does not hold on this unit.** Measured 2026-09-13: roughly a
+quarter of dual-channel captures come back with the two channels transposed, and
+re-dumping the same trace one sample later recovers the correct assignment
+exactly (16 of 16 trials). The alignment itself works --- the computed start
+address was even in every capture observed --- so the interleave phase varies
+between traces rather than being fixed to buffer parity.
+
+Nothing currently read from the device predicts it: trace-address parity does
+not correlate (3/21 against 5/19), and `trace_intro` and the stop cause are
+constant across both outcomes. A preceding single-channel capture is what
+provokes the phase to differ; thirty consecutive dual captures with nothing
+between them were all correct.
+
+Single-channel capture is unaffected, on either channel.
+
+**What settles it is taking a capture, not resetting.** Measured over 30 trials
+each: no intervention 9 swapped, `!` 11, `K` then `!` 10, `U` 8, rewriting the
+dump registers 8 --- and one discarded dual-channel capture, 0. Broken down by
+position, the 1st dual capture after a single-channel one was wrong 8/30, the
+2nd 0/30, the 3rd 0/30, and never the 2nd in a run whose 1st was wrong: the
+phase settles to the correct value rather than latching to whatever the first
+capture found. The reverse transition is unaffected, 0/30 on each channel.
+
+`capture()` accordingly discards one capture on entry to dual-channel mode and
+returns the next, tracking the previous channel count in
+`VirtualMachine.last_analog_channels`. Cost is one extra capture (~105 ms) on
+the transition only. A minimal warm-up capture is *slower* than a full one
+(291 ms against 105 ms), so shrinking it gains nothing.
+
+The underlying cause --- why the first capture after the mode change lands on
+the wrong interleave phase --- remains unexplained, and no register reporting
+the phase has been found. The workaround is empirical and its evidence is above.
+
 ### Loopback frequency response
 
 Swept 24 Hz to 100 kHz with the generator into channel B, pinned to Macro mode
@@ -372,21 +597,75 @@ Separating generator rolloff from input rolloff needs an instrument on the
 generator pin itself. A bench oscilloscope across AWG and ground would settle it
 in minutes.
 
-### Capture mode affects measured amplitude
+### Shot modes sample the pre-trigger region at a fixed rate (2026-09-21)
 
-**A trap for any frequency-response measurement.** At 100 kHz the same signal
-measures differently depending on the capture mode chosen:
+**`TraceIntro` samples are not acquired at the programmed rate in shot modes.**
+Measured by peak spacing against a generator of known frequency, splitting each
+record at `CapturePlan.trigger_sample`:
 
-| Mode | Sample width | Rate | Samples/cycle | Amplitude |
+| Mode | ticks | Reported | Pre-trigger | Post-trigger |
 |---|---|---|---|---|
-| Macro | 2 bytes | 1 MSa/s | 10 | 0.0786 .. 0.0823 |
-| AnalogShot | 1 byte | 8 MSa/s | 80 | 0.0614 |
+| Macro | 40 | 1,000,067 | 1,000,068 | 1,000,068 |
+| Analog | 20 | 2,000,135 | 2,000,135 | 2,000,135 |
+| AnalogFast | 10 | 4,000,270 | 4,000,270 | 4,000,270 |
+| AnalogShot | 5 | 8,000,540 | **5,000,338** | 8,000,540 |
+| AnalogShot | 4 | 10,000,675 | **5,000,338** | 10,000,675 |
+| AnalogShot | 3 | 13,334,233 | **5,000,338** | 13,300,898 |
+| AnalogShot | 2 | 20,001,350 | **5,000,338** | 20,001,350 |
+| MacroChop | 40 | 500,034 | 500,034 | 500,034 |
+| AnalogFastChop | 10 | 2,000,135 | 2,000,135 | 2,000,135 |
+| AnalogShotChop | 5 | 4,000,270 | **2,500,169** | 4,000,270 |
+| AnalogShotChop | 4 | 5,000,338 | **2,500,169** | 5,000,338 |
 
-A 2.3 dB discrepancy from the mode alone. At 1 kHz and 77 kHz every mode agrees,
-so this is specific to AnalogShot at high frequency --- plausibly acquisition
-aperture, but not established. The first sweep let the planner choose freely and
-drifted through four modes, which inflated the apparent rolloff at 100 kHz from
-3.2 dB to 5.3 dB. **Any sweep must pin the mode.**
+The pre-trigger rate is **constant to six figures across the whole tick range**
+and does not vary with the rate requested, so the distortion worsens the faster
+you ask: 0.625x the reported rate at `ticks` 5, 0.25x at `ticks` 2. The
+post-trigger rate equals the reported rate everywhere. Non-shot modes are
+uniform across the trigger.
+
+**Almost certainly deliberate.** 5,000,338 = 40,002,700 / 8, i.e. `ticks` = 8 ---
+and the vendor's clock table gives `ckMixedFast` a maximum of exactly 5.00 MHz
+at `ticks` = 8. The circular pre-trigger buffer runs at the fastest rate the
+device can *sustain*; the post-trigger burst runs at the rate asked for. That is
+what "shot" means. The chop figure being exactly half follows from chop halving
+the per-channel rate.
+
+**Undocumented, and the vendor's prose says the opposite.** The archived VM
+documentation states `vrTraceIntro` is "expressed in sample units at the
+programmed sample rate". That holds for every non-shot mode and not for these.
+`vrPrelude` (0x3a) was checked as a possible cause and is unrelated --- it is a
+buffer fill *value*, already written as the vendor's own example does.
+
+**The boundary is exactly `CapturePlan.trigger_sample`.** Measured by moving the
+trigger: the rate changes at 436, 1035, 2036 and 3037 for trigger positions
+0.10, 0.25, 0.50 and 0.75, against `trigger_sample` of 400, 1000, 2000 and 3000
+(the excess is the offset to the next peak). So a correct time axis is exactly
+computable rather than a fudge: pre-trigger at `primary_clock / 8`, or `/16`
+chopped, post-trigger at the reported rate, boundary at `trigger_sample`.
+
+### Capture mode appears to affect measured amplitude --- it does not
+
+**Superseded 2026-09-21.** This section previously reported a 2.3 dB amplitude
+discrepancy between `Macro` at 1 MSa/s and `AnalogShot` at 8 MSa/s on the same
+100 kHz signal, and offered acquisition aperture as the likely cause. That was
+wrong, and the number was real: re-measured with a least-squares sinusoid fit it
+reproduces at **-2.4 dB**.
+
+The cause is the two sample rates above. A fit --- or an FFT, or any estimator
+that assumes uniform sampling --- spanning a record with a rate discontinuity
+fits badly, and reports the amplitude low. Peak-to-peak on the same records
+agrees across all modes to better than 1 %, because it never uses the rate.
+
+Two methodological points survive from the original note and are worth keeping:
+
+- **Any frequency sweep must pin the capture mode.** Letting the planner choose
+  freely drifted through four modes and inflated the apparent rolloff at 100 kHz
+  from 3.2 dB to 5.3 dB.
+- **Peak-to-peak is biased by samples per cycle** and is not a substitute for a
+  fit: at 10 samples/cycle the largest sample sits ~5 % below the true peak, at
+  80 samples/cycle ~0.08 %. Use a fit where the rate is trustworthy, and peak
+  spacing --- which asks *where* each cycle falls rather than summarising the
+  record --- where it is not. See JOURNAL C-30.
 
 ### Multi-tone spectral behaviour
 
@@ -480,6 +759,25 @@ The device synthesises only sine, triangle, exponential and square. **There is
 no built-in sawtooth**, which makes it the shape that exercises the custom table
 path best --- unlike triangle and square it contains even harmonics.
 
+
+### Stopping the waveform generator
+
+`start_waveform` programs the clock generator (`Cmd = 2`, then `Z`) and then
+enables the output (`KitchenSinkB.WaveformGeneratorEnable`, then `U`). Both
+must be undone. Clearing `KitchenSinkB` alone leaves the clock generator
+clocking the buffer out to the pin, and the output continues at **full
+amplitude** --- measured 3.298 V peak-to-peak, unchanged, before and after.
+
+`Cmd = 2` runs the clock generator; every other command vector tried (0, 1, 3,
+4, 5) halts it. `stop_waveform` writes `Cmd = 0` with `Z` before clearing the
+enable.
+
+This matters beyond a tidy shutdown, because **register state survives a host
+disconnect**. A generator left running keeps running into the next session,
+where a fresh `Scope` reports `generator_running == False` and a GUI shows its
+own defaults. Anything that displays generator state must write that state on
+open rather than assume it. See `JOURNAL.md` C-17.
+
 ### The converter window (Phase 4)
 
 **There are no discrete analog ranges.** `ConverterLo` and `ConverterHi` each
@@ -507,12 +805,196 @@ is ~0.08 V at the knee and under 0.03 V elsewhere. Upstream's `analog_lo_min` of
 0.07 sits inside our fully-pinned region. At the top, `ConverterHi` of 0.95 works
 cleanly where upstream clamps a BS05 at 0.88.
 
+**The knee costs more than 0.08 V in practice, and it is easy to land in by
+accident.** Reading one steady 3.3 V rail through a range of windows:
+
+| `ConverterLo` | Window | Reported |
+|---|---|---|
+| 0.4116 | (0.0, 4.0) | 3.2989 V |
+| 0.3575 | (-1.0, 4.5) | 3.2951 V |
+| 0.2493 | (-3.0, 8.0) | 3.2939 V |
+| 0.1412 | (-5.0, 9.5) | 3.2267 V |
+| 0.1293 | widest | **3.1306 V** |
+
+Windows clear of the knee agree within 0.3 %; the widest window reads 0.16 V
+low, or 5 %. **The widest window is the least accurate place to measure**, which
+is exactly where a caller lands by omitting `volts=`. That is how the
+calibration spike came to take its reference reading in the worst spot
+available — see JOURNAL C-28.
+
+### Absolute voltage scale, measured (2026-09-20)
+
+The converter scale is no longer referred to the AWG's own assumed amplitude —
+which was circular, the generator being the thing under measurement — but to an
+external regulated rail. `ConverterCalibration.is_absolute` reports `True`.
+
+| Constant | Was | Now |
+|---|---|---|
+| `converter_scale_v` | 18.490 | **18.5108** |
+| `converter_offset_v` | -7.610 | **-7.6186** |
+| `converter_bottom_limit_v` | -5.22 | **-5.2259** |
+| `counts_per_volt` | 4538.2 | **4533.1** |
+| `converter_window_v` | (-4.95, 9.49) | **(-4.9556, 9.5007)** |
+
+`counts_per_volt` is a reciprocal and scales as `1/k` where the volts-valued
+constants scale as `k`. Scaling it the same way would have doubled the error
+instead of removing it.
+
+**Uncertainty ~2 %, and it is entirely the reference's.** The rail is an
+Arduino's 3.3 V regulator output: nominal, not calibrated. The correction came
+to only **+0.11 %**, so the previously assumed scale was already well inside the
+reference's own tolerance. This anchors the scale externally; it does not sharpen
+it. A meter reading replaces the 2 % with the meter's accuracy and needs no new
+model — only a different number for `k`.
+
+**Two candidate references disagreed, and the disagreement identified the bad
+one.** The same board offers a 3.3 V regulator rail and a nominally 5 V logic
+high:
+
+| Reference | Reported | Implied `k` |
+|---|---|---|
+| ground, 0 V | +0.0049 V | — offset confirmed |
+| 3.3 V regulator rail | 3.2930 V | 1.00211 |
+| "5.0 V" logic high | 4.8873 V | 1.02307 |
+
+A 2.09 % disagreement. Since the converter is linear to 1.1 %, three known
+points must be collinear — and they are not: ground→rail gives a slope of
+0.99641 against rail→logic-high at 0.93777. Ground is certain and the regulator
+is actively regulated, so the pair is trusted and the odd one out is the logic
+high, whose true level the pair puts at **4.905 V** rather than 5.000 V. That is
+what an AVR output high sitting at USB-derived V_CC looks like. Anchoring on the
+nominal 5 V instead would have skewed every reported voltage by ~2 %; see
+D-0021.
+
+**Confirmed directly afterwards by measuring the 5 V rail itself.** Channel B
+was moved from the regulator to the board's 5 V pin, leaving the logic high on
+channel A:
+
+| | Reading | Noise (sd) |
+|---|---|---|
+| 5 V rail | 4.8151 V | 18 mV |
+| logic high | 4.8217 V | 18 mV |
+| difference | **-6.7 mV** | |
+
+The logic high tracks the rail to within 7 mV, so `V_OH ≈ V_CC` into a
+high-impedance input and the "5 V logic high" was never an independent
+reference — only a readout of that rail. Three further facts fall out:
+
+- **The rail is not 5 V.** For it to be, `k` would need a further **+3.84 %**,
+  which would put the 3.3 V regulator at 3.427 V — roughly 4 % out of spec. A
+  USB rail at 4.82 V is ordinary once cable drop, the polyfuse and the
+  power-select MOSFET are counted.
+- **It is 90x noisier than the regulator**, 18 mV against 0.2 mV.
+- **It drifts.** The logic high read 4.893, then 4.882, then 4.822 V over one
+  session — 71 mV, 1.5 %. Across the first two the regulator agreed with itself
+  to 3 mV, which is what attributes the drift to the *board's* rail rather than
+  to the instrument: a gain drift here would have moved both.
+
+**A limitation this exposes.** That attribution holds only because the regulator
+happened to be connected at the time. Nothing internal lets this driver detect
+gain drift in the BitScope itself. Measuring both rails *simultaneously* —
+regulator on one channel, 5 V on the other — makes any instrument drift
+common-mode and the 5 V / 3.3 V ratio independent of it.
+
+**Channel A and channel B match to 0.08 %.** Measured by substitution: the same
+regulator on channel A read 3.3090 V and on channel B 3.3064 V, giving
+`gA/gB = 1.00080`. The full swap formula,
+`sqrt((mA·mA')/(mB·mB'))`, gives 1.00098 — the 183 ppm disagreement is the 5 V
+rail having moved between the two halves, which is why the direct comparison of
+one steady source across both channels is the better estimator here. Applying a
+single `ConverterCalibration` to both channels is therefore justified to well
+inside the reference's own uncertainty.
+
+This supersedes nothing but sharpens the earlier "behaves indistinguishably"
+note below, which compared *AC amplitude* of a generator signal and could not
+have resolved a sub-percent DC gain difference either way.
+
+**The regulator itself drifts ~0.35 % over half an hour.** Same source, same
+channel B: 3.2950 V at calibration, 3.3064 V thirty minutes later, +11.4 mV.
+Its *short-term* noise over those same runs is 0.2–0.8 mV, so quietness and
+stability are not the same property and one cannot be inferred from the other.
+The ~2 % quoted for the scale still dominates this, but the reference is not a
+fixed point: a calibration taken from it carries the moment it was taken. A
+meter reading would remove both the tolerance and the drift at once.
+
+**Verified after correction**, same rail, windows clear of the knee: 3.2939 to
+3.2990 V against a 3.300 V reference — within 6 mV, 0.2 %. Ground reads
++0.005 V. The 0-to-logic-high square then measures 0.005 to 4.882 V.
+
 **The absolute scale is still open.** 18.490 V per unit and -7.610 V are
 referred to an assumed 3.3 V generator amplitude. Upstream's BS05 figures
 (18.333, -7.517) differ by 0.9 % and 1.2 %, inside that uncertainty --- so the
 data is *consistent* with the BS10 sharing the BS05 analog scale and cannot
 establish a difference either way. Both are `PROVISIONAL`; one known DC source
 closes it.
+
+### Per-channel calibration (2026-09-21)
+
+**The converter is shared; the correction is per channel.** `ConverterLo`
+(0x64) and `ConverterHi` (0x66) are single registers — one ADC window, chopped
+between channels — so a per-channel difference cannot live in
+`ConverterCalibration`. It lives in each channel's analog front end, ahead of
+the shared ADC, and is modelled by `ChannelCorrection` (gain, offset,
+`is_absolute`), identity until measured. See D-0022.
+
+```
+count ─► ConverterCalibration ─► converter volts ─► ChannelCorrection ─► input volts
+         (shared: scale, offset,                    (per channel: gain,
+          lo_min, hi_max, bottom_limit)              offset)
+```
+
+| Constant | Value | Provenance |
+|---|---|---|
+| `channel_a_gain` | 1.00080 | measured, by substitution |
+| `channel_b_gain` | 1.0 | derived — **by construction**, the anchor was taken on B |
+| `channel_a_offset_v` | -0.0049 | derived from `channel_a_zero_counts` |
+| `channel_b_offset_v` | +0.0063 | derived from `channel_b_zero_counts` |
+| `channel_a_zero_counts` | 22496 | measured, channel A tied to ground |
+| `channel_b_zero_counts` | 22464 | derived, inferred from a sine minimum |
+
+`zero_volt_counts` is retired: one constant whose own note carried two different
+measurements, 22496 on A and 22464 on B.
+
+**Two directions, deliberately opposite.** The capture window is the **union**
+over captured channels (unapply the request through each, take the lowest
+bottom and highest top) so no captured channel clips. `widest_window_v` is the
+**intersection** (highest bottom, lowest top) because it is a bound offered to a
+caller and must be achievable everywhere. Making them agree would be a defect,
+not a cleanup.
+
+**Verified on the instrument**, both inputs tied to ground: the two channels
+agree to **7.8 mV**, and each reads within 10.5 mV of zero. Guarded by two tests
+behind a `--both-grounded` flag, since they need wiring the rest of the tier
+does not.
+
+### A channel's zero is not a single number (2026-09-21)
+
+**The grounded reading moves with the capture window, and separately with the
+capture duration.** Both inputs tied to ground, five captures per point:
+
+| Window | CH A | CH B | A − B |
+|---|---|---|---|
+| (-1.0, 1.0) | +5.28 mV | +12.38 mV | -7.1 |
+| (-0.5, 1.0) | +2.81 | +9.73 | -6.9 |
+| (-1.0, 4.5) | +2.14 | +10.45 | -8.3 |
+| (0.0, 4.0) | -1.27 | +5.80 | -7.1 |
+| (-1.0, 6.0) | +1.46 | +6.67 | -5.2 |
+| (-3.0, 8.0) | -2.58 | -1.57 | -1.0 |
+
+It decomposes cleanly. **The channel-to-channel difference is roughly constant
+at ~7 mV**, which is a genuine per-channel property and is what a per-channel
+offset constant can correct. **The common-mode part swings ~8 mV with the
+window**, moving both channels together — that is the shared converter model,
+and no per-channel offset can touch it. Duration matters too: grounded A read
++2.7 mV at one duration and +5.3 mV at another, same window.
+
+**So an offset constant is meaningful only to about ±8 mV**, and only at the
+window and duration it was measured in. Newly measured values were therefore
+*not* adopted on 2026-09-21: writing them down would imply a precision the
+method does not have. The figures are also far below the **±2 %** — roughly
+±100 mV at 5 V — that the voltage reference itself contributes, so they change
+no measurement that can be trusted today. Closing this needs a better reference,
+not a better offset.
 
 ### Throughput, measured
 
@@ -601,6 +1083,225 @@ Trace modes span Analog / Mixed / Logic crossed with Fast, Chop, Shot and Macro
 variants. Choosing among them from a user's "N samples over T seconds at ±V"
 request is the central piece of instrument logic and lives in `scope.py`.
 
+
+**Confirmed against the vendor's own documentation.**
+
+The vendor's Virtual Machine documentation was archived on 2026-09-13
+(`reference/bitscope-vm-docs/`) and checked mechanically against
+`bitscope/registers.py`:
+
+| | |
+|---|---|
+| Registers in the vendor table | 73 |
+| Registers in ours | 72 |
+| Matched by name | 68, plus 2 by alias = **70** |
+| Address mismatches | **0** |
+| Width mismatches | **0** |
+
+The two aliases are `PrimaryClockM` / `PrimaryClockN`, which are the vendor's
+`vrMasterClockM` / `vrMasterClockN` at the same addresses (0xf8, 0xf7) with the
+same widths and the same descriptions --- a naming difference inherited from
+`scopething`, nothing more. Three vendor registers are absent from ours
+deliberately (`vrLedLevelRED/GRN/YEL`, VM10 only). Two of ours are absent from
+the vendor's register table (`EepromAddress`, `EepromData`) and stay marked
+unconfirmed; the EEPROM *opcodes* `r` and `w` are documented, the registers they
+use are not.
+
+`tests/test_registers_match_vendor_docs.py` performs this comparison on every
+run, parsing the archive's text rendition with the standard library only.
+
+This retires the standing caveat that the register table was "inherited from a
+BS05 and never checked against a vendor statement" --- for **addresses and
+widths**. Semantics per model are a separate question the page cannot answer,
+because it is family-wide (D-0004).
+
+## The GUI layer
+
+`bitscope/gui/` is an optional subpackage behind a `[gui]` extra. Importing
+`bitscope` does not import Qt, and nothing from the GUI is re-exported at the
+top level; three tests enforce that, one of which greps the driver source for
+Qt names so an import hidden inside a function cannot slip through.
+
+```
+GUI thread                        Worker QThread
+----------                        --------------
+widgets, pyqtgraph                AcquisitionWorker
+       |                            owns the Scope
+       |   signals/slots            owns the serial port
+       +---- configure() ---------->|
+       |                            | capture()  (blocking)
+       |<--- traceReady(TraceSet) --+
+```
+
+`AcquisitionController` owns the thread and does the wiring, so a widget never
+has to get `moveToThread`, connection and start in the right order. Control
+crosses the boundary by signal only (D-0016).
+
+**Display rate is independent of acquisition rate.** The worker emits every
+capture; `ScopeView` keeps the most recent and repaints at 30 Hz, dropping the
+rest. Dropped frames are counted separately from captures so the two are never
+confused in the status bar.
+
+**Measured end to end**, 2026-09-13, generator looped back to channel A: 50
+captures in 4.7 s, no errors, no untriggered traces, no dropped frames,
+including a mid-run switch from one channel to two. The dropped count is zero
+because acquisition (~11/s) is well below the 30 Hz refresh --- the throttle
+matters for the faster displays still to come, not yet for this one.
+
+### Control panels
+
+Every panel in `bitscope/gui/panels/` follows one shape: a `changed` signal,
+and an `apply_to(settings)` that returns a copy of `AcquisitionSettings` with
+that panel's fields filled in. `apply_to` is a pure function of widget state
+--- no side effects, nothing read back from the instrument --- which is what
+makes a panel testable by moving one widget and comparing a dataclass.
+
+The window folds every panel over the current settings and sends the result in
+one `configure`. Panels never touch the controller, the scope, or each other,
+so the two genuine couplings live in the window where they can be seen:
+
+- the trigger level is bounded by the input window, since a level outside it
+  can never be crossed;
+- the trigger source is restricted to channels being captured, since the driver
+  rejects anything else.
+
+Both would otherwise be rejected mid-run, stopping acquisition over a setting.
+
+**Limits from the instrument are rounded inwards** to the precision each
+control displays. A spin box showing two decimals rounds its range to the
+nearest hundredth, which turned the real top of range, 9.9555 V, into a
+selectable 9.96 V the device cannot reach --- see `JOURNAL.md` C-15.
+
+**Connecting bounds the input window; it does not choose one.** The channel
+panel opens on `-1 … +4.5 V` and keeps it, the spin boxes' `setRange` pulling a
+selection that has become unreachable back inside. Selecting the widest window
+is the **Widest** button's job alone. Until 2026-09-28 `set_limits` did it on
+every connect, which put the default capture in the converter's saturation knee
+(see "Converter saturation" above): a unipolar 0 … 3.3 V source displayed as
+−0.247 … +3.146 V, its span 2.9 % wide. D-0024, `JOURNAL.md` C-34.
+
+**Measured end to end**, 2026-09-13: 67 captures with no errors while changing
+waveform, timebase, window, trigger position and channel count mid-run.
+
+### Displays
+
+Every view derives from `ThrottledView`: keep the newest trace set, repaint on
+a timer, drop what arrived in between, count frames separately from captures.
+Opening three docks therefore costs three views each drawing at most 30 times a
+second, not three times the work per capture.
+
+| View | Shows | Needs |
+|---|---|---|
+| `ScopeView` | volts against time | one channel |
+| `SpectrumView` | single FFT or Welch PSD, one channel | one channel |
+| `WaterfallView` | one spectrum per capture, newest at top | one channel |
+| `XYView` | A against B, time eliminated | **both** channels |
+
+The optional three live in `QDockWidget`s, hidden until switched on from the
+View menu. Docks rather than tabs: a spectrum is most useful while watching the
+waveform it came from.
+
+**Persistence and cursors are per view, and only on the curve views.**
+`ScopeView`, `SpectrumView` and `XYView` each own a `PersistenceTrail`
+(`views/persistence.py`) and a `CursorOverlay` (`views/cursors.py`), driven by
+`PersistenceControls` and `CursorControls` from `views/controls.py` in a control
+bar row of their own --- `ScopeView`'s first bar, the other two's second. The
+fade curve (`views/fade.py`) and the readout maths (`views/readout.py`) import
+no Qt, so the opacity law, the SI formatting and the nearest-sample search are
+tested without constructing a plot. The waterfall has neither, deliberately
+(D-0025).
+
+A trail stores **frames**, not curves: one frame is a capture's worth of curves,
+so a depth means the same thing with one channel enabled or two and trimming
+never leaves half a frame behind. Opacity is `0.5 · 2^(-age/half_life)` with
+fade on, a flat 0.25 with it off. A ghost is created without a `name=`, so a
+full trail adds no legend rows, and at `zValue(-1)`, so it paints *behind* the
+live curves however many of those the view adds later --- every pyqtgraph item
+defaults to zValue 0 and would otherwise stack in insertion order, putting the
+newest ghost on top of the very trace the trail exists to frame.
+
+Measured 2026-09-28, native platform with `repaint()` forcing rasterisation,
+two channels: 128 frames of 12 000 points costs **7.1 ms a frame** against a
+33 ms budget at 30 Hz, where no trail at all costs 3.1 ms. The cost is in
+*having* a trail, not in its depth --- pyqtgraph does not re-tessellate a
+`PlotDataItem` whose data has not changed --- so the 200-frame ceiling is set by
+memory (200 x 12 000 x 2 channels x 8 bytes, about 38 MB per axis array) rather
+than by frame time.
+
+**The drag cursors never snap to samples; the hover readout always does, and
+both write into one label, joined by a separator** --- see D-0025 for why.
+
+**A trail is dropped when the data's meaning changes, never when its appearance
+does.** `MainWindow.push_settings` clears every view, since frames captured
+under another timebase are drawn at a different scale from the live trace and
+nothing on screen would say so; `SpectrumView` clears on its own channel or
+method change; `ThrottledView.clear` still clears for every existing reason.
+Changing depth, fade or half-life restyles in place.
+
+`CursorOverlay.retarget` swaps the coordinate transform and re-places the lines
+as one operation, with the lines' own signals blocked. In separate steps the
+transform disagrees with the line coordinates for a moment, and `from_plot`
+being `10**decades` while a line still holds a raw hertz value raises
+`OverflowError` --- inside a signal handler, where Qt swallows it (`JOURNAL.md`
+C-36).
+
+**Axis provenance is per axis, and the two views answer differently.**
+`ScopeView` has one Y axis carrying every channel, so it takes the conservative
+answer over all of them --- one untraceable channel qualifies the axis.
+`XYView`'s axes map one-to-one onto channels (B across, A up), so each takes its
+own channel's answer; merging them there would hide a good scale behind a bad
+one on an axis the bad one never touches. Both derive it from the traces, not
+from `InstrumentInfo`. Until 2026-09-28 `XYView` had neither behaviour: its
+labels were string literals fixed at construction, so it called the scale
+untraceable however the traces were calibrated.
+
+**Two pyqtgraph behaviours worth knowing before touching these** (`JOURNAL.md`
+C-18). Log mode transforms the *data* to log10 and the axis then shows
+exponents, so an axis in log mode must carry no units and no SI prefix, and
+anything positioned by raw frequency must be converted first. And
+`WaterfallBuffer.image` is always `depth` rows with the newest **last** and
+unfilled rows as `-inf` at the top, so a view that wants newest-first must flip
+it and size its rectangle by `depth`, not by the filled row count.
+
+### Frequency analysis: baseline and resolution
+
+Every frequency-domain function removes the record's mean by default
+(`baseline="constant"`); `psd` does it per Welch segment. Measured on a real
+capture, omitting it puts DC at 0 dB and the first bin at -6 dB, against -94 and
+-91 dB with it --- the bias is not merely a spike in bin zero, it leaks through
+the window into the neighbouring bins.
+
+`baseline="linear"` is available and is usually **wrong** for this instrument.
+A straight line fitted to a sinusoid has a non-zero slope because it is fitting
+the waveform rather than a trend; subtracting it injects a ramp. On a coherently
+sampled 1 kHz sine the first five bins went from -147 dB to -61 dB. It wins only
+when a baseline genuinely wanders.
+
+Resolution is **1/duration** and nothing else changes it. The sample count sets
+the span. `spectrum(pad=N)` zero-pads to interpolate between bins for a legible
+display; it cannot separate two tones closer than one bin, and a test asserts
+that it does not appear to.
+
+### A logarithmic waterfall needs resampled columns
+
+The spectrum view is a *line* plot, so a log axis is free: each point carries
+its own x. The waterfall is an **image**, whose columns are uniform by
+construction, so linearly spaced FFT bins drawn against a log axis land in the
+wrong places --- plausibly, which is what makes it dangerous. The columns are
+therefore resampled onto a log grid by `analysis.log_resample`, with
+**peak-hold** where the grid is coarser than the bins (a -20 dB tone sharing a
+cell with forty quiet neighbours survives at -20 dB; averaging would bury it)
+and interpolation where it is finer.
+
+A consequence worth knowing: the log grid is defined by the selected frequency
+range rather than by the transform's length, so a change of timebase leaves the
+history comparable and the waterfall keeps it. On the linear scale the columns
+*are* the FFT's bins, so a change of duration --- not of sample count, since bin
+spacing is 1/duration --- still invalidates them.
+
+Both frequency displays share `views/controls.FrequencyRange`, whose spin boxes
+step adaptively because a fixed step across five decades is unusable.
+
 ## Testing strategy
 
 Two tiers, split by pytest marker:
@@ -613,3 +1314,4 @@ Two tiers, split by pytest marker:
   BS05 and are provisional for the BS10 until confirmed here. Known-signal
   round trips (internal waveform generator into the analog front end) are the
   cheapest way to check calibration without external gear.
+

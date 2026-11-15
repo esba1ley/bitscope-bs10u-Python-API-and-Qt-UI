@@ -9,8 +9,10 @@ import pytest
 from bitscope.calibrate import (
     FULL_SCALE_COUNTS,
     CalibrationError,
+    ChannelCorrection,
     ConverterCalibration,
     calibration_for,
+    corrections_for,
 )
 from bitscope.models import identify
 
@@ -119,6 +121,36 @@ def test_counts_and_volts_round_trip():
     assert CAL.volts_to_counts(volts, lo, hi) == pytest.approx(counts, abs=1e-6)
 
 
+def test_eight_bit_counts_use_an_eight_bit_full_scale():
+    """Fast capture modes return one byte per sample, not two.
+
+    ``counts_to_volts`` divided by a fixed 16-bit full scale regardless, so
+    every capture at 2 MSa/s or above --- where the planner switches to a
+    1-byte mode --- came back compressed 256x toward the window bottom and
+    looked flat. Measured on the bench: a 5.02 V square read 0.019 V
+    peak-to-peak. JOURNAL C-27.
+    """
+    lo, hi = CAL.settings_for(0.0, 3.3)
+    volts = CAL.counts_to_volts([0, 255], lo, hi, full_scale=255)
+    assert volts[0] == pytest.approx(0.0, abs=1e-6)
+    assert volts[1] == pytest.approx(3.3, abs=1e-6)
+
+
+def test_eight_bit_counts_round_trip():
+    lo, hi = CAL.settings_for(-1.0, 4.0)
+    counts = [0, 35, 128, 217, 255]
+    volts = CAL.counts_to_volts(counts, lo, hi, full_scale=255)
+    assert CAL.volts_to_counts(volts, lo, hi, full_scale=255) == pytest.approx(counts, abs=1e-6)
+
+
+def test_the_full_scale_defaults_to_sixteen_bit():
+    """The 2-byte modes are the common case and must be unaffected."""
+    lo, hi = CAL.settings_for(0.0, 3.3)
+    assert CAL.counts_to_volts([FULL_SCALE_COUNTS], lo, hi) == pytest.approx(
+        CAL.counts_to_volts([FULL_SCALE_COUNTS], lo, hi, full_scale=FULL_SCALE_COUNTS)
+    )
+
+
 def test_conversion_is_monotonic():
     lo, hi = CAL.settings_for(0.0, 3.3)
     volts = CAL.counts_to_volts(range(0, 65536, 4096), lo, hi)
@@ -137,11 +169,58 @@ def test_a_degenerate_window_is_refused():
         degenerate.volts_to_counts([1.0], 0.5, 0.5)
 
 
-def test_the_calibration_declares_that_it_is_not_absolute():
-    """It is self-consistent, but the scale rests on an assumed amplitude."""
-    assert CAL.is_absolute is False
+def test_the_calibration_declares_that_it_is_absolute():
+    """The scale rested on the AWG's own assumed amplitude, which was circular.
+
+    Referred to an external 3.3 V rail on 2026-09-20. ``is_absolute`` says the
+    scale is anchored to something outside the instrument; it does not claim
+    high accuracy, and the constant's note carries the ~2% that the reference
+    itself contributes.
+    """
+    assert CAL.is_absolute is True
 
 
 def test_an_unknown_model_names_what_is_missing():
     with pytest.raises(CalibrationError, match="converter_offset_v"):
         calibration_for(identify("BS999999"))
+
+
+# -- per-channel correction -----------------------------------------------
+
+
+def test_a_correction_defaults_to_identity():
+    """An unmeasured channel must pass volts through unchanged, not guess."""
+    correction = ChannelCorrection()
+    assert correction.apply([0.0, 1.0, -2.5]) == [0.0, 1.0, -2.5]
+    assert correction.is_absolute is False
+
+
+def test_a_correction_applies_gain_then_offset():
+    correction = ChannelCorrection(gain=2.0, offset_v=0.5)
+    assert correction.apply([0.0, 1.0]) == [0.5, 2.5]
+
+
+def test_apply_and_unapply_round_trip():
+    """``unapply`` exists for trigger levels and window bounds.
+
+    They travel the other way: the caller names a voltage at the input and
+    the device wants it in converter terms.
+    """
+    correction = ChannelCorrection(gain=1.0008, offset_v=-0.0049)
+    for volt in (-5.0, 0.0, 1.65, 9.9):
+        assert correction.unapply(correction.apply([volt])[0]) == pytest.approx(volt)
+
+
+def test_corrections_are_built_for_both_channels():
+    corrections = corrections_for(identify("BS001003"))
+    assert sorted(corrections) == ["A", "B"]
+    assert corrections["A"].gain == pytest.approx(1.00080)
+    assert corrections["B"].gain == pytest.approx(1.0)
+
+
+def test_an_unknown_model_gets_identity_corrections():
+    """An unfamiliar BitScope stays usable; it just cannot claim to be absolute."""
+    corrections = corrections_for(identify("BS999999"))
+    assert corrections["A"].gain == 1.0
+    assert corrections["A"].offset_v == 0.0
+    assert corrections["A"].is_absolute is False

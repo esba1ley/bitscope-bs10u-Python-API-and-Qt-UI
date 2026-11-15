@@ -51,6 +51,22 @@ nitpick_ignore = [
     ("py:class", "iterable"),
     ("py:class", "mapping"),
     ("py:class", "sequence"),
+    ("py:class", "array_like"),
+    # Qt types. PySide6 publishes no objects.inv, so nothing can resolve these;
+    # they are listed one by one rather than silenced by pattern, so a genuinely
+    # broken cross-reference still fails the build.
+    ("py:class", "PySide6.QtCore.QObject"),
+    ("py:class", "PySide6.QtCore.QThread"),
+    ("py:class", "PySide6.QtWidgets.QWidget"),
+    ("py:class", "PySide6.QtWidgets.QGroupBox"),
+    # pyqtgraph publishes no objects.inv either.
+    ("py:class", "pyqtgraph.graphicsItems.AxisItem.AxisItem"),
+    ("py:class", "pyqtgraph.PlotItem"),
+    ("py:class", "PySide6.QtWidgets.QMainWindow"),
+    ("py:class", "QObject"),
+    ("py:class", "QThread"),
+    ("py:class", "QWidget"),
+    ("py:class", "Signal"),
 ]
 
 # -- NumPy-style docstrings --------------------------------------------------

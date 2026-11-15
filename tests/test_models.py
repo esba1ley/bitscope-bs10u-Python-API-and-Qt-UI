@@ -42,7 +42,17 @@ def test_untrusted_constants_explain_themselves():
 def test_require_refuses_an_inherited_value():
     model = identify("BS001003")
     with pytest.raises(ValueError, match="inherited-unverified"):
-        model.require("primary_clock_rate_hz")
+        model.require("awg_wavetable_size")
+
+
+def test_the_primary_clock_rate_is_measured_not_inherited():
+    """Settled on the bench against an NTP-traceable reference, 2026-09-20.
+
+    It was upstream's BS05 figure until then, and the whole time axis rests on
+    it. See ARCHITECTURE.md, "Primary clock".
+    """
+    model = identify("BS001003")
+    assert model.require("primary_clock_rate_hz") == pytest.approx(40.0027e6, rel=1e-4)
 
 
 def test_require_refuses_an_unknown_value():
@@ -98,19 +108,61 @@ def test_get_returns_a_default_for_absent_keys():
 
 
 def test_provisional_values_are_not_trusted():
-    """A number resting on an unverified assumption must not be handed out."""
-    model = identify("BS001003")
-    assert model.constants["counts_per_volt"].provenance is Provenance.PROVISIONAL
-    assert not model.constants["counts_per_volt"].trusted
+    """A number resting on an unverified assumption must not be handed out.
+
+    No constant on this unit is provisional any more --- the voltage scale was
+    the last, and was referred to an external rail on 2026-09-20 --- so the
+    mechanism is exercised against a constructed model rather than a live
+    constant. It has to keep working: the next unfamiliar BitScope will have
+    provisional values again.
+    """
+    model = DeviceModel(
+        revision="BS000000",
+        name="test",
+        constants={"made_up": Constant(1.23, Provenance.PROVISIONAL, "for this test")},
+    )
+    assert not model.constants["made_up"].trusted
     with pytest.raises(ValueError, match="provisional"):
-        model.require("counts_per_volt")
+        model.require("made_up")
 
 
-def test_the_measured_zero_is_trusted():
-    """Driven ground, stable to 0.005% of full scale, confirmed two ways."""
+def test_the_voltage_scale_is_referred_to_an_external_reference():
+    """It rested on the AWG's own assumed amplitude, which was circular.
+
+    Now referred to an Arduino's 3.3 V rail --- good to about 2%, that being
+    the rail's tolerance rather than anything this driver can improve. See
+    ARCHITECTURE, "Absolute voltage scale".
+    """
     model = identify("BS001003")
-    assert model.constants["zero_volt_counts"].provenance is Provenance.MEASURED
-    assert model.require("zero_volt_counts") == 22490
+    assert model.require("converter_scale_v") == pytest.approx(18.5108)
+    assert model.require("counts_per_volt") == pytest.approx(4533.1)
+
+
+def test_each_channel_carries_its_own_zero():
+    """Each channel keeps its own measured zero.
+
+    One constant stood in for both, and its note recorded two different
+    measurements: 22496 on A, 22464 on B.
+    """
+    model = identify("BS001003")
+    assert model.require("channel_a_zero_counts") == 22496
+    assert model.require("channel_b_zero_counts") == 22464
+    assert "zero_volt_counts" not in model.constants
+
+
+def test_each_channel_carries_its_own_gain():
+    """Each channel keeps its own gain, and they are not equally evidenced.
+
+    Channel B's 1.0 is by construction, not by measurement: the regulator
+    anchor was taken on B, so the shared scale is already B's. Channel A's
+    1.00080 came from substitution --- the same source on each channel in
+    turn.
+    """
+    model = identify("BS001003")
+    assert model.require("channel_a_gain") == pytest.approx(1.00080)
+    assert model.require("channel_b_gain") == pytest.approx(1.0)
+    assert model.constants["channel_a_gain"].provenance is Provenance.MEASURED
+    assert model.constants["channel_b_gain"].provenance is Provenance.DERIVED
 
 
 def test_provisional_is_distinct_from_derived():

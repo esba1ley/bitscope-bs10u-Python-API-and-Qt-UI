@@ -6,17 +6,23 @@ subtle errors live are testable with no instrument attached.
 
 from __future__ import annotations
 
+import importlib
+from types import SimpleNamespace
+
 import pytest
 
 from bitscope.capture import (
     CAPTURE_MODES,
     BufferMode,
+    Capture,
+    CaptureSet,
     ConfigurationError,
     KitchenSinkA,
     KitchenSinkB,
     SpockOption,
     TraceMode,
     TraceStatus,
+    capture,
     decode_samples,
     plan_capture,
 )
@@ -63,7 +69,81 @@ def test_pre_and_post_trigger_counts_span_the_capture():
     plan = plan_capture(MODEL, period_s=1e-3, nsamples=1000, trigger_position=0.25)
     total = plan.trace_intro + plan.trigger_intro + plan.trigger_outro + plan.trace_outro
     assert total == plan.nsamples
-    assert plan.trace_intro == pytest.approx(plan.nsamples * 0.25, abs=plan.trigger_intro + 1)
+
+
+def test_the_trigger_sample_is_the_edge_not_the_start_of_the_record():
+    """``trace_intro`` is not the trigger point, and reporting it as one was a bug.
+
+    The record tiles as intro / edge filter / outro filter / outro, so the edge
+    that caused the trigger sits at ``trace_intro + trigger_intro``.
+    :func:`plan_capture` shortens ``trace_intro`` by exactly ``trigger_intro``
+    so that the edge lands where the caller asked --- which means ``trace_intro``
+    alone is early by the filter length, every time. See JOURNAL C-24.
+    """
+    plan = plan_capture(MODEL, period_s=1e-3, nsamples=1000, trigger_position=0.25)
+    assert plan.trigger_intro > 0, "no edge filter here would make this prove nothing"
+    assert plan.trigger_sample == plan.trace_intro + plan.trigger_intro
+
+
+@pytest.mark.parametrize("position", [0.1, 0.25, 0.5, 0.75])
+def test_the_trigger_sample_lands_within_a_sample_of_the_asked_position(position):
+    """Tight deliberately: a tolerance of +/- trigger_intro is what hid the bug."""
+    plan = plan_capture(MODEL, period_s=1e-3, nsamples=1000, trigger_position=position)
+    assert plan.trigger_sample == pytest.approx(plan.nsamples * position, abs=1)
+
+
+def test_a_capture_says_whether_it_was_sampled_uniformly():
+    plan = plan_capture(MODEL, period_s=4e-3, nsamples=4000)
+    uniform = Capture(samples=[0], cause=TraceStatus.Done, plan=plan, sample_width=2)
+    split = Capture(
+        samples=[0],
+        cause=TraceStatus.Done,
+        plan=plan,
+        sample_width=2,
+        pre_trigger_sample_rate_sa_per_s=5_000_338.0,
+    )
+    assert uniform.uniformly_sampled is True
+    assert split.uniformly_sampled is False
+
+
+def test_shot_modes_declare_a_different_pre_trigger_clock():
+    """Shot modes fill the pre-trigger buffer at a fixed rate, not the asked one.
+
+    Measured on the bench: the pre-trigger rate is 40,002,700 / 8 for every
+    AnalogShot tick value from 2 to 5, while the post-trigger rate is the one
+    requested. The circular pre-trigger buffer runs at the fastest rate the
+    device can sustain and the post-trigger burst runs fast --- which is what
+    "shot" means. See ARCHITECTURE, "Shot modes sample the pre-trigger region
+    at a fixed rate", and JOURNAL C-30.
+    """
+    shot = [
+        m
+        for m in CAPTURE_MODES
+        if m.trace_mode in (TraceMode.AnalogShot, TraceMode.AnalogShotChop)
+    ]
+    assert shot, "no shot modes in the table; this test proves nothing"
+    assert all(m.pre_trigger_clock_ticks == 8 for m in shot)
+    rest = [m for m in CAPTURE_MODES if m not in shot]
+    assert all(m.pre_trigger_clock_ticks is None for m in rest)
+
+
+def test_a_uniform_mode_has_no_separate_pre_trigger_period():
+    plan = plan_capture(MODEL, period_s=4e-3, nsamples=4000)
+    assert plan.mode.trace_mode is TraceMode.Macro
+    assert plan.pre_trigger_sample_period_s(40e6) is None
+
+
+def test_the_pre_trigger_period_follows_the_fixed_clock_not_the_requested_one():
+    plan = plan_capture(MODEL, period_s=0.5e-3, nsamples=4000)
+    assert plan.mode.trace_mode is TraceMode.AnalogShot
+    assert plan.sample_period_s(40e6) == pytest.approx(5 / 40e6)
+    assert plan.pre_trigger_sample_period_s(40e6) == pytest.approx(8 / 40e6)
+
+
+def test_a_level_trigger_has_no_edge_filter_to_account_for():
+    plan = plan_capture(MODEL, period_s=1e-3, nsamples=1000, edge_triggered=False)
+    assert plan.trigger_intro == 0
+    assert plan.trigger_sample == plan.trace_intro
 
 
 @pytest.mark.parametrize("position", [0.0, 0.25, 0.5, 0.75, 1.0])
@@ -174,3 +254,87 @@ def test_the_analog_filter_can_be_disabled():
     from bitscope.capture import capture
 
     assert inspect.signature(capture).parameters["analog_filter"].default is True
+
+
+class TestDualChannelWarmUp:
+    """Entering dual-channel mode discards one capture; see capture()'s notes."""
+
+    # The module must be reached through importlib: ``bitscope.capture`` as an
+    # attribute resolves to the re-exported *function* of that name, not to the
+    # submodule, so a string monkeypatch target would patch the wrong object.
+    MODULE = importlib.import_module("bitscope.capture")
+
+    @staticmethod
+    def _counting_vm(monkeypatch):
+        """Return a stand-in VM and a list recording each single-shot capture."""
+        calls = []
+
+        def fake_once(vm, channels=("A",), **kwargs):
+            calls.append(tuple(c.upper() for c in channels))
+            return CaptureSet(traces={}, cause=TraceStatus.Done, plan=None)
+
+        monkeypatch.setattr(TestDualChannelWarmUp.MODULE, "_capture_once", fake_once)
+        return SimpleNamespace(last_analog_channels=None), calls
+
+    def test_a_single_channel_capture_is_taken_once(self, monkeypatch):
+        vm, calls = self._counting_vm(monkeypatch)
+        capture(vm, channels=("A",))
+        assert calls == [("A",)]
+
+    def test_entering_dual_channel_mode_discards_one_capture(self, monkeypatch):
+        vm, calls = self._counting_vm(monkeypatch)
+        capture(vm, channels=("A", "B"))
+        assert calls == [("A", "B"), ("A", "B")], (
+            "the first dual capture after single-channel use lands on the wrong "
+            "interleave phase about a quarter of the time and must be discarded"
+        )
+
+    def test_a_run_of_dual_captures_pays_the_cost_only_once(self, monkeypatch):
+        vm, calls = self._counting_vm(monkeypatch)
+        for _ in range(4):
+            capture(vm, channels=("A", "B"))
+        assert len(calls) == 5, f"expected 1 warm-up plus 4 captures, got {len(calls)}"
+
+    def test_returning_to_dual_after_a_single_warms_up_again(self, monkeypatch):
+        vm, calls = self._counting_vm(monkeypatch)
+        capture(vm, channels=("A", "B"))
+        capture(vm, channels=("B",))
+        capture(vm, channels=("A", "B"))
+        assert calls == [("A", "B"), ("A", "B"), ("B",), ("A", "B"), ("A", "B")]
+
+    def test_the_reverse_transition_costs_nothing(self, monkeypatch):
+        """Dual to single is unaffected on hardware, so it must not warm up."""
+        vm, calls = self._counting_vm(monkeypatch)
+        capture(vm, channels=("A", "B"))
+        calls.clear()
+        capture(vm, channels=("A",))
+        assert calls == [("A",)]
+
+    def test_the_wrapper_and_the_implementation_agree_on_their_signature(self):
+        """The wrapper restates the parameter list, so it can drift from it.
+
+        Restating beats ``**kwargs``, which would hide the real arguments from
+        introspection and editor completion -- but only while the two stay in
+        step.
+        """
+        import inspect
+
+        wrapper = inspect.signature(self.MODULE.capture).parameters
+        impl = inspect.signature(self.MODULE._capture_once).parameters
+        assert list(wrapper) == list(impl)
+        assert [p.default for p in wrapper.values()] == [p.default for p in impl.values()]
+        assert [p.annotation for p in wrapper.values()] == [p.annotation for p in impl.values()]
+
+    def test_the_result_returned_is_the_second_capture(self, monkeypatch):
+        """The discarded one must not be what the caller receives."""
+        produced = [
+            CaptureSet(traces={}, cause=TraceStatus.Auto, plan=None),
+            CaptureSet(traces={}, cause=TraceStatus.Done, plan=None),
+        ]
+        monkeypatch.setattr(
+            self.MODULE,
+            "_capture_once",
+            lambda vm, channels=("A",), **kw: produced.pop(0),
+        )
+        vm = SimpleNamespace(last_analog_channels=None)
+        assert capture(vm, channels=("A", "B")).cause is TraceStatus.Done

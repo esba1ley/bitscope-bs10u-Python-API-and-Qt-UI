@@ -54,13 +54,18 @@ Choosing a window
 ``volts=(low, high)`` selects the input window. Narrowing it improves resolution
 proportionally, from 183 µV/count across −4 … +8 V down to 23 µV/count across
 +1 … +2.5 V. Omitting it selects the widest available window, which cannot clip
-but resolves most coarsely.
+but resolves most coarsely --- and is the one window whose readings should not
+be trusted to better than a few percent: its bottom lies in the converter's
+saturation knee, where the straight-line conversion is fitting a curve. Measured
+against one 3.3 V rail, every window clear of the knee agrees within 0.3 % and
+the widest reads 0.16 V low. Prefer an explicit window for anything you intend
+to read a number off; the GUI opens on ``-1 … +4.5 V`` for this reason.
 
 .. code-block:: python
 
    scope.widest_window_v            # what the device can span
    scope.capture(volts=(0, 3.3))    # narrow, fine resolution
-   scope.capture()                  # widest, safe default
+   scope.capture()                  # widest: cannot clip, least accurate
 
 Requesting a window below the converter's floor is not an error; the bottom
 simply pins, widening the window. Requesting one above its ceiling raises
@@ -90,17 +95,20 @@ See :doc:`generator` for shapes, limits and measured behaviour.
 
 .. warning::
 
-   **Both axes are currently self-consistent but not traceable.**
+   **Both axes are referred to a reference outside the instrument, which is not
+   the same as being accurate.**
 
-   ``trace.volts_are_absolute`` is ``False`` while the converter scale rests on
-   an assumed generator amplitude. ``trace.seconds_are_absolute`` is ``False``
-   while the primary clock rate is inherited from a BS05 rather than measured on
-   this unit.
+   ``trace.volts_are_absolute`` reports ``True`` on this model: the converter
+   scale is anchored to an external regulated rail, whose own ~2 % tolerance
+   every reported voltage inherits. ``trace.seconds_are_absolute`` reports
+   ``True``: the primary clock was measured to about ± 25 ppm against a
+   reference transferred from the host's NTP-disciplined clock.
 
-   Ratios, shapes, frequencies relative to each other, and anything comparative
-   are trustworthy. Absolute magnitudes are not. Each closes with a single
-   measurement — a known DC source and an external frequency reference
-   respectively.
+   The flags are **per trace**, not per device. Each channel carries its own
+   gain, so a channel whose gain has not been established reports ``False`` on
+   its own trace while the other reports ``True``;
+   :attr:`~bitscope.scope.Scope.volts_are_absolute` is the conservative
+   device-level answer over both. See :doc:`calibration`.
 
 Going lower
 -----------

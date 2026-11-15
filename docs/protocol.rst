@@ -4,6 +4,16 @@ The virtual machine
 The dsPIC runs a small accumulator machine driven by ASCII opcodes. Two pieces
 of state matter: a **data register** and an **address pointer**.
 
+.. note::
+
+   BitScope's own Virtual Machine documentation --- the command table, the
+   register table and the mode enumerations --- is archived verbatim in
+   ``reference/bitscope-vm-docs/``, taken before the vendor's remaining web
+   presence could follow the rest of it offline. It is the primary reference
+   for anything on this page. Note that it carries its own licence,
+   **CC BY-NC-ND 4.0**, rather than this project's MIT; see
+   ``THIRD_PARTY_NOTICES.md``.
+
 Opcodes
 -------
 

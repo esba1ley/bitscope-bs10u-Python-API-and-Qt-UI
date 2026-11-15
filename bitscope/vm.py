@@ -127,6 +127,12 @@ class VirtualMachine:
     def __init__(self, transport: Transport):
         self._transport = transport
         self._batch: dict[str, float] | None = None
+        #: Analog channel count used by the most recent capture on this device,
+        #: or None if none has run. Read and written by
+        #: :func:`bitscope.capture.capture`, which needs it to detect entry
+        #: into dual-channel mode -- see that function's notes on the
+        #: interleave quirk. Device state, so it lives with the device session.
+        self.last_analog_channels: int | None = None
 
     # -- lifecycle ---------------------------------------------------------
 

@@ -10,10 +10,16 @@ import numpy as np
 import pytest
 
 from bitscope.capture import TraceStatus
-from bitscope.scope import NoDeviceError, Scope, Trace, TraceSet
+from bitscope.scope import NoDeviceError, Scope, Trace, TraceSet, time_axis
 
 
-def make_trace(channel="A", volts=None, window=(-1.0, 4.5), cause=TraceStatus.Done):
+def make_trace(
+    channel="A",
+    volts=None,
+    window=(-1.0, 4.5),
+    cause=TraceStatus.Done,
+    pre_trigger_sample_rate_hz=None,
+):
     """Build a Trace without touching hardware."""
     values = np.array([0.0, 1.0, 2.0, 3.0] if volts is None else volts, dtype=float)
     seconds = (np.arange(len(values)) - 1) / 1000.0
@@ -26,6 +32,7 @@ def make_trace(channel="A", volts=None, window=(-1.0, 4.5), cause=TraceStatus.Do
         trigger_index=1,
         cause=cause,
         window_v=window,
+        pre_trigger_sample_rate_hz=pre_trigger_sample_rate_hz,
     )
 
 
@@ -121,7 +128,7 @@ def test_a_virtual_machine_can_be_injected():
     scope = Scope(vm=VirtualMachine(Transport(link)))
     assert scope.port == "<injected>"
     assert scope.revision == "BS001003"
-    assert scope.calibration.is_absolute is False
+    assert scope.calibration.is_absolute is True
     assert link.exhausted
 
 
@@ -136,6 +143,16 @@ def test_an_injected_machine_is_not_reset():
 
 
 def test_the_widest_window_is_the_default_capture_range():
+    """``widest_window_v`` derives from the calibration's full lo_min/hi_max span.
+
+    Its literal equality with the raw converter window predates per-channel
+    correction (D-0022): channel A's gain on this model is ``1.00080``, not
+    ``1.0``, so the converter window and the corrected one now differ by a few
+    millivolts. The corrected expectation, computed the same way the new
+    intersection test does, keeps this test asserting the real property ---
+    that the window spans the full calibrated range --- rather than a stale
+    pre-correction literal.
+    """
     from bitscope.transport import FakeLink, Transport
     from bitscope.vm import VirtualMachine
 
@@ -143,5 +160,405 @@ def test_the_widest_window_is_the_default_capture_range():
     scope = Scope(vm=VirtualMachine(Transport(link)))
     bottom, top = scope.widest_window_v
     cal = scope.calibration
-    assert (bottom, top) == cal.window(cal.lo_min, cal.hi_max)
+    raw_bottom, raw_top = cal.window(cal.lo_min, cal.hi_max)
+    lows = [scope.correction(n).apply([raw_bottom])[0] for n in ("A", "B")]
+    highs = [scope.correction(n).apply([raw_top])[0] for n in ("A", "B")]
+    assert (bottom, top) == (pytest.approx(max(lows)), pytest.approx(min(highs)))
     assert top > bottom
+
+
+# -- trigger level --------------------------------------------------------
+
+
+class _CaptureReachedError(Exception):
+    """Raised by the spy below to end the call once the level is captured."""
+
+
+def _spying_scope(monkeypatch):
+    """Build a Scope whose capture() records its arguments instead of running."""
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    seen: dict = {}
+
+    def spy(_vm, **kwargs):
+        seen.update(kwargs)
+        raise _CaptureReachedError
+
+    monkeypatch.setattr("bitscope.scope.capture", spy)
+    return scope, seen
+
+
+@pytest.mark.parametrize("asked", [0.5, 1.6, 2.2, 3.0])
+def test_the_trigger_level_is_referred_to_the_converter_not_the_window(monkeypatch, asked):
+    """The comparator takes a fraction of the converter's *full* range.
+
+    It was normalised against the requested capture window instead. Measured on
+    the bench with a 0--3.3 V triangle inside a (-1, 4.5) window: asking for
+    1.60 V triggered at 1.13 V, asking for 2.20 V triggered at 3.13 V, and any
+    level outside roughly 1.27--2.25 V never triggered at all --- the capture
+    silently fell back to its timeout. See JOURNAL C-26.
+    """
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A",), volts=(-1.0, 4.5), trigger_level_v=asked)
+    expected = scope.calibration.volts_to_register(scope.correction("A").unapply(asked))
+    assert seen["trigger_level"] == pytest.approx(expected)
+
+
+def test_the_default_trigger_level_sits_mid_window(monkeypatch):
+    """Defaulting to the middle of the window is right; converting it is the fix."""
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A",), volts=(-1.0, 4.5))
+    cal = scope.calibration
+    expected = cal.volts_to_register(scope.correction("A").unapply(1.75))
+    assert seen["trigger_level"] == pytest.approx(expected)
+
+
+def test_the_default_trigger_level_uses_the_achieved_window_on_a_pinning_request(monkeypatch):
+    """A pinned request's default sits at the *achieved* window's midpoint.
+
+    ``settings_for`` documents bottom-pinning as supported, not an error: a
+    requested window the device cannot reach shifts its bottom to the measured
+    clamp. Defaulting from the *requested* window's midpoint instead would not
+    just disagree with the achieved one -- for a request wide enough, it can
+    fall outside the achievable register range entirely and clamp at the
+    floor, which is exactly the silent-timeout failure mode JOURNAL C-26
+    documents (see the comment above ``TriggerLevel`` in ``scope.py``).
+    """
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A",), volts=(-10.0, 5.0))
+    cal = scope.calibration
+    correction = scope.correction("A")
+    converter_lo, converter_hi = cal.settings_for(
+        correction.unapply(-10.0), correction.unapply(5.0)
+    )
+    bottom, top = cal.window(converter_lo, converter_hi)
+    achieved_level = cal.volts_to_register(
+        correction.unapply(sum(correction.apply([bottom, top])) / 2)
+    )
+    assert seen["trigger_level"] == pytest.approx(achieved_level)
+    # The requested window's own midpoint is a different, wrong answer here --
+    # confirms this case actually distinguishes the two resolutions.
+    requested_level = cal.volts_to_register(correction.unapply((-10.0 + 5.0) / 2))
+    assert seen["trigger_level"] != pytest.approx(requested_level)
+
+
+@pytest.mark.parametrize("asked", [-40.0, 40.0])
+def test_an_unreachable_trigger_level_is_clamped_to_the_register_range(monkeypatch, asked):
+    """``TriggerLevel`` is ``U0.16``; a value outside [0, 1) cannot be encoded."""
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A",), volts=(-1.0, 4.5), trigger_level_v=asked)
+    assert 0.0 <= seen["trigger_level"] <= 1.0
+
+
+# -- time axis ------------------------------------------------------------
+
+
+def test_a_uniform_time_axis_is_evenly_spaced_and_zero_at_the_trigger():
+    t = time_axis(8, trigger_index=3, sample_rate_hz=1000.0)
+    assert t[3] == 0.0
+    assert np.allclose(np.diff(t), 1e-3)
+
+
+def test_a_shot_mode_time_axis_changes_spacing_at_the_trigger():
+    """Pre-trigger samples are not spaced at the reported rate in shot modes.
+
+    Measured on the bench: AnalogShot fills its pre-trigger buffer at a fixed
+    40,002,700 / 8 whatever rate is asked for, and bursts at the asked rate
+    after. A uniform axis put every pre-trigger sample at the wrong time --- a
+    quarter of the record by default. See JOURNAL C-30.
+    """
+    t = time_axis(8, trigger_index=4, sample_rate_hz=1000.0, pre_trigger_sample_rate_hz=500.0)
+    assert t[4] == 0.0
+    assert np.allclose(np.diff(t[:5]), 2e-3)  # pre-trigger: 1/500
+    assert np.allclose(np.diff(t[4:]), 1e-3)  # post-trigger: 1/1000
+    assert t[0] == pytest.approx(-8e-3)  # four samples at 2 ms
+
+
+def test_a_time_axis_without_a_trigger_starts_at_zero():
+    """An untriggered capture has no trigger point to zero on."""
+    t = time_axis(4, trigger_index=None, sample_rate_hz=1000.0)
+    assert t[0] == 0.0
+    assert np.allclose(np.diff(t), 1e-3)
+
+
+def test_a_uniform_trace_spans_its_whole_record():
+    trace = make_trace(volts=[0.0, 1.0, 2.0, 3.0])
+    volts, rate = trace.uniform_span()
+    assert len(volts) == 4
+    assert rate == trace.sample_rate_hz
+
+
+def test_a_split_trace_spans_only_the_post_trigger_part():
+    """Frequency-domain analysis needs uniformly spaced samples.
+
+    The post-trigger portion is uniform on its own, so it is what a spectrum,
+    a waterfall or a frequency readout must be computed from.
+    """
+    trace = make_trace(volts=[0.0, 1.0, 2.0, 3.0], pre_trigger_sample_rate_hz=500.0)
+    volts, rate = trace.uniform_span()
+    assert list(volts) == [1.0, 2.0, 3.0]  # make_trace puts the trigger at index 1
+    assert rate == trace.sample_rate_hz
+
+
+# -- per-channel correction -------------------------------------------------
+
+
+def test_a_scope_exposes_a_correction_per_channel():
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    assert scope.correction("A").gain == pytest.approx(1.00080)
+    assert scope.correction("B").gain == pytest.approx(1.0)
+    assert scope.correction("a").gain == scope.correction("A").gain
+
+
+def test_one_uncalibrated_channel_does_not_speak_for_the_other():
+    """Each channel's ``is_absolute`` is independent, not shared by the device.
+
+    A device-level flag would have let one uncalibrated channel mark the other
+    untraceable, or worse, let a calibrated one vouch for it. This only checks
+    ``correction()`` and the device-level ``volts_are_absolute`` property; see
+    ``test_a_dual_capture_applies_each_channels_correction_independently`` for
+    the same guarantee carried through an actual capture.
+    """
+    from bitscope.calibrate import ChannelCorrection
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    scope._corrections["B"] = ChannelCorrection()  # as an unknown model would be
+    assert scope.correction("A").is_absolute is True
+    assert scope.correction("B").is_absolute is False
+    assert scope.volts_are_absolute is False
+
+
+def test_an_unknown_channel_names_what_exists():
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    with pytest.raises(KeyError, match="'C'"):
+        scope.correction("C")
+
+
+def _plain_scope():
+    """Build a Scope over a fake link, with no capture monkeypatching."""
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    return Scope(vm=VirtualMachine(Transport(link)))
+
+
+@pytest.mark.parametrize("kwargs", [{"channels": ("C",)}, {"channels": ("A",), "trigger": "C"}])
+def test_a_channel_this_device_lacks_names_what_it_has(kwargs):
+    """Pins the error type, which per-channel correction moved (D-0022).
+
+    ``capture()`` used to reach :mod:`bitscope.capture` and be told
+    ``ValueError("channels must be from 'A', 'B'")``. The window and trigger
+    now go through each channel's correction first, so that check is no longer
+    what a bad name meets. The deliberate answer is **KeyError** at this layer:
+    ``Scope.correction`` and ``TraceSet.__getitem__`` already raise it for a
+    channel that is not there, and a channel name indexes a per-channel
+    mapping. ValueError stays for a channel that exists but is used wrongly ---
+    see the two tests below.
+    """
+    with pytest.raises(KeyError, match=r"no channel 'C'.*\['A', 'B'\]"):
+        _plain_scope().capture(**kwargs)
+
+
+def test_a_trigger_on_an_uncaptured_channel_still_explains_itself():
+    """'B' exists, so it is a misuse rather than a missing channel: ValueError."""
+    with pytest.raises(ValueError, match="not among captured channels"):
+        _plain_scope().capture(channels=("A",), trigger="B")
+
+
+def test_capturing_no_channels_says_so():
+    """The GUI relies on this: ChannelPanel refuses to turn the last channel off.
+
+    Taking the window union over no channels otherwise fails inside ``min()``,
+    which names neither the argument nor the caller's mistake.
+    """
+    with pytest.raises(ValueError, match="at least one channel"):
+        _plain_scope().capture(channels=())
+
+
+def _scope_with_fabricated_capture(monkeypatch, counts=(0, 64, 128, 255)):
+    """Build a Scope whose ``capture()`` runs the real conversion path.
+
+    Unlike ``_spying_scope``, the injected ``capture`` returns a fabricated
+    :class:`~bitscope.capture.CaptureSet` instead of raising, so
+    ``Scope.capture()`` runs its per-channel conversion loop for real against
+    known counts -- without needing a full register/dump exchange over a
+    :class:`~bitscope.transport.FakeLink` to produce one.
+
+    Parameters
+    ----------
+    monkeypatch : pytest fixture
+    counts : sequence of int
+        Raw counts every requested channel reports, identically -- so any
+        difference between two channels' resulting volts is attributable only
+        to their corrections, not to their input.
+    """
+    from bitscope.capture import CAPTURE_MODES, Capture, CapturePlan, CaptureSet
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+
+    mode = CAPTURE_MODES[2]  # Analog: one byte per sample, so full_scale == 255
+    plan = CapturePlan(
+        mode=mode,
+        clock_ticks=100,
+        clock_scale=1,
+        nsamples=len(counts),
+        trace_intro=1,
+        trace_outro=len(counts) - 2,
+        trigger_intro=0,
+        trigger_outro=0,
+    )
+
+    def fake_capture(_vm, channels=("A",), **_kwargs):
+        traces = {
+            name.upper(): Capture(
+                samples=list(counts),
+                cause=TraceStatus.Done,
+                plan=plan,
+                sample_width=1,
+                trigger_index=1,
+                sample_rate_sa_per_s=1000.0,
+            )
+            for name in channels
+        }
+        return CaptureSet(traces=traces, cause=TraceStatus.Done, plan=plan)
+
+    monkeypatch.setattr("bitscope.scope.capture", fake_capture)
+    return scope
+
+
+def test_a_dual_capture_applies_each_channels_correction_independently(monkeypatch):
+    """Per-channel ``is_absolute`` and per-channel gain both reach the ``Trace``.
+
+    A single device-level flag, or converting only through the shared
+    converter calibration, would have hidden one or the other.
+    """
+    from bitscope.calibrate import ChannelCorrection
+
+    scope = _scope_with_fabricated_capture(monkeypatch)
+    scope._corrections["A"] = ChannelCorrection(gain=2.0, offset_v=0.0, is_absolute=True)
+    scope._corrections["B"] = ChannelCorrection(gain=1.0, offset_v=0.0, is_absolute=False)
+
+    traces = scope.capture(channels=("A", "B"))
+
+    assert traces["A"].volts_are_absolute is True
+    assert traces["B"].volts_are_absolute is False
+    # Identical counts through the same converter window; only the channel's
+    # own gain differs, which is what pins correction.apply(cal.counts_to_volts(...)).
+    assert np.allclose(traces["A"].volts, 2.0 * traces["B"].volts)
+
+
+def test_a_dual_capture_reports_each_channels_window_in_its_own_volts(monkeypatch):
+    """``Trace.window_v`` is that channel's own input volts, not the shared window.
+
+    Reverting to ``window_v=(bottom, top)`` -- the raw converter-volts window --
+    would leave every other test in this suite green, since none of them reads
+    ``window_v`` off a real capture. Two channels with clearly different gains,
+    rather than the real model's 0.08 %, make a regression to the shared window
+    unmissable.
+    """
+    from bitscope.calibrate import ChannelCorrection
+
+    scope = _scope_with_fabricated_capture(monkeypatch)
+    scope._corrections["A"] = ChannelCorrection(gain=2.0, offset_v=0.0, is_absolute=True)
+    scope._corrections["B"] = ChannelCorrection(gain=1.0, offset_v=0.0, is_absolute=False)
+
+    traces = scope.capture(channels=("A", "B"), volts=(-1.0, 4.5))
+
+    bottom, top = traces["B"].window_v  # gain 1.0, offset 0.0: passes through unchanged
+    assert traces["A"].window_v == pytest.approx((2.0 * bottom, 2.0 * top))
+    assert traces["A"].window_v != pytest.approx(traces["B"].window_v)
+
+
+def test_the_trigger_level_is_corrected_for_the_triggering_channel(monkeypatch):
+    """The comparator taps the signal after the channel's front end.
+
+    A level named in input volts must travel back through that channel's
+    correction before it becomes a converter register value.
+    """
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A", "B"), volts=(-1.0, 4.5), trigger="B", trigger_level_v=1.60)
+    expected = scope.calibration.volts_to_register(scope.correction("B").unapply(1.60))
+    assert seen["trigger_level"] == pytest.approx(expected)
+
+
+def test_the_trigger_level_defaults_to_the_first_captured_channel(monkeypatch):
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A",), volts=(-1.0, 4.5), trigger_level_v=1.60)
+    expected = scope.calibration.volts_to_register(scope.correction("A").unapply(1.60))
+    assert seen["trigger_level"] == pytest.approx(expected)
+
+
+# -- window selection -------------------------------------------------------
+
+
+def test_the_window_covers_every_captured_channel(monkeypatch):
+    """The window must cover every channel being captured.
+
+    ``volts=`` is in input volts; ConverterLo/Hi are in converter volts, and
+    the channels map between them differently. Selecting for one channel could
+    clip the other, so the window is the union over those captured.
+    """
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("A", "B"), volts=(-1.0, 4.5))
+    cal = scope.calibration
+    lows = [scope.correction(n).unapply(-1.0) for n in ("A", "B")]
+    highs = [scope.correction(n).unapply(4.5) for n in ("A", "B")]
+    expected_lo, expected_hi = cal.settings_for(min(lows), max(highs))
+    assert seen["converter_lo"] == pytest.approx(expected_lo)
+    assert seen["converter_hi"] == pytest.approx(expected_hi)
+
+
+def test_a_single_channel_window_uses_only_that_channel(monkeypatch):
+    scope, seen = _spying_scope(monkeypatch)
+    with pytest.raises(_CaptureReachedError):
+        scope.capture(channels=("B",), volts=(-1.0, 4.5))
+    cal = scope.calibration
+    expected_lo, expected_hi = cal.settings_for(
+        scope.correction("B").unapply(-1.0), scope.correction("B").unapply(4.5)
+    )
+    assert seen["converter_lo"] == pytest.approx(expected_lo)
+    assert seen["converter_hi"] == pytest.approx(expected_hi)
+
+
+def test_the_widest_window_is_selectable_on_every_channel():
+    """The offered window must be selectable on every channel.
+
+    Each channel maps the converter window to slightly different input volts,
+    so the bound has to be achievable on all of them: the intersection, being
+    the highest bottom and the lowest top.
+    """
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    link = FakeLink([(b"?", [b"?\rBS001003\r"])])
+    scope = Scope(vm=VirtualMachine(Transport(link)))
+    cal = scope.calibration
+    bottom, top = cal.window(cal.lo_min, cal.hi_max)
+    lows = [scope.correction(n).apply([bottom])[0] for n in ("A", "B")]
+    highs = [scope.correction(n).apply([top])[0] for n in ("A", "B")]
+    assert scope.widest_window_v == (pytest.approx(max(lows)), pytest.approx(min(highs)))

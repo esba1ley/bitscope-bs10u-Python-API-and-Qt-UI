@@ -28,7 +28,13 @@ class Provenance(Enum):
     """How a constant's value was established."""
 
     MEASURED = "measured"
-    """Read directly off this unit's registers."""
+    """Established by direct measurement on this unit.
+
+    Usually a register read. Also covers a quantity measured against an
+    external reference, which is the only way to reach anything no register
+    reports --- the primary clock rate, for instance. The note says which, and
+    carries the uncertainty where an external reference was involved.
+    """
 
     DERIVED = "derived"
     """Computed or inferred from measured values. The inference is in the note."""
@@ -182,50 +188,99 @@ def _bs001003() -> DeviceModel:
             "pll_prescale_n": Constant(3, measured, f"PrimaryClockN, {power_on}"),
             "pll_multiplier_m": Constant(40, measured, f"PrimaryClockM, {power_on}"),
             "primary_clock_rate_hz": Constant(
-                40e6,
-                inherited,
-                "upstream's BS05 figure. The PLL prescale and multiplier are measured, "
-                "but the oscillator input frequency is not, so this cannot yet be "
-                "derived. Verify against a known-frequency signal in Phase 3",
-            ),
-            "zero_volt_counts": Constant(
-                22490,
+                40_002_700,
                 measured,
-                "channel A tied to the adjacent ground pin reads 22496.7 +/- 3.3 counts "
-                "with the generator off and 22496.5 +/- 2.9 with it running; channel B's "
-                "sine minimum independently lands at 22464. Two routes to 0 V agreeing "
-                "within 20 counts of 65535. At the power-on converter window",
+                "measured 2026-09-20 against a 10 kHz square wave from an Arduino "
+                "crystal, itself transferred from the host's NTP-disciplined clock. "
+                "+67 ppm from the 40 MHz inherited from upstream, which it confirms "
+                "rather than overturns; combined uncertainty ~25 ppm (+/- 1000 Hz), "
+                "dominated by the reference crystal's thermal drift. Rounded to the "
+                "hundred: the measurement does not support more figures. See "
+                "ARCHITECTURE.md, 'Primary clock'",
+            ),
+            "channel_a_gain": Constant(
+                1.00080,
+                measured,
+                "channel A's gain relative to the shared converter scale, by "
+                "substitution 2026-09-20: the same 3.3 V regulator on each "
+                "channel in turn, 40 s apart against a rail drifting ~0.25 mV "
+                "in that span. Inherits the ~2% of converter_scale_v's "
+                "reference. See ARCHITECTURE, 'Absolute voltage scale'",
+            ),
+            "channel_b_gain": Constant(
+                1.0,
+                derived,
+                "1.0 **by construction, not by measurement**: the regulator "
+                "anchor was taken on channel B, so the shared converter scale "
+                "is already B's and its correction is definitionally identity. "
+                "A bench pass measuring both channels against one reference "
+                "would give both a non-trivial gain and privilege neither",
+            ),
+            "channel_a_zero_counts": Constant(
+                22496,
+                measured,
+                "channel A tied to its adjacent ground pin",
+            ),
+            "channel_b_zero_counts": Constant(
+                22464,
+                derived,
+                "inferred from a sine minimum, **not** a grounded input. "
+                "Re-measure in the next bench pass",
+            ),
+            "channel_a_offset_v": Constant(
+                -0.0049,
+                derived,
+                "from channel_a_zero_counts: a grounded channel A read "
+                "+0.0049 V, so the correction removes it. Taken at a different "
+                "moment and calibration state from the gains, against a "
+                "reference that drifts 0.35% over half an hour (JOURNAL C-29)",
+            ),
+            "channel_b_offset_v": Constant(
+                0.0063,
+                derived,
+                "from channel_b_zero_counts: a grounded channel B read "
+                "-0.0063 V. Same caveat as channel_a_offset_v",
             ),
             "counts_per_volt": Constant(
-                4538.2,
-                Provenance.PROVISIONAL,
-                "from a 14976-count span for a generator swing *assumed* to be exactly "
-                "0-3.3 V. The generator's actual output amplitude is not calibrated, so "
-                "the zero above is solid but this scale is not. Needs a known DC source",
+                4533.1,
+                measured,
+                "a reciprocal, so it scales as 1/k where the volts-valued constants "
+                "scale as k -- multiplying it would double the error rather than "
+                "correct it. Same reference and uncertainty as converter_scale_v",
             ),
             "converter_window_v": Constant(
-                (-4.95, 9.49),
-                Provenance.PROVISIONAL,
-                "follows from zero_volt_counts and counts_per_volt, so it inherits the "
-                "assumed generator amplitude. Suggestive: a BS05 reports a 9.20 V top "
-                "range, which this would match exactly if the generator actually swings "
-                "3.20 V rather than 3.30 V. Do not rely on either figure yet",
+                (-4.9556, 9.5007),
+                measured,
+                "derived from the retired zero_volt_counts (22490) and "
+                "counts_per_volt, and **not recomputed** when that constant was "
+                "split per channel on 2026-09-21 -- the per-channel zeros, 22496 "
+                "and 22464, bracket it. Nothing reads this at runtime; it is "
+                "informational. Same reference and uncertainty as "
+                "converter_scale_v",
             ),
             "converter_scale_v": Constant(
-                18.490,
-                Provenance.PROVISIONAL,
-                "volts per unit of ConverterLo/ConverterHi. Both registers were swept "
-                "and found to share this slope within 0.39%, with cross-coupling below "
-                "0.2%. The *structure* needs no voltage reference; this absolute value "
-                "is referred to an assumed 3.3 V generator amplitude. Upstream's BS05 "
-                "figure is 18.333, a 0.9% difference well inside that uncertainty",
+                18.5108,
+                measured,
+                "volts per unit of ConverterLo/ConverterHi, and the anchor every other "
+                "voltage constant is referred to. Both registers were swept and found "
+                "to share this slope within 0.39% with cross-coupling below 0.2%; that "
+                "*structure* needed no voltage reference. Referred 2026-09-20 to an "
+                "Arduino's 3.3 V regulator rail, replacing the AWG amplitude previously "
+                "assumed -- which was circular, the generator being the thing measured. "
+                "**Uncertainty ~2%**, entirely the rail's own tolerance: a nominal LDO "
+                "output is not a calibrated source. The correction came to +0.11%, so "
+                "the assumed value was already well inside that; this anchors the scale "
+                "externally rather than sharpening it. A meter would replace the 2% with "
+                "the meter's accuracy. Measured at a window clear of the converter knee, "
+                "never the widest -- see converter_lo_min. The four decimals carry the "
+                "fit's internal consistency, not an accuracy claim",
             ),
             "converter_offset_v": Constant(
-                -7.610,
-                Provenance.PROVISIONAL,
+                -7.6186,
+                measured,
                 "volts at a converter register value of zero; the two registers agree "
-                "within 0.26%. Upstream's BS05 figure is -7.517, a 1.2% difference. "
-                "Inherits the assumed generator amplitude",
+                "within 0.26%. Moves with converter_scale_v or the window mapping stops "
+                "agreeing with itself. Same reference and uncertainty",
             ),
             "converter_lo_min": Constant(
                 0.1292,
@@ -245,10 +300,10 @@ def _bs001003() -> DeviceModel:
                 "the highest tried, not a demonstrated limit",
             ),
             "converter_bottom_limit_v": Constant(
-                -5.22,
-                Provenance.PROVISIONAL,
-                "window bottom once ConverterLo is clamped. Inherits the assumed "
-                "generator amplitude",
+                -5.2259,
+                measured,
+                "window bottom once ConverterLo is clamped. Same reference and "
+                "uncertainty as converter_scale_v",
             ),
             "converter_lo_power_on": Constant(
                 0.07575988769531250, measured, f"ConverterLo, {power_on}"

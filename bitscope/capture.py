@@ -146,6 +146,11 @@ class CaptureMode:
         Whether logic channels are captured.
     buffer_mode : BufferMode
         Value written to ``BufferMode``.
+    pre_trigger_clock_ticks : int or None
+        Ticks the device actually uses *before* the trigger, when that differs
+        from the programmed value. ``None`` means the whole record is sampled
+        uniformly, which is true of every mode except the shot modes. See
+        :meth:`CapturePlan.pre_trigger_sample_period_s`.
     """
 
     trace_mode: TraceMode
@@ -156,6 +161,7 @@ class CaptureMode:
     sample_width: int
     logic_channels: bool
     buffer_mode: BufferMode
+    pre_trigger_clock_ticks: int | None = None
 
 
 #: Capture modes in preference order. Analog-only entries are listed; logic and
@@ -168,8 +174,28 @@ CAPTURE_MODES: tuple[CaptureMode, ...] = (
     CaptureMode(TraceMode.AnalogChop, 13, 40, 16383, 2, 1, False, BufferMode.Chop),
     CaptureMode(TraceMode.AnalogFast, 8, 14, 1, 1, 1, False, BufferMode.Single),
     CaptureMode(TraceMode.AnalogFastChop, 8, 40, 1, 2, 1, False, BufferMode.Chop),
-    CaptureMode(TraceMode.AnalogShot, 2, 5, 1, 1, 1, False, BufferMode.Single),
-    CaptureMode(TraceMode.AnalogShotChop, 4, 5, 1, 2, 1, False, BufferMode.Chop),
+    CaptureMode(
+        TraceMode.AnalogShot,
+        2,
+        5,
+        1,
+        1,
+        1,
+        False,
+        BufferMode.Single,
+        pre_trigger_clock_ticks=8,
+    ),
+    CaptureMode(
+        TraceMode.AnalogShotChop,
+        4,
+        5,
+        1,
+        2,
+        1,
+        False,
+        BufferMode.Chop,
+        pre_trigger_clock_ticks=8,
+    ),
 )
 
 
@@ -205,6 +231,41 @@ class CapturePlan:
     trigger_intro: int
     trigger_outro: int
 
+    @property
+    def trigger_sample(self) -> int:
+        """Index, within the captured record, of the edge that caused the trigger.
+
+        **Not** ``trace_intro``. The record tiles as ``trace_intro``, the edge
+        filter ``trigger_intro``, the filter ``trigger_outro``, then
+        ``trace_outro``; the device declares its trigger only once the edge
+        filter has run, so the edge itself sits at
+        ``trace_intro + trigger_intro``. :func:`plan_capture` shortens
+        ``trace_intro`` by exactly ``trigger_intro`` so that the edge lands at
+        the position the caller asked for, which means ``trace_intro`` on its
+        own is always early by the filter length.
+
+        Reporting ``trace_intro`` as the trigger index put every trace's
+        ``t = 0`` eight samples before the edge. See JOURNAL C-24.
+        """
+        return self.trace_intro + self.trigger_intro
+
+    def pre_trigger_sample_period_s(self, primary_clock_rate_hz: float) -> float | None:
+        """Seconds per sample *before* the trigger, or ``None`` if it matches.
+
+        Shot modes fill the circular pre-trigger buffer at a fixed rate the
+        device can sustain --- measured as ``primary_clock / 8`` for every
+        AnalogShot tick value from 2 to 5 --- and only burst at the requested
+        rate once triggered. Every other mode samples the whole record
+        uniformly and returns ``None`` here.
+
+        Like :meth:`sample_period_s` this is the device-level period; the
+        caller multiplies by the channel count for chopped captures.
+        """
+        ticks = self.mode.pre_trigger_clock_ticks
+        if ticks is None:
+            return None
+        return ticks / primary_clock_rate_hz
+
     def sample_period_s(self, primary_clock_rate_hz: float) -> float:
         """Seconds per sample, given a primary clock rate.
 
@@ -229,6 +290,9 @@ class Capture:
     sample_width : int
         Bytes per raw sample, 1 or 2.
     trigger_index : int or None
+        Index of the triggering edge, or ``None`` if the capture timed out.
+        See :attr:`CapturePlan.trigger_sample` --- it is deliberately not
+        ``trace_intro``.
         Index of the trigger point, or ``None`` if the trace did not trigger.
     clock_ticks, clock_scale : int
         Exact device timebase settings, repeated here for convenience.
@@ -237,6 +301,11 @@ class Capture:
         established for this model.
     sample_rate_is_verified : bool
         False while ``primary_clock_rate_hz`` remains inherited-unverified.
+    pre_trigger_sample_rate_sa_per_s : float or None
+        Rate the samples *before* the trigger were acquired at, when it differs
+        from :attr:`sample_rate_sa_per_s`. ``None`` means the record is
+        uniformly sampled. Only the shot modes set it. See
+        :meth:`CapturePlan.pre_trigger_sample_period_s`.
     """
 
     samples: list[int]
@@ -248,11 +317,22 @@ class Capture:
     clock_scale: int = 0
     sample_rate_sa_per_s: float | None = None
     sample_rate_is_verified: bool = False
+    pre_trigger_sample_rate_sa_per_s: float | None = None
     notes: list[str] = field(default_factory=list)
 
     def __len__(self) -> int:
         """Return the number of samples captured."""
         return len(self.samples)
+
+    @property
+    def uniformly_sampled(self) -> bool:
+        """Whether one sample rate describes the whole record.
+
+        False for shot-mode captures, whose pre-trigger region is acquired at a
+        fixed rate regardless of the one requested. Anything assuming uniform
+        spacing --- an FFT above all --- must use only part of such a record.
+        """
+        return self.pre_trigger_sample_rate_sa_per_s is None
 
     @property
     def full_scale(self) -> int:
@@ -436,7 +516,82 @@ def capture(
     awg_running: bool = False,
     analog_filter: bool = True,
 ) -> CaptureSet:
-    """Run one triggered capture on channel A and return raw counts.
+    """Run one triggered capture and return raw counts.
+
+    Parameters are those of the internal ``_capture_once``, which this forwards
+    to; the two signatures are kept identical deliberately, so introspection and
+    editor completion see the real arguments rather than a ``**kwargs`` screen.
+
+    Returns
+    -------
+    CaptureSet
+        Raw counts per channel, plus the configuration that produced them.
+
+    Notes
+    -----
+    **The dual-channel interleave quirk.** With both analog channels enabled
+    the samples interleave in a shared buffer, and the *first* such capture
+    after a single-channel one lands on the wrong interleave phase about a
+    quarter of the time --- returning each channel's samples under the other's
+    name. Measured on a BS10U, 2026-09-13: 8 of 30 first captures transposed,
+    0 of 30 second captures, and never the second in a run whose first was
+    wrong. Re-dumping the same trace one sample later recovers the correct
+    assignment exactly, so it is a phase error and not an index error.
+
+    Nothing the host reads predicts the phase, and no reset settles it: ``!``,
+    ``K``, ``U`` and rewriting the dump registers all leave the rate unchanged.
+    What does settle it is performing the capture itself, so this function
+    **discards one capture** when entering dual-channel mode and returns the
+    next. The cost is one extra capture --- about 105 ms --- paid only on the
+    transition, never on a run of dual captures.
+
+    The reverse transition is unaffected: a single-channel capture following a
+    dual one was correct in 30 of 30 trials on each channel.
+
+    See ``.claude/JOURNAL.md`` C-13 for how this was found.
+    """
+    settings = {
+        "period_s": period_s,
+        "nsamples": nsamples,
+        "trigger": trigger,
+        "trigger_level": trigger_level,
+        "trigger_falling": trigger_falling,
+        "trigger_position": trigger_position,
+        "timeout_s": timeout_s,
+        "converter_lo": converter_lo,
+        "converter_hi": converter_hi,
+        "awg_running": awg_running,
+        "analog_filter": analog_filter,
+    }
+    requested = [c.upper() for c in channels]
+    if len(requested) == 2 and vm.last_analog_channels != 2:
+        # Settle the interleave phase, then take the capture that counts.
+        _capture_once(vm, channels=channels, **settings)
+        vm.last_analog_channels = 2
+    result = _capture_once(vm, channels=channels, **settings)
+    vm.last_analog_channels = len(requested)
+    return result
+
+
+def _capture_once(
+    vm: VirtualMachine,
+    channels: Sequence[str] = ("A",),
+    period_s: float = 1e-3,
+    nsamples: int = 1000,
+    trigger: str | None = None,
+    trigger_level: float = 0.5,
+    trigger_falling: bool = False,
+    trigger_position: float = 0.25,
+    timeout_s: float | None = None,
+    converter_lo: float | None = None,
+    converter_hi: float | None = None,
+    awg_running: bool = False,
+    analog_filter: bool = True,
+) -> CaptureSet:
+    """Run exactly one triggered capture and return raw counts.
+
+    Internal. Use :func:`capture`, which additionally works around the
+    dual-channel interleave quirk described there.
 
     Parameters
     ----------
@@ -591,8 +746,20 @@ def capture(
     # With two channels the buffer is shared, so each gets half the samples and
     # half the effective rate. DumpChan indexes the *enabled* set, not the
     # physical channel, so capturing B alone still dumps from channel 0.
+    #
+    # The first dual-channel capture after a single-channel one lands on the
+    # wrong interleave phase about a quarter of the time, transposing the two
+    # channels. The alignment above is not at fault and no reset settles it;
+    # capture() discards one capture on entry to dual-channel mode instead.
+    # See capture()'s notes and JOURNAL C-13.
     per_channel = plan.nsamples // len(requested)
     sample_period = plan.sample_period_s(clock_rate) * len(requested) if clock_rate else None
+
+    # Shot modes fill the pre-trigger buffer at a fixed rate whatever is asked
+    # for, so a single rate does not describe the record. See
+    # CapturePlan.pre_trigger_sample_period_s and JOURNAL C-30.
+    pre_period = plan.pre_trigger_sample_period_s(clock_rate) if clock_rate else None
+    pre_trigger_rate = 1.0 / (pre_period * len(requested)) if pre_period else None
 
     traces: dict[str, Capture] = {}
     for dump_channel, name in enumerate(requested):
@@ -617,12 +784,13 @@ def capture(
             plan=plan,
             sample_width=plan.mode.sample_width,
             trigger_index=(
-                plan.trace_intro // len(requested) if cause is TraceStatus.Done else None
+                plan.trigger_sample // len(requested) if cause is TraceStatus.Done else None
             ),
             clock_ticks=plan.clock_ticks,
             clock_scale=plan.clock_scale,
             sample_rate_sa_per_s=1.0 / sample_period if sample_period else None,
             sample_rate_is_verified=verified,
+            pre_trigger_sample_rate_sa_per_s=pre_trigger_rate,
             notes=list(notes),
         )
 
