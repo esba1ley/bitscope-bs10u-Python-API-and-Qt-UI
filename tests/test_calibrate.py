@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from bitscope.calibrate import (
     calibration_for,
     corrections_for,
 )
-from bitscope.models import identify
+from bitscope.models import DeviceModel, Provenance, identify
 from bitscope.units import load_units, resolve_model
 
 # Unit 1's calibration, resolved from the bench file by explicit path (the same
@@ -235,3 +236,31 @@ def test_an_unknown_model_gets_identity_corrections():
     assert corrections["A"].gain == 1.0
     assert corrections["A"].offset_v == 0.0
     assert corrections["A"].is_absolute is False
+
+
+def _model_with(**overrides):
+    """Return the BS001003 model with the named constants' provenance replaced."""
+    base = identify("BS001003")
+    constants = dict(base.constants)
+    for name, provenance in overrides.items():
+        constants[name] = replace(constants[name], provenance=Provenance[provenance])
+    return DeviceModel(base.revision, base.name, constants)
+
+
+def test_a_typical_offset_is_not_absolute():
+    """A trusted gain does not vouch for an untrusted (TYPICAL) offset (D-0032)."""
+    model = _model_with(channel_a_gain="MEASURED", channel_a_offset_v="TYPICAL")
+    assert corrections_for(model)["A"].is_absolute is False
+
+
+def test_trusted_gain_and_offset_are_absolute():
+    """Both constants trusted makes the channel absolute (D-0032)."""
+    model = _model_with(channel_b_gain="MEASURED", channel_b_offset_v="MEASURED")
+    assert corrections_for(model)["B"].is_absolute is True
+
+
+def test_unit1_channels_are_absolute(unit1_model):
+    """Unit 1's gains and offsets are both trusted, so both channels read absolute."""
+    corrections = corrections_for(unit1_model)
+    assert corrections["A"].is_absolute is True
+    assert corrections["B"].is_absolute is True

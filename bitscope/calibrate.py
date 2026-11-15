@@ -266,6 +266,12 @@ def corrections_for(model) -> dict[str, ChannelCorrection]:
     A channel with no constants established gets the identity correction and
     ``is_absolute = False``, so an unrecognised BitScope stays usable.
 
+    A channel is absolute only when its gain **and** its offset are both
+    trusted (D-0032). "Absolute" vouches for zero as well as scale: a measured
+    gain with a ``TYPICAL`` offset is not absolute, and neither is a channel
+    whose offset entry is missing. The rule is per channel, so the two channels
+    of one unit may differ.
+
     Parameters
     ----------
     model : bitscope.models.DeviceModel
@@ -280,11 +286,18 @@ def corrections_for(model) -> dict[str, ChannelCorrection]:
         prefix = f"channel_{name.lower()}_"
         gain = model.get(prefix + "gain")
         offset_v = model.get(prefix + "offset_v")
-        entry = model.constants.get(prefix + "gain")
+        gain_entry = model.constants.get(prefix + "gain")
+        offset_entry = model.constants.get(prefix + "offset_v")
+        is_absolute = (
+            gain_entry is not None
+            and offset_entry is not None
+            and gain_entry.trusted
+            and offset_entry.trusted
+        )
         corrections[name] = ChannelCorrection(
             gain=1.0 if gain is None else gain,
             offset_v=0.0 if offset_v is None else offset_v,
-            is_absolute=bool(entry is not None and entry.trusted),
+            is_absolute=is_absolute,
         )
     return corrections
 
