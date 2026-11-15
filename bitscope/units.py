@@ -258,11 +258,13 @@ def _parse(text: str, path: Path) -> Any:
     return _plain(raw, path)
 
 
-def _plain(obj: Any, path: Path) -> Any:
+def _plain(obj: Any, path: Path, keys: tuple[str, ...] = ()) -> Any:
     """Convert ruamel's round-trip types to plain Python, recursively.
 
     Order matters: ruamel's ``ScalarBoolean`` subclasses ``int``, and
-    ``datetime.datetime`` subclasses ``datetime.date``.
+    ``datetime.datetime`` subclasses ``datetime.date``. ``keys`` is the path of
+    mapping keys (and sequence indices) down to ``obj``, so that an error can
+    name the serial and the key.
     """
     if obj is None or type(obj) in (bool, int, float, str):
         return obj
@@ -279,14 +281,30 @@ def _plain(obj: Any, path: Path) -> Any:
     if isinstance(obj, Mapping):
         out = {}
         for k, v in obj.items():
-            key = _plain(k, path)
+            key = _plain(k, path, keys)
             if isinstance(key, (dict, list)):
-                raise UnitsFileError(f"a mapping key must be a scalar, not {key!r}", path)
-            out[key] = _plain(v, path)
+                raise UnitsFileError(
+                    f"a mapping key must be a scalar, not {key!r}", path, *_where(keys)
+                )
+            out[key] = _plain(v, path, (*keys, str(key)))
         return out
     if isinstance(obj, (list, tuple)):
-        return [_plain(v, path) for v in obj]
-    raise UnitsFileError(f"unsupported YAML value {obj!r} ({type(obj).__name__})", path)
+        return [_plain(v, path, (*keys, str(i))) for i, v in enumerate(obj)]
+    raise UnitsFileError(
+        f"unsupported YAML value {obj!r} ({type(obj).__name__})", path, *_where(keys)
+    )
+
+
+def _where(keys: tuple[str, ...]) -> tuple[str | None, str | None]:
+    """Name the serial and the key that a path of mapping keys from the top reaches.
+
+    The key is the path below the serial, ``constants`` omitted, as
+    :func:`_locate` gives it --- for instance ``converter_scale_v.value``.
+    """
+    if len(keys) >= 2 and keys[0] == "units":
+        below = [key for key in keys[2:3] if key != "constants"] + list(keys[3:])
+        return keys[1], ".".join(below) if below else None
+    return None, ".".join(keys) if keys else None
 
 
 def _locate(text: str, line: int) -> tuple[str | None, str | None]:
@@ -491,7 +509,12 @@ def _validate_constant(name: str, spec: Any, path: Path, serial: str) -> Constan
 
 def _finite(x: Any) -> bool:
     """Whether ``x`` is a plain finite ``int`` or ``float`` (never a ``bool``)."""
-    return type(x) in (int, float) and math.isfinite(x)
+    if type(x) not in (int, float):
+        return False
+    try:
+        return math.isfinite(x)
+    except OverflowError:  # an int too large to convert to a float
+        return False
 
 
 def _pair(x: Any) -> tuple[int | float, int | float] | None:

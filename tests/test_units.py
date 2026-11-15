@@ -451,3 +451,80 @@ def _bench_unit1():
 def test_bench_units_carry_evidence():
     resolved = _bench_unit1()
     assert resolved.constants["primary_clock_rate_hz"].evidence.uncertainty == 1000
+
+
+# --- strictness the loader adds (Task 3 review carry-ins) ------------------------
+
+
+@pytest.mark.parametrize("value", ["[9.5, -4.9]", "[1.0, 1.0]"])
+def test_a_window_with_low_not_below_high_is_rejected(tmp_path, value):
+    path = _file_with_constants(
+        tmp_path,
+        f"      converter_window_v:\n        value: {value}\n        provenance: derived\n",
+    )
+    with pytest.raises(UnitsFileError) as err:
+        load_units(path)
+    _assert_names(err, path, SERIAL, "converter_window_v", "low < high")
+
+
+def test_an_unknown_top_level_field_is_rejected(tmp_path):
+    path = _write(tmp_path, "schema: bitscope-units/1\nunits: {}\nowner: bench\n")
+    with pytest.raises(UnitsFileError) as err:
+        load_units(path)
+    _assert_names(err, path, "owner")
+
+
+def test_an_unknown_entry_field_is_rejected(tmp_path):
+    path = _write(
+        tmp_path,
+        f"schema: bitscope-units/1\nunits:\n  {SERIAL}:\n    revision: BS001003\n"
+        "    colour: blue\n",
+    )
+    with pytest.raises(UnitsFileError) as err:
+        load_units(path)
+    _assert_names(err, path, SERIAL, "colour")
+
+
+@pytest.mark.parametrize("date", ['"2026-13-01"', '"20 September 2026"', "20260920"])
+def test_a_malformed_date_is_rejected(tmp_path, date):
+    path = _file_with_constants(
+        tmp_path,
+        "      converter_scale_v:\n        value: 18.5\n        provenance: derived\n"
+        f"        date: {date}\n",
+    )
+    with pytest.raises(UnitsFileError) as err:
+        load_units(path)
+    _assert_names(err, path, SERIAL, "converter_scale_v", "date")
+
+
+def test_an_integer_too_large_for_a_float_is_rejected(tmp_path):
+    huge = "9" * 400
+    path = _file_with_constants(
+        tmp_path,
+        f"      primary_clock_rate_hz:\n        value: {huge}\n        provenance: derived\n",
+    )
+    with pytest.raises(UnitsFileError) as err:
+        load_units(path)
+    _assert_names(err, path, SERIAL, "primary_clock_rate_hz")
+
+
+def test_an_unsupported_yaml_value_names_serial_and_key(tmp_path):
+    path = _file_with_constants(
+        tmp_path,
+        "      converter_scale_v:\n        value: !volts 18.5\n        provenance: derived\n",
+    )
+    with pytest.raises(UnitsFileError) as err:
+        load_units(path)
+    _assert_names(err, path, SERIAL, "converter_scale_v.value")
+    assert (err.value.serial, err.value.key) == (SERIAL, "converter_scale_v.value")
+
+
+def test_a_non_scalar_key_names_serial_and_key(tmp_path):
+    path = _file_with_constants(
+        tmp_path,
+        "      converter_scale_v:\n        ? [a, b]\n        : 1\n",
+    )
+    with pytest.raises(UnitsFileError) as err:
+        load_units(path)
+    _assert_names(err, path, SERIAL, "converter_scale_v")
+    assert (err.value.serial, err.value.key) == (SERIAL, "converter_scale_v")
