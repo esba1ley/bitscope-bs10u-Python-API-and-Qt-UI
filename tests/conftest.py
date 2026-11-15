@@ -9,18 +9,15 @@ from __future__ import annotations
 
 import ast
 import itertools
-import math
 import pathlib
 from typing import TYPE_CHECKING
 
 import pytest
 
 from bitscope.capture import (
-    DumpMode,
-    KitchenSinkA,
-    KitchenSinkB,
-    SpockOption,
     TraceStatus,
+    _configure_registers,
+    _dump_registers,
     plan_capture,
 )
 from bitscope.models import DeviceModel, identify
@@ -183,19 +180,17 @@ def script_capture(
     cause: TraceStatus = TraceStatus.Done,
     timestamp: int = 0,
 ) -> list[tuple[bytes, list[bytes]]]:
-    """Build a :class:`FakeLink` script for one complete capture exchange.
+    r"""Build a :class:`FakeLink` script for one complete capture exchange.
 
-    Replays, register for register, what ``bitscope.capture._capture_once``
-    sends: the configuration batch compiled by
-    :func:`~bitscope.vm.encode_writes` with ``>UD`` folded in, the trace status
-    and buffer address replies, then per channel the dump-register batch with
-    ``>`` and the binary ``A`` dump. Keyword arguments after ``model`` are
-    those of :func:`bitscope.capture.capture`, so a dict of the arguments a
-    ``Scope`` passed to it can be splatted straight in.
-
-    The register sequence is a **copy**, not a call into the code under test:
-    a change to ``_capture_once``'s writes makes a script built here stop
-    matching, which is the point.
+    Replays what ``bitscope.capture._capture_once`` sends: the configuration
+    batch with ``>UD`` folded in, the trace status and buffer address replies,
+    then per channel the dump-register batch with ``>`` and the binary ``A``
+    dump. The register values come from the same ``_configure_registers`` and
+    ``_dump_registers`` the driver calls, compiled by
+    :func:`~bitscope.vm.encode_writes`; this builder owns only the command
+    sequence and the replies. Keyword arguments after ``model`` are those of
+    :func:`bitscope.capture.capture`, so a dict of the arguments a ``Scope``
+    passed to it can be splatted straight in.
 
     Parameters
     ----------
@@ -222,9 +217,15 @@ def script_capture(
 
     Notes
     -----
+    The reply framing --- ``<status>\r<timestamp>\r<address>\r`` after the
+    ``>UD`` echo, with no leading empty field --- is derived from what
+    ``VirtualMachine.trace_status`` and ``read_reply_int`` parse, **not** from a
+    recorded hardware transcript. It proves the driver consistent with itself,
+    not with the device.
+
     A dual-channel capture entered from a single-channel one is taken twice
-    (JOURNAL C-13); script that by appending a second exchange built with
-    ``revision=None``.
+    (JOURNAL C-13). Appending a second exchange built with ``revision=None``
+    should script that, but the recipe is **untested**.
     """
     if cause is TraceStatus.Wait:
         raise ValueError("the final status of a trace cannot be Wait")
@@ -239,62 +240,24 @@ def script_capture(
         analog_channels=len(requested),
         trigger_position=trigger_position,
     )
-    if converter_lo is None:
-        converter_lo = model.get("converter_lo_power_on", 0.0757598876953125)
-    if converter_hi is None:
-        converter_hi = model.get("converter_hi_power_on", 0.924224853515625)
-    if trigger_channel == "A":
-        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceA
-        trigger_logic = 0x80
-        kitchen_a = KitchenSinkA.ChannelAComparatorEnable
-    else:
-        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceB
-        trigger_logic = 0x40
-        kitchen_a = KitchenSinkA.ChannelBComparatorEnable
-    if trigger_falling:
-        spock |= SpockOption.TriggerInvert
-    kitchen_b = KitchenSinkB.AnalogFilterEnable if analog_filter else 0
-    if awg_running:
-        kitchen_b |= KitchenSinkB.WaveformGeneratorEnable
-    timeout_ticks = 0
-    if timeout_s is not None:
-        clock_rate = model.get("primary_clock_rate_hz")
-        tail_samples = plan.trigger_intro + plan.trigger_outro + plan.trace_outro + 2
-        tail_s = tail_samples * plan.clock_ticks * plan.clock_scale / clock_rate
-        timeout_ticks = math.ceil((tail_s + timeout_s) / (256 / clock_rate))
+    registers = _configure_registers(
+        model,
+        plan,
+        requested=requested,
+        trigger_channel=trigger_channel,
+        trigger_level=trigger_level,
+        trigger_falling=trigger_falling,
+        timeout_s=timeout_s,
+        converter_lo=converter_lo,
+        converter_hi=converter_hi,
+        awg_running=awg_running,
+        analog_filter=analog_filter,
+    )
 
     script: list[tuple[bytes, list[bytes]]] = []
     if revision is not None:
         script.append((b"?", [b"?\r" + revision.encode("ascii") + b"\r"]))
-    configure = (
-        encode_writes(
-            {
-                "TraceMode": plan.mode.trace_mode,
-                "BufferMode": plan.mode.buffer_mode,
-                "SampleAddress": 0,
-                "ClockTicks": plan.clock_ticks,
-                "ClockScale": plan.clock_scale,
-                "TriggerLevel": trigger_level,
-                "TriggerLogic": trigger_logic,
-                "TriggerMask": 0xFF ^ trigger_logic,
-                "TraceIntro": plan.trace_intro,
-                "TraceOutro": plan.trace_outro,
-                "TraceDelay": 0,
-                "Timeout": timeout_ticks,
-                "TriggerIntro": plan.trigger_intro // 2,
-                "TriggerOutro": plan.trigger_outro // 2,
-                "Prelude": 0,
-                "SpockOption": spock,
-                "ConverterLo": converter_lo,
-                "ConverterHi": converter_hi,
-                "KitchenSinkA": kitchen_a,
-                "KitchenSinkB": kitchen_b,
-                "AnalogEnable": sum(1 << (ord(c) - ord("A")) for c in requested),
-                "DigitalEnable": 0x00,
-            }
-        )
-        + b">UD"
-    )
+    configure = encode_writes(registers) + b">UD"
     # The buffer address the trace ends at; one record past zero keeps the dump's
     # start address at zero. Dual captures align it down to even, as the driver does.
     address = plan.nsamples
@@ -314,15 +277,13 @@ def script_capture(
     for dump_channel in range(len(requested)):
         dump = (
             encode_writes(
-                {
-                    "SampleAddress": (aligned - plan.nsamples) % buffer_width,
-                    "DumpMode": DumpMode.Native if width == 2 else DumpMode.Raw,
-                    "DumpChan": dump_channel,
-                    "DumpCount": per_channel,
-                    "DumpRepeat": 1,
-                    "DumpSend": 1,
-                    "DumpSkip": 0,
-                }
+                _dump_registers(
+                    plan,
+                    address=aligned,
+                    buffer_width=buffer_width,
+                    dump_channel=dump_channel,
+                    per_channel=per_channel,
+                )
             )
             + b">"
         )
