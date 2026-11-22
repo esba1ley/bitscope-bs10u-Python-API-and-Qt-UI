@@ -167,6 +167,133 @@ def stalled(now_s, last_mark_s, limit_s=STALL_S):
     return now_s - last_mark_s > limit_s
 
 
+_SNTP = re.compile(r"^([+-]?\d+\.\d+) \+/- (\d+\.\d+) ")
+
+
+def parse_sntp(line):
+    """Return the offset and its stated error from one line of ``sntp`` output.
+
+    ``sntp <server>`` (macOS, no privileges, sets nothing) prints
+    ``<offset> +/- <error> <server> <address>``. The offset is the server's
+    time minus the host's ``time.time()``, in seconds.
+
+    Parameters
+    ----------
+    line : str
+        The last line of ``sntp`` output.
+
+    Returns
+    -------
+    tuple of float
+        ``(offset_s, error_s)``.
+
+    Raises
+    ------
+    ValueError
+        If the line is not an offset, e.g. a timeout message.
+    """
+    m = _SNTP.match(line.strip())
+    if m is None:
+        raise ValueError(f"not an sntp offset line: {line!r}")
+    return float(m.group(1)), float(m.group(2))
+
+
+class Bracket(NamedTuple):
+    """Host clock rates measured against NTP across a run.
+
+    Attributes
+    ----------
+    baseline_s : float
+        True time between the mean query before and the mean query after.
+    monotonic_ppm, time_ppm : float
+        Rate error of ``time.monotonic()`` and of ``time.time()`` against NTP
+        over the baseline; positive runs fast.
+    sigma_ppm : float
+        Standard error of either rate, from the queries' stated errors.
+    """
+
+    baseline_s: float
+    monotonic_ppm: float
+    time_ppm: float
+    sigma_ppm: float
+
+
+def bracket_rate_error(before, after):
+    """Measure both host clocks' rates against NTP queries either side of a run.
+
+    True time at a query is ``t_time_s + offset_s``. Over the baseline between
+    the two ends, a host clock's rate error is its elapsed time over the true
+    elapsed time, minus one. Each end averages its queries; its error is the
+    mean stated error over ``sqrt(n)``, and the two ends combine in quadrature.
+    That treats the stated errors as independent; a path asymmetry constant
+    across the run cancels in the difference and is not covered.
+
+    Parameters
+    ----------
+    before, after : sequence of mapping
+        Queries, each with ``t_time_s``, ``t_monotonic_s``, ``offset_s`` and
+        ``error_s``.
+
+    Returns
+    -------
+    Bracket
+    """
+
+    def end(queries):
+        a = {k: np.array([q[k] for q in queries], dtype=float) for k in queries[0]}
+        return (
+            float(np.mean(a["t_time_s"] + a["offset_s"])),
+            float(np.mean(a["t_time_s"])),
+            float(np.mean(a["t_monotonic_s"])),
+            float(np.mean(a["error_s"]) / np.sqrt(a["error_s"].size)),
+        )
+
+    true0, wall0, mono0, err0 = end(before)
+    true1, wall1, mono1, err1 = end(after)
+    baseline = true1 - true0
+    return Bracket(
+        baseline,
+        ((mono1 - mono0) / baseline - 1.0) * 1e6,
+        ((wall1 - wall0) / baseline - 1.0) * 1e6,
+        float(np.hypot(err0, err1) / baseline * 1e6),
+    )
+
+
+def correct_frequency(hz, clock_ppm):
+    """Correct a frequency fitted on a host clock with a known rate error.
+
+    A clock running ``clock_ppm`` fast counts long intervals as longer, so a
+    period fitted on it reads long and the frequency low: multiply back.
+
+    Parameters
+    ----------
+    hz : float
+        Frequency fitted on that clock.
+    clock_ppm : float
+        The clock's rate error, positive fast.
+
+    Returns
+    -------
+    float
+    """
+    return hz * (1.0 + clock_ppm * 1e-6)
+
+
+def _ntp_queries(server, n):
+    import subprocess  # deferred: only the bench run needs it
+
+    out = []
+    for i in range(n):
+        if i:
+            time.sleep(2.0)
+        tw, tm = time.time(), time.monotonic()
+        res = subprocess.run(["sntp", server], capture_output=True, text=True, timeout=30)
+        lines = (res.stdout + res.stderr).strip().splitlines()
+        offset, error = parse_sntp(lines[-1] if lines else "")
+        out.append({"t_time_s": tw, "t_monotonic_s": tm, "offset_s": offset, "error_s": error})
+    return out
+
+
 def evidence_path(directory, when):
     """Return the evidence file for a run started at ``when``.
 
@@ -247,6 +374,12 @@ def main(argv=None):
         default="time",
         help="which host clock is the reference; both are always fitted and recorded",
     )
+    ap.add_argument(
+        "--ntp-server",
+        default=None,
+        help="query this NTP server with sntp before and after, to measure both host clocks",
+    )
+    ap.add_argument("--ntp-queries", type=int, default=5, help="queries at each end")
     args = ap.parse_args(argv)
 
     started = _now()
@@ -256,6 +389,7 @@ def main(argv=None):
         return 1
     import serial  # deferred: only the bench run needs it
 
+    before = _ntp_queries(args.ntp_server, args.ntp_queries) if args.ntp_server else None
     try:
         seqs, t_wall, t_mono = _collect(args.port, args.duration_s)
     except serial.SerialException as exc:
@@ -266,6 +400,7 @@ def main(argv=None):
         return 1
     wall = fit_rate(t_wall, seqs)
     mono = fit_rate(t_mono, seqs)
+    after = _ntp_queries(args.ntp_server, args.ntp_queries) if args.ntp_server else None
     record = {
         "date": started.date().isoformat(),
         "started": started.isoformat(timespec="seconds"),
@@ -285,6 +420,15 @@ def main(argv=None):
             "t_monotonic_s": [float(t) for t in t_mono],
         },
     }
+    if before is not None:
+        bracket = bracket_rate_error(before, after)
+        record["ntp_bracket"] = {
+            "server": args.ntp_server,
+            **bracket._asdict(),
+            "before": before,
+            "after": after,
+        }
+        record["d9_hz_ntp_corrected"] = correct_frequency(mono.d9_hz, bracket.monotonic_ppm)
     out.parent.mkdir(exist_ok=True)
     with out.open("x") as fh:  # never replace earlier evidence
         fh.write(json.dumps(record, indent=2) + "\n")

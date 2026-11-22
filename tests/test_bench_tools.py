@@ -164,3 +164,65 @@ def test_the_reference_clock_is_named_in_the_evidence(monkeypatch, tmp_path):
     record = json.loads(next((tmp_path / "evidence").iterdir()).read_text())
     assert record["reference"] == "time.monotonic()"
     assert record["clock_disagreement_ppm"] == pytest.approx(0.0)
+
+
+# -- NTP bracket --------------------------------------------------------------
+
+
+def test_sntp_output_is_parsed_to_offset_and_error():
+    line = "-0.011525 +/- 0.006377 time.apple.com 17.253.83.251"
+    assert ct.parse_sntp(line) == pytest.approx((-0.011525, 0.006377))
+
+
+def test_unparseable_sntp_output_is_refused():
+    with pytest.raises(ValueError, match="sntp"):
+        ct.parse_sntp("sntp: Exchange failed: Timeout")
+
+
+def test_a_bracket_recovers_a_slow_monotonic_clock():
+    # True time advances 1800 s; monotonic 4 ppm slow; the wall clock 3 ppm
+    # fast, which NTP sees as its offset falling by 3 ppm of the baseline.
+    before = [{"t_time_s": 1000.0, "t_monotonic_s": 50.0, "offset_s": 0.0, "error_s": 0.0065}]
+    after = [
+        {
+            "t_time_s": 1000.0 + 1800.0 * (1 + 3e-6),
+            "t_monotonic_s": 50.0 + 1800.0 * (1 - 4e-6),
+            "offset_s": -1800.0 * 3e-6,
+            "error_s": 0.0065,
+        }
+    ]
+    b = ct.bracket_rate_error(before, after)
+    assert b.monotonic_ppm == pytest.approx(-4.0, abs=1e-6)
+    assert b.time_ppm == pytest.approx(3.0, abs=1e-6)
+    assert b.baseline_s == pytest.approx(1800.0)
+    # Stated errors, averaged within each end and combined across both.
+    assert b.sigma_ppm == pytest.approx(np.hypot(0.0065, 0.0065) / 1800.0 * 1e6)
+
+
+def test_a_bracket_corrects_a_frequency_fitted_on_monotonic():
+    # Monotonic 4 ppm slow: its seconds are long, so a rate fitted on it reads
+    # low by 4 ppm and the correction raises it.
+    assert ct.correct_frequency(10_000.0, -4.0) == pytest.approx(10_000.0 * (1 - 4e-6))
+
+
+def test_main_records_the_bracket_and_the_corrected_frequency(monkeypatch, tmp_path):
+    import datetime
+    import json
+
+    t, seq = _stream(635.0, n=10)
+    monkeypatch.setattr(ct, "_collect", lambda port, duration_s: (list(seq), list(t), list(t)))
+    monkeypatch.setattr(ct, "__file__", str(tmp_path / "clock_transfer.py"))
+    monkeypatch.setattr(ct, "_now", lambda: datetime.datetime(2026, 11, 21, 22, 0, 0))
+    ends = iter(
+        [
+            [{"t_time_s": 0.0, "t_monotonic_s": 0.0, "offset_s": 0.0, "error_s": 0.005}],
+            [{"t_time_s": 100.0, "t_monotonic_s": 100.0, "offset_s": 0.0, "error_s": 0.005}],
+        ]
+    )
+    monkeypatch.setattr(ct, "_ntp_queries", lambda server, n: next(ends))
+    assert ct.main(["--port", "/dev/x", "--reference", "monotonic", "--ntp-server", "ntp"]) == 0
+    record = json.loads(next((tmp_path / "evidence").iterdir()).read_text())
+    bracket = record["ntp_bracket"]
+    assert bracket["server"] == "ntp"
+    assert bracket["monotonic_ppm"] == pytest.approx(0.0)
+    assert record["d9_hz_ntp_corrected"] == pytest.approx(record["monotonic"]["d9_hz"])
