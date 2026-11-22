@@ -36,9 +36,10 @@ Time
     is not one: the board used for that measurement ran **+635 ppm** fast,
     which would have put the clock 615 ppm wrong --- an order of magnitude
     larger than the error being looked for. Calibrate the source against the
-    host's NTP-disciplined clock first --- note that on macOS that means
-    ``time.time()``, since ``time.monotonic()`` is ``mach_absolute_time()``
-    and carries no NTP correction at all.
+    host first, with ``bench/clock_transfer.py --reference monotonic
+    --ntp-server <server>``: neither host clock is trustworthy alone, since
+    ``time.monotonic()`` has no NTP correction and ``time.time()`` is stepped
+    by NTP mid-run (D-0033, ``docs/clock.rst``).
 
 Usage::
 

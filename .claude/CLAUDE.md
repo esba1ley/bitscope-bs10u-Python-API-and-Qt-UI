@@ -205,10 +205,13 @@ ls /dev/cu.usbserial-*
 - **A frequency reference is not trustworthy because it is crystal-derived.**
   The Arduino used to measure the primary clock ran **+635 ppm** fast; taken at
   its nominal value it would have put the clock 615 ppm wrong and marked it
-  `MEASURED`. Transfer the host clock onto any reference first --- and on macOS
-  that means `time.time()`, since `time.monotonic()` is `mach_absolute_time()`
-  and carries no NTP correction. JOURNAL C-20 and C-21; method in ARCHITECTURE
-  under "Primary clock, measured".
+  `MEASURED`. Transfer the host clock onto any reference first, and trust
+  neither host clock alone. `time.monotonic()` is `mach_absolute_time()`, with
+  no NTP correction (it ran −4.3 ppm). `time.time()` is disciplined, but NTP
+  steps it mid-run (~12 ms, seen on 2026-11-21). Fit on monotonic and measure
+  its rate with `sntp` queries either side of the run:
+  `bench/clock_transfer.py --reference monotonic --ntp-server <server>`
+  (D-0033; JOURNAL C-20, C-21; `docs/clock.rst`).
 - **Do not estimate a calibration frequency from an FFT peak.** Parabolic
   interpolation of the peak is biased by where the tone sits within a bin, by up
   to 264 ppm, and repetition cannot average a bias away. Use

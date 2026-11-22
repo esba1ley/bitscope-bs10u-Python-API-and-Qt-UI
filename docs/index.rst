@@ -32,6 +32,7 @@ that serial port.
    capture
    generator
    calibration
+   clock
    analysis
    gui
    architecture

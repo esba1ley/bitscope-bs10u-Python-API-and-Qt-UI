@@ -345,7 +345,8 @@ command.
 7. **Measure the clock** against a frequency reference that has itself been
    transferred from the host's NTP-disciplined clock. A stock crystal is not
    good enough: the board used for unit 1 ran 635 ppm fast, ten times the
-   effect being measured (see :doc:`status`).
+   effect being measured. The fixture, the transfer, and how the result is
+   checked are in :doc:`clock`.
 
    .. code-block:: sh
 

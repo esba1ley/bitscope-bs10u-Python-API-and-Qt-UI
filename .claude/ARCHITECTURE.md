@@ -481,6 +481,10 @@ Dominated by the reference crystal, so improving this needs a better reference
   `mach_absolute_time()`, a free-running counter with **no** NTP correction;
   `time.time()` is the disciplined one. Measured here as only +4.2 ppm apart, but
   that was luck, not design — it is not bounded by anything.
+  *Amended 2026-11-21:* `time.time()` is no safer over a short run. NTP stepped
+  it by ~12 ms mid-measurement (see "Re-measured" below). The reference is now
+  `time.monotonic()`, whose rate is measured over the run by NTP queries either
+  side of it, so that neither clock is trusted on its own (D-0033).
 
 **The frequency estimator matters as much as the reference.** Interpolating a
 parabola through an FFT peak — what `estimate_frequency` does, and what this
@@ -489,6 +493,51 @@ within a bin, by up to 264 ppm measured across a full bin, in a direction no
 amount of repetition averages away. `estimate_frequency_crossings` fits every
 rising crossing instead and is flat to ≤ 15 ppm. On the bench the two disagreed
 by 141 ppm on the same records. See D-0019.
+
+### Primary clock, re-measured (2026-11-21)
+
+Validation of unit 1's stored clock with the reference-clock fixture rebuilt in
+Phase 8, before that fixture is trusted on unit 2. **-1.3 ppm** from the stored
+40,002,700 Hz (implied 40,002,647 Hz), against a ~15 ppm uncertainty: the stored
+value stands, and the fixture is validated. Method, figures and the full budget
+are in `docs/clock.rst`. Evidence: `bench/evidence/*_2026-11-21T212755.json`.
+
+| Link | Value | How established |
+|---|---|---|
+| BitScope reports D9 as | 10,006.4649 Hz ± 0.0026 (21,405 captures, 30 min) | `bench/measure_reference.py`; error from one-minute block means |
+| D9 on `time.monotonic()` | 10,006.4950 Hz ± 0.0006 | 1800 marks, `bench/clock_transfer.py` |
+| `time.monotonic()` rate against NTP | −4.32 ppm ± 2.43 | five `sntp` queries each side, 1811 s baseline |
+| D9 actually is | 10,006.4517 Hz | the monotonic fit corrected by that rate |
+| `time.time()` rate against NTP | +3.67 ppm ± 2.43 | same bracket; stepped ~12 ms at 6.5 min |
+| reference crystal error | +645 ppm | the corrected D9 |
+
+By reference: monotonic NTP-corrected −1.3 ppm; monotonic alone +3.0 ppm;
+`time.time()` −4.3 ppm. All three lie inside the stored ±25 ppm.
+
+**Uncertainty, ~15 ppm (RSS):** crossing-estimator bias ≤ 15 (cited above,
+not re-tested); NTP bracket 2.4; Uno drift not cancelled ~0.5 (−2.5 ppm across
+the run, logged on both sides); BitScope mean 0.26; transfer fit 0.06. The
+reference chain is now good to a few ppm, so the estimator dominates.
+
+Three findings from the raw data:
+
+- **NTP steps the wall clock mid-run.** `time.time()`'s residuals jump ~12 ms
+  and change slope at 6.5 minutes; monotonic shows nothing there. A first
+  10-minute run that evening, referenced to `time.time()`, implied −55 ppm,
+  outside the stored uncertainty, with the two clocks 58 ppm apart. Its raw
+  marks were not recorded, so this mechanism is inferred for it, not shown.
+- **Single captures fall in two clusters**, near +28 and −20 ppm. At 200 kSa/s
+  D9 lasts almost exactly 20 samples, so its edges keep their position on the
+  sample grid for many cycles at a time [inference]. That is a direct sign of the estimator's
+  bias term; the one-minute means agree within ±2 ppm. Re-bounding it needs a
+  capture rate whose sample period does not divide D9's — open.
+- **Both host clocks' residuals carry a ~1-minute sawtooth of ~4 ms**,
+  consistent with the Uno's ATmega16U2 USB bridge releasing serial data in
+  fixed batches [unconfirmed]. Zero-mean; it does not bias the fit.
+
+The first 11 captures read flat (0.04 V peak to peak): opening the Uno's port
+resets it, and D9 is silent while the bootloader runs. `measure_reference.py`
+excludes captures with no signal and records how many.
 
 ### Trigger timing, measured (2026-09-20)
 

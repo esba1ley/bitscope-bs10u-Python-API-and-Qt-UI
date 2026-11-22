@@ -643,20 +643,23 @@ in ARCHITECTURE, "Unit identity", and the narrative in JOURNAL, 2026-11-15.
   `FakeLink`, and an unrecognised serial takes the same `resolve_model` branch
   (no entry, base constants). On the instrument it is the no-units-file run of
   criterion 3.
-- **Criterion 3 not yet met.** The hardware tier has not been run since the
-  change. It needs the bench, run twice: with `BITSCOPE_UNITS=bench/units.yaml`
-  and `--expect-absolute yes`, and with no units file and
-  `--expect-absolute no`.
+- **Criterion 3 met** on 2026-11-21. Unit 1 passed both runs: with
+  `BITSCOPE_UNITS=bench/units.yaml --expect-absolute yes`, and with no units
+  file and `--expect-absolute no`. Each gave 65 passed, 2 skipped for
+  `--both-grounded`. That took a fix to two tests that predated this phase and
+  assumed unit 1 was calibrated (JOURNAL C-43).
 - **Criterion 4 met.** No test, spike or page defaults to unit 1's port;
   spikes share `spike/_port.py`, the hardware tier takes `--serial`.
 - **Criterion 5 met.** Matrix, lint and `make -C docs strict` green.
 
 Also waiting on that bench session, beyond the criteria:
 
-- **The rebuilt clock-reference fixture**, on
-  `ft/esbailey/issue-1-reference-clock-fixture` (pending merge), must
-  reproduce unit 1's clock (ARCHITECTURE, "Primary clock, measured") within
-  its uncertainty before it is trusted on unit 2.
+- ~~**The rebuilt clock-reference fixture** must reproduce unit 1's clock
+  within its uncertainty before it is trusted on unit 2.~~ **Done 2026-11-21:**
+  −1.3 ppm from the stored value, against a ~15 ppm budget. The host
+  reference is now `time.monotonic()`, its rate measured by an NTP bracket
+  (D-0033). ARCHITECTURE, "Primary clock, re-measured"; `docs/clock.rst`. The
+  fixture branch is merged into this one.
 - **"Throughput, measured"** is not re-measured. The cached model removes one
   `?` exchange per capture; the saving is unquantified.
 - **The GUI figures** (`spike/shoot_gui_figures.py`) still show the old status

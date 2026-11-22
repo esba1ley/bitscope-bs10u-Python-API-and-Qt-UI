@@ -1066,9 +1066,112 @@ anchor channel then read 2.4753 V for 2.5 V applied (C-42). Fixed in one pass:
 40 002 700 ± 1000 Hz, re-measuring per-capture time for "Throughput", and
 re-shooting the GUI figures --- then merge to `develop`.
 
+## 2026-11-21 — Phase 8 bench session: hardware tier, clock fixture validated
+
+**Hardware tier, unit 1, both ways.** With CHA on the generator, CHB grounded
+and the Uno attached on USB, `BITSCOPE_UNITS=bench/units.yaml ... --expect-absolute yes`
+passed (65 passed, 2 skipped for `--both-grounded`). Without the units file,
+two tests failed. Both predated Phase 8 and asserted unit 1's calibrated state
+outright (C-43). With their expectations taken from the units file, both runs
+passed. The Uno clone enumerates as `2341:0043` (ATmega16U2), not FTDI, so it
+never collides with a BitScope in discovery.
+
+**Merged the fixture branch** into the per-unit branch (bench owner's decision),
+so Phase 8's evidence, tooling and documentation land together.
+
+**Validating the clock fixture took three runs.**
+- *First transfer:* lost when the Uno dropped off USB during rewiring. The
+  script died with a traceback; it now reports and exits.
+- *Second, ten minutes on `time.time()`:* implied a clock 55 ppm low, outside
+  the stored ±25 ppm. The host clocks disagreed by 58 ppm, and the wall clock's
+  residuals were 10× monotonic's. The evidence held no raw marks (C-44), so
+  the cause could not be shown.
+- *Third, thirty minutes:* the bench owner chose `time.monotonic()` as the
+  reference. Five `sntp` queries either side bounded it, and the BitScope log
+  was started with the transfer. The raw marks show NTP stepping `time.time()`
+  ~12 ms at 6.5 minutes. Over the run, monotonic was −4.32 ppm against NTP.
+  Unit 1's clock came out at **−1.3 ppm** from the stored value, inside a
+  ~15 ppm budget, so the stored value stands. D-0033 records the method;
+  ARCHITECTURE, "Primary clock, re-measured", has the numbers; `docs/clock.rst`
+  has the figures.
+
+**Also seen in the data:**
+- single BitScope readings fall in two clusters about 48 ppm apart, because D9
+  lasts almost exactly 20 samples at that capture rate;
+- the host timestamps carry a ~4 ms sawtooth, attributed to the USB bridge;
+- the first 11 captures were flat while the Uno restarted after its port opened.
+
+**Smaller things.**
+- The series resistor first fitted was 10 kΩ (brown-black-*orange*), read as
+  1 kΩ. Harmless for frequency; it would matter for edge timing.
+- A 6 ppm difference between a reading through 10 kΩ and later ones through
+  1 kΩ cannot be separated from crystal drift.
+
+**Plan.** Phase 11 gained the bench owner's methods for comparing two units'
+clocks: cross-generator, one shared Uno source, and a coded (PWM-sweep or
+pseudo-random) edge source for skew and drift. Two-unit work cannot start
+before 2026-11-25, when the second USB cable arrives. Single-unit bring-up of
+unit 2 can start before then.
+
+### Methods that paid off
+
+- **Keeping every raw sample.** The second run's summary numbers pointed at
+  the cause and could not prove it; the third run's raw marks showed the NTP
+  step in one plot.
+- **Running both halves over the same minutes.** The Uno drifted −2.5 ppm in
+  30 minutes; logged on both sides, the drift is common and cancels.
+
+**Next:** re-measure "Throughput" and re-shoot the GUI figures; then the Phase 8
+outcome and the merge to `develop`. Unit 2's power-on snapshot on its first
+power-up.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-44 · Evidence that kept the conclusion and dropped the data
+
+**What happened.** The rebuilt `clock_transfer.py` wrote only fit summaries
+(frequency, standard error, residual RMS) into its evidence file. Its README
+said the file held "residuals". The first real ten-minute run produced a
+55 ppm discrepancy and a tenfold difference in residual scatter between the
+host clocks. With no raw marks, neither could be plotted or diagnosed, and the
+run had to be repeated.
+
+**How it surfaced.** On the first real use, when a result was wrong and needed
+explaining.
+
+**The fix.** Every mark's sequence number and both receipt times are recorded
+(`marks_raw`). The BitScope logger records every capture, including those it
+excludes and why. The plot script reads only evidence files.
+
+**The reusable part.** An evidence file is for the run that goes wrong, and
+that run needs the raw data. A summary carries the conclusion you expected to
+draw. A README describing a file is a claim to test, the same as a docstring.
+
+### C-43 · Two tests that knew which unit they were on
+
+**What happened.** Phase 8 made calibration a property of the unit's
+units-file entry, and Task 7 and Task 15 swept the tests that relied on
+trusted constants. Two hardware tests survived the sweep:
+`test_the_sample_rate_is_reported_as_verified` and
+`test_the_scope_reports_both_axes_as_traceable`. Both asserted `True`
+outright, so they could only pass with unit 1's entry selected. The capture
+note for an untrusted clock still said "inherited-unverified", wording from
+before `TYPICAL` existed.
+
+**How it surfaced.** The first run of the hardware tier without the units
+file, the run criterion 3 exists to require.
+
+**The fix.** Both tests take their expectations from the units-file entry
+keyed by the enumerated serial, through a helper shared with the flag test,
+and honour `--expect-absolute`. The note now names the clock's actual
+provenance.
+
+**The reusable part.** A sweep by search finds the tests that use the old
+mechanism. It misses tests that assert the old *answer*, because those name
+no mechanism at all. When a value goes from fixed to configured, search for
+the literal outcome (`is True`) as well as for the API.
 
 ### C-42 · A correct printout replaced with a wrong warning, by ruling
 

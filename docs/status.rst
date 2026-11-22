@@ -131,7 +131,9 @@ clock and the measurement is therefore self-referential. An Arduino's
 crystal-derived 10 kHz square wave served as the reference, itself first
 calibrated against the host's NTP-disciplined clock --- necessary, not
 fastidious, because the stock board ran **635 ppm fast**, ten times the effect
-being looked for. See :doc:`calibration`.
+being looked for. Re-measured on 2026-11-21 with the rebuilt fixture and an NTP
+bracket around the run: **-1.3 ppm** from the stored value, which stands. See
+:doc:`clock`.
 
 **How the analog range is implemented.** There are no discrete ranges.
 ``ConverterLo`` and ``ConverterHi`` each select one end of a continuous window
