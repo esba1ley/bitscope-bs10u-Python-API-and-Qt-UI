@@ -1144,8 +1144,13 @@ Checking the trigger cause before believing the timing caught it.
 `docs/using.rst` had also been quoting 6.6 captures/s on two channels, stale
 since opcode batching. `develop` itself measures 9.7.
 
-**Next:** re-shoot the GUI figures; then the Phase 8 outcome and the merge to
-`develop`.
+**GUI figures re-shot** on unit 1 with `BITSCOPE_UNITS=bench/units.yaml`,
+generator on A and B grounded. Against the old set, only the status bar
+changed (it now names `unit 1 (BSVXIUHK)`); the measured numbers on screen
+agree to the last digit shown, apart from a 0.1 Hz frequency readout.
+
+**Next:** the Phase 8 outcome, and the merge to `develop` (the bench owner's
+call).
 
 ## Corrections log
 

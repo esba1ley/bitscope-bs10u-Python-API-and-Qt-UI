@@ -664,8 +664,9 @@ Also waiting on that bench session, beyond the criteria:
   `?` exchange per capture; the saving is unquantified.~~ **Done 2026-11-22:**
   16 ms per capture, one exchange; 14.1 -> 18.2 captures/s on one channel,
   9.7 -> 11.5 on two. ARCHITECTURE, "Throughput, measured".
-- **The GUI figures** (`spike/shoot_gui_figures.py`) still show the old status
-  bar, which now names the unit and its serial.
+- ~~**The GUI figures** (`spike/shoot_gui_figures.py`) still show the old status
+  bar, which now names the unit and its serial.~~ **Done 2026-11-22:** all
+  five re-shot on unit 1 with the units file; only the status bar changed.
 
 ---
 
