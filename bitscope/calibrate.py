@@ -72,9 +72,10 @@ class ConverterCalibration:
     bottom_limit_v : float
         The window bottom actually reached once ``ConverterLo`` is clamped.
     is_absolute : bool
-        Whether the scale is traceable to a known voltage reference. ``False``
-        while it rests on an assumed generator amplitude, in which case every
-        voltage produced is self-consistent but not calibrated.
+        Whether the converter is traceable to a known voltage reference: its
+        scale, offset and bottom limit all trusted (D-0032). ``False`` while
+        any rests on a typical or assumed value, in which case every voltage
+        produced is self-consistent but not calibrated.
     """
 
     scale_v: float
@@ -266,6 +267,12 @@ def corrections_for(model) -> dict[str, ChannelCorrection]:
     A channel with no constants established gets the identity correction and
     ``is_absolute = False``, so an unrecognised BitScope stays usable.
 
+    A channel is absolute only when its gain **and** its offset are both
+    trusted (D-0032). "Absolute" vouches for zero as well as scale: a measured
+    gain with a ``TYPICAL`` offset is not absolute, and neither is a channel
+    whose offset entry is missing. The rule is per channel, so the two channels
+    of one unit may differ.
+
     Parameters
     ----------
     model : bitscope.models.DeviceModel
@@ -280,11 +287,18 @@ def corrections_for(model) -> dict[str, ChannelCorrection]:
         prefix = f"channel_{name.lower()}_"
         gain = model.get(prefix + "gain")
         offset_v = model.get(prefix + "offset_v")
-        entry = model.constants.get(prefix + "gain")
+        gain_entry = model.constants.get(prefix + "gain")
+        offset_entry = model.constants.get(prefix + "offset_v")
+        is_absolute = (
+            gain_entry is not None
+            and offset_entry is not None
+            and gain_entry.trusted
+            and offset_entry.trusted
+        )
         corrections[name] = ChannelCorrection(
             gain=1.0 if gain is None else gain,
             offset_v=0.0 if offset_v is None else offset_v,
-            is_absolute=bool(entry is not None and entry.trusted),
+            is_absolute=is_absolute,
         )
     return corrections
 
@@ -335,7 +349,12 @@ def calibration_for(model) -> ConverterCalibration:
         lo_min=values["converter_lo_min"],
         hi_max=values["converter_hi_max"],
         bottom_limit_v=values["converter_bottom_limit_v"],
-        # Traceable only once the scale no longer rests on an assumed
-        # generator amplitude.
-        is_absolute=model.constants["converter_scale_v"].trusted,
+        # Traceable only once every constant that carries volts is referred
+        # to a reference. The scale alone is not enough: a measured scale with
+        # a typical offset or bottom limit still reports volts partly assumed
+        # (D-0032). lo_min and hi_max are register codes, not volts.
+        is_absolute=all(
+            model.constants[name].trusted
+            for name in ("converter_scale_v", "converter_offset_v", "converter_bottom_limit_v")
+        ),
     )

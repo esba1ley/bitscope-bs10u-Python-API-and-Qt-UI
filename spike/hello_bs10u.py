@@ -20,6 +20,7 @@ import sys
 import time
 
 import serial
+from _port import add_port_arguments, resolve_port
 
 # The FT245RL is a USB FIFO, not a UART, so the line rate is inert. A value is
 # still required to open the port.
@@ -113,9 +114,10 @@ def query_revision(ser, transcript):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("port", help="e.g. /dev/cu.usbserial-BSVXIUHK")
+    add_port_arguments(parser)
     parser.add_argument("-o", "--output", help="write the byte transcript here")
     args = parser.parse_args(argv)
+    args.port = resolve_port(parser, args)
 
     if args.port.startswith("/dev/tty."):
         parser.error(

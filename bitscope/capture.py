@@ -14,10 +14,11 @@ A note on time
 The device settings this module computes --- ``ClockTicks`` and ``ClockScale``
 --- are exact: they are integers written to registers. The *sample rate in
 hertz* derived from them is only as good as ``primary_clock_rate_hz``, which is
-still inherited-unverified for this model. :class:`Capture` therefore reports
-both, and says which is which. Verifying the rate needs a frequency reference
-independent of the device's own oscillator; the built-in waveform generator runs
-from that same clock and cannot settle it.
+a per-unit constant: trusted only for a unit whose clock has been measured, and
+otherwise the vendor nominal. :class:`Capture` therefore reports both, and says
+which is which. Verifying the rate needs a frequency reference independent of
+the device's own oscillator; the built-in waveform generator runs from that same
+clock and cannot settle it.
 """
 
 from __future__ import annotations
@@ -300,7 +301,7 @@ class Capture:
         Derived sample rate. ``None`` when the primary clock rate is not
         established for this model.
     sample_rate_is_verified : bool
-        False while ``primary_clock_rate_hz`` remains inherited-unverified.
+        False unless this unit's ``primary_clock_rate_hz`` is trusted.
     pre_trigger_sample_rate_sa_per_s : float or None
         Rate the samples *before* the trigger were acquired at, when it differs
         from :attr:`sample_rate_sa_per_s`. ``None`` means the record is
@@ -573,6 +574,168 @@ def capture(
     return result
 
 
+def _configure_registers(
+    model: DeviceModel,
+    plan: CapturePlan,
+    *,
+    requested: Sequence[str],
+    trigger_channel: str,
+    trigger_level: float,
+    trigger_falling: bool,
+    timeout_s: float | None,
+    converter_lo: float | None,
+    converter_hi: float | None,
+    awg_running: bool,
+    analog_filter: bool,
+) -> dict[str, float]:
+    """Return the register values that configure and arm one capture.
+
+    Pure: no device traffic. Shared by ``_capture_once`` and the test suite's
+    scripted-capture builder, so a script cannot drift from what the driver
+    sends. The order of the returned mapping is the order the driver stages
+    the writes in.
+
+    Parameters
+    ----------
+    model : DeviceModel
+        Device constants; the primary clock sets the timeout in ticks.
+    plan : CapturePlan
+        The timebase and mode chosen by :func:`plan_capture`.
+    requested : sequence of str
+        Captured analog channels, upper-case and sorted.
+    trigger_channel : str
+        ``"A"`` or ``"B"``.
+    trigger_level : float
+        Comparator threshold as a fraction of full scale, 0 to 1.
+    trigger_falling : bool
+        Trigger on a falling edge.
+    timeout_s : float or None
+        Auto-trigger timeout; ``None`` waits indefinitely.
+    converter_lo, converter_hi : float or None
+        ADC window bounds; ``None`` takes the device's power-on values.
+    awg_running : bool
+        Keep the waveform generator enabled.
+    analog_filter : bool
+        Enable the input analog filter.
+
+    Returns
+    -------
+    dict
+        Register names to values, in each register's own units.
+
+    Raises
+    ------
+    ConfigurationError
+        If the timeout exceeds the counter's range.
+    """
+    if converter_lo is None:
+        converter_lo = model.get("converter_lo_power_on", 0.0757598876953125)
+    if converter_hi is None:
+        converter_hi = model.get("converter_hi_power_on", 0.924224853515625)
+
+    if trigger_channel == "A":
+        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceA
+        trigger_logic = 0x80
+        kitchen_a = KitchenSinkA.ChannelAComparatorEnable
+    else:
+        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceB
+        trigger_logic = 0x40
+        kitchen_a = KitchenSinkA.ChannelBComparatorEnable
+    if trigger_falling:
+        spock |= SpockOption.TriggerInvert
+
+    analog_enable = sum(1 << (ord(c) - ord("A")) for c in requested)
+
+    kitchen_b = KitchenSinkB.AnalogFilterEnable if analog_filter else 0
+    if awg_running:
+        kitchen_b |= KitchenSinkB.WaveformGeneratorEnable
+
+    timeout_ticks = 0
+    if timeout_s is not None:
+        # The auto-trigger counter runs at the primary clock divided by 256, and
+        # must cover the post-trigger capture as well as the requested wait --
+        # otherwise it expires while the buffer is still filling.
+        clock_rate = model.get("primary_clock_rate_hz")
+        timeout_clock_period = 256 / clock_rate
+        tail_samples = plan.trigger_intro + plan.trigger_outro + plan.trace_outro + 2
+        tail_s = tail_samples * plan.clock_ticks * plan.clock_scale / clock_rate
+        timeout_ticks = math.ceil((tail_s + timeout_s) / timeout_clock_period)
+        if timeout_ticks > 0xFFFF:
+            longest = 0xFFFF * timeout_clock_period - tail_s
+            raise ConfigurationError(
+                f"timeout {timeout_s} s exceeds the counter range; the longest "
+                f"supported for this capture is {longest:.4g} s. Use a shorter "
+                f"timeout, or trigger_position=0 to shorten the post-trigger tail"
+            )
+
+    return {
+        "TraceMode": plan.mode.trace_mode,
+        "BufferMode": plan.mode.buffer_mode,
+        "SampleAddress": 0,
+        "ClockTicks": plan.clock_ticks,
+        "ClockScale": plan.clock_scale,
+        "TriggerLevel": trigger_level,
+        "TriggerLogic": trigger_logic,
+        "TriggerMask": 0xFF ^ trigger_logic,
+        "TraceIntro": plan.trace_intro,
+        "TraceOutro": plan.trace_outro,
+        "TraceDelay": 0,
+        "Timeout": timeout_ticks,
+        "TriggerIntro": plan.trigger_intro // 2,
+        "TriggerOutro": plan.trigger_outro // 2,
+        "Prelude": 0,
+        "SpockOption": spock,
+        "ConverterLo": converter_lo,
+        "ConverterHi": converter_hi,
+        "KitchenSinkA": kitchen_a,
+        "KitchenSinkB": kitchen_b,
+        "AnalogEnable": analog_enable,
+        "DigitalEnable": 0x00,
+    }
+
+
+def _dump_registers(
+    plan: CapturePlan,
+    *,
+    address: int,
+    buffer_width: int,
+    dump_channel: int,
+    per_channel: int,
+) -> dict[str, float]:
+    """Return the register values that program one channel's sample dump.
+
+    Pure, and shared with the test suite's scripted-capture builder for the
+    same reason as ``_configure_registers``.
+
+    Parameters
+    ----------
+    plan : CapturePlan
+        The plan the capture ran with.
+    address : int
+        Buffer address the trace ended at, already aligned for dual capture.
+    buffer_width : int
+        Capture buffer size in samples of this mode's width.
+    dump_channel : int
+        Index into the *enabled* channels, not the physical channel.
+    per_channel : int
+        Samples to dump.
+
+    Returns
+    -------
+    dict
+        Register names to values.
+    """
+    return {
+        "SampleAddress": (address - plan.nsamples) % buffer_width,
+        "DumpMode": DumpMode.Native if plan.mode.sample_width == 2 else DumpMode.Raw,
+        "DumpChan": dump_channel,
+        "DumpCount": per_channel,
+        "DumpRepeat": 1,
+        "DumpSend": 1,
+        "DumpSkip": 0,
+    }
+
+
 def _capture_once(
     vm: VirtualMachine,
     channels: Sequence[str] = ("A",),
@@ -653,71 +816,21 @@ def _capture_once(
         trigger_position=trigger_position,
     )
 
-    if converter_lo is None:
-        converter_lo = model.get("converter_lo_power_on", 0.0757598876953125)
-    if converter_hi is None:
-        converter_hi = model.get("converter_hi_power_on", 0.924224853515625)
-
-    if trigger_channel == "A":
-        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceA
-        trigger_logic = 0x80
-        kitchen_a = KitchenSinkA.ChannelAComparatorEnable
-    else:
-        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceB
-        trigger_logic = 0x40
-        kitchen_a = KitchenSinkA.ChannelBComparatorEnable
-    if trigger_falling:
-        spock |= SpockOption.TriggerInvert
-
-    analog_enable = sum(1 << (ord(c) - ord("A")) for c in requested)
-
-    kitchen_b = KitchenSinkB.AnalogFilterEnable if analog_filter else 0
-    if awg_running:
-        kitchen_b |= KitchenSinkB.WaveformGeneratorEnable
-
-    timeout_ticks = 0
-    if timeout_s is not None:
-        # The auto-trigger counter runs at the primary clock divided by 256, and
-        # must cover the post-trigger capture as well as the requested wait --
-        # otherwise it expires while the buffer is still filling.
-        clock_rate = model.get("primary_clock_rate_hz")
-        timeout_clock_period = 256 / clock_rate
-        tail_samples = plan.trigger_intro + plan.trigger_outro + plan.trace_outro + 2
-        tail_s = tail_samples * plan.clock_ticks * plan.clock_scale / clock_rate
-        timeout_ticks = math.ceil((tail_s + timeout_s) / timeout_clock_period)
-        if timeout_ticks > 0xFFFF:
-            longest = 0xFFFF * timeout_clock_period - tail_s
-            raise ConfigurationError(
-                f"timeout {timeout_s} s exceeds the counter range; the longest "
-                f"supported for this capture is {longest:.4g} s. Use a shorter "
-                f"timeout, or trigger_position=0 to shorten the post-trigger tail"
-            )
-
+    registers = _configure_registers(
+        model,
+        plan,
+        requested=requested,
+        trigger_channel=trigger_channel,
+        trigger_level=trigger_level,
+        trigger_falling=trigger_falling,
+        timeout_s=timeout_s,
+        converter_lo=converter_lo,
+        converter_hi=converter_hi,
+        awg_running=awg_running,
+        analog_filter=analog_filter,
+    )
     with vm.transaction(then=b">UD"):
-        vm.set_registers(
-            TraceMode=plan.mode.trace_mode,
-            BufferMode=plan.mode.buffer_mode,
-            SampleAddress=0,
-            ClockTicks=plan.clock_ticks,
-            ClockScale=plan.clock_scale,
-            TriggerLevel=trigger_level,
-            TriggerLogic=trigger_logic,
-            TriggerMask=0xFF ^ trigger_logic,
-            TraceIntro=plan.trace_intro,
-            TraceOutro=plan.trace_outro,
-            TraceDelay=0,
-            Timeout=timeout_ticks,
-            TriggerIntro=plan.trigger_intro // 2,
-            TriggerOutro=plan.trigger_outro // 2,
-            Prelude=0,
-            SpockOption=spock,
-            ConverterLo=converter_lo,
-            ConverterHi=converter_hi,
-            KitchenSinkA=kitchen_a,
-            KitchenSinkB=kitchen_b,
-            AnalogEnable=analog_enable,
-            DigitalEnable=0x00,
-        )
+        vm.set_registers(**registers)
         # ">UD" rides along in the same exchange: program the staged registers,
         # configure the hardware, arm the trace. Verified against the unbatched
         # path as returning identical data, and each exchange saved is about
@@ -735,12 +848,13 @@ def _capture_once(
         address -= address % 2
 
     clock_rate = model.get("primary_clock_rate_hz")
-    verified = model.constants["primary_clock_rate_hz"].trusted
+    clock = model.constants["primary_clock_rate_hz"]
+    verified = clock.trusted
     notes = []
     if not verified:
         notes.append(
-            "sample rate derived from an inherited-unverified primary clock rate; "
-            "clock_ticks and clock_scale are exact"
+            f"sample rate derived from a {clock.provenance.value} primary clock rate, "
+            "not established on this unit; clock_ticks and clock_scale are exact"
         )
 
     # With two channels the buffer is shared, so each gets half the samples and
@@ -768,13 +882,13 @@ def _capture_once(
         # before it starts.
         with vm.transaction(then=b">"):
             vm.set_registers(
-                SampleAddress=(address - plan.nsamples) % buffer_width,
-                DumpMode=DumpMode.Native if plan.mode.sample_width == 2 else DumpMode.Raw,
-                DumpChan=dump_channel,
-                DumpCount=per_channel,
-                DumpRepeat=1,
-                DumpSend=1,
-                DumpSkip=0,
+                **_dump_registers(
+                    plan,
+                    address=address,
+                    buffer_width=buffer_width,
+                    dump_channel=dump_channel,
+                    per_channel=per_channel,
+                )
             )
         vm.analog_dump_binary()
         data = vm.read_bytes(per_channel * plan.mode.sample_width)

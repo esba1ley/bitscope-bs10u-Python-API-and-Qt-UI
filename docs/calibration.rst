@@ -35,7 +35,7 @@ converting by hand:
 
    from bitscope import Scope
 
-   with Scope.discover() as scope:
+   with Scope.discover() as scope:      # or Scope(serial=...) with two units attached
        trace = scope.capture(channels=("A",), volts=(-1.0, 4.5))["A"]
        trace.volts        # input volts, already corrected for this channel
 
@@ -90,13 +90,14 @@ BS05 at 0.88.
 
 .. warning::
 
-   **Anchored is not accurate.** ``scale`` and ``offset`` were referred on
-   2026-09-20 to an external regulated rail --- an Arduino's nominal 3.3 V
+   **Anchored is not accurate.** Unit 1's ``scale`` and ``offset`` were referred
+   on 2026-09-20 to an external regulated rail --- an Arduino's nominal 3.3 V
    regulator output --- replacing the generator amplitude previously assumed,
    which was circular, the generator being the thing measured.
    :attr:`~bitscope.calibrate.ConverterCalibration.is_absolute` reports
-   ``True``, and it means only that the scale is referred to something outside
-   the instrument.
+   ``True`` when the converter's scale, offset and bottom limit are all trusted
+   (D-0032), and it means only that they are referred to something outside the
+   instrument.
 
    **The uncertainty is ~2 %, and it is entirely the reference's:** a nominal
    LDO output is not a calibrated source. One reading from a trusted meter
@@ -113,8 +114,9 @@ applied independently to each end, no discrete ranges, cross-coupling below
 because both ends inherited that assumption equally and it cancelled.
 
 **Settled to ~2 %.** The absolute values, **18.5108 V per unit and −7.6186 V**,
-referred to the external rail on 2026-09-20; the device model carries them with
-their provenance and the reference's tolerance. Re-anchoring moved the scale by
+referred to the external rail on 2026-09-20. They are unit 1's: its entry in
+the units file carries them with their provenance and the reference's tolerance
+(see `Per-unit calibration: the units file`_). Re-anchoring moved the scale by
 only **+0.11 %**, so the previously assumed amplitude was already well inside
 the rail's own tolerance --- the measurement anchored the scale rather than
 sharpening it. Upstream's BS05 figures, 18.333 and −7.517, sit 0.9 % and 1.2 %
@@ -124,3 +126,237 @@ way.
 
 **To sharpen it:** one reading from a trusted meter. The model's structure is
 fixed and the anchoring method is unchanged; only the number moves.
+
+.. _units-file:
+
+Per-unit calibration: the units file
+------------------------------------
+
+Two BS10Us report the same revision, ``BS001003``, and nothing in the ``?``
+reply tells them apart. Their constants nonetheless differ: each runs from its
+own crystal, rated only to 100 ppm, and each analog front end has its own gain
+and zero. A constant measured on one unit says nothing about the next, so the
+ones that vary by unit --- the names in
+:data:`~bitscope.models.UNIT_CONSTANTS`: the primary clock rate, the converter
+scale, offset, knee and window, and each channel's gain, offset and zero ---
+are kept out of the package, in a YAML **units file keyed by the unit's FTDI
+serial**. The serial is the ``<serial>`` in ``/dev/cu.usbserial-<serial>``,
+and the only identity the device exposes.
+
+Which file is read
+   ``$BITSCOPE_UNITS`` if set, and then the file must exist. Otherwise
+   ``$XDG_CONFIG_HOME/bitscope/units.yaml``, falling back to
+   ``~/.config/bitscope/units.yaml``; a missing default file is not an error
+   and simply holds no units. :func:`~bitscope.units.default_units_path` gives
+   the answer for the current environment.
+
+When it is read
+   Once, when the instrument is opened: :meth:`VirtualMachine.model()
+   <bitscope.vm.VirtualMachine.model>` resolves the revision, the link's serial
+   and the file together, and caches the result for every later capture. An
+   edit made while the instrument is open is not seen until it is reopened:
+   after editing the units file, close the :class:`~bitscope.scope.Scope` and
+   open a new one. (``vm.model(refresh=True)`` re-reads the file but does not
+   reach an open ``Scope``, which keeps the calibration and corrections it built
+   when it opened.) A link that reports no serial never consults the file.
+
+How it applies
+   :func:`~bitscope.units.resolve_model` lays the unit's entry over the model's
+   constants, **one constant at a time**. A constant the entry does not set
+   keeps the model's value.
+
+The file names the unit, the revision it must report, and each constant with
+its evidence. Unit 1, the bench owner's, is kept in the repository as
+``bench/units.yaml``:
+
+.. code-block:: yaml
+
+   schema: bitscope-units/1
+   units:
+     BSVXIUHK:
+       revision: BS001003
+       label: unit 1
+       constants:
+         primary_clock_rate_hz:
+           value: 40002700
+           provenance: measured
+           date: 2026-09-20
+           uncertainty: 1000
+           reference: "OSEPP Uno Timer1 10 kHz, transferred from host time.time() over 300 s"
+           method: "spike/calibrate_absolute.py time"
+           note: free text, carrying the reasoning
+
+A constant's ``provenance`` is one of ``measured``, ``derived``,
+``provisional`` or ``unknown``; ``typical``, ``documented`` and ``inherited``
+describe the model or another unit and are refused. A ``measured`` constant
+needs a ``method``, any constant naming a ``reference`` needs an
+``uncertainty``, and an ``unknown`` one has ``value: null``. A constant
+replaced by the calibration script keeps its predecessors under ``history``,
+newest first.
+
+**A file that is wrong fails loudly.** Malformed YAML, an unknown field, a
+revision that differs from what the device reports, or a missing required
+field raises :class:`~bitscope.errors.UnitsFileError` when the instrument is
+opened, naming the file, the serial, the key and, for a syntax error, the line.
+Ignoring a bad file is exactly how a calibrated unit would come to report
+itself uncalibrated with nobody noticing --- or an unverified number come to be
+trusted.
+
+What "uncalibrated" means
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A unit with no entry is fully usable. Its unit-level constants are
+:attr:`~bitscope.models.Provenance.TYPICAL`: the clock at the vendor's nominal
+40 MHz, everything else at unit 1's values. Its volts are therefore good to
+about 2 % plus whatever separates it from unit 1, and its seconds to the
+crystal's 100 ppm rating. ``TYPICAL`` is not trusted, so
+``volts_are_absolute`` and ``seconds_are_absolute`` both report ``False``,
+and the GUI shows an *uncalibrated unit: typical constants* badge.
+
+A partial entry is honoured constant by constant. A unit with a measured clock
+and nothing else reports ``seconds_are_absolute = True`` and
+``volts_are_absolute = False``, which is the truth. A channel's volts are
+absolute only when the converter (its scale, offset and bottom limit), that
+channel's gain **and** its offset are all trusted, so "absolute" vouches for
+zero as well as for scale.
+
+.. note::
+
+   **Without the units file, your own calibrated unit reads uncalibrated.**
+   That is correct rather than a fault: the driver cannot know a unit it has no
+   entry for. Point ``BITSCOPE_UNITS`` at the file, or put it at the default
+   path:
+
+   .. code-block:: sh
+
+      export BITSCOPE_UNITS=bench/units.yaml     # relative: run from the repository root
+      pytest -q -m hardware --expect-absolute yes
+
+   A relative ``BITSCOPE_UNITS`` resolves against the current directory, so run
+   from the repository root or give an absolute path. The hardware tier always
+   checks every absolute flag --- the converter's, the clock's, and each
+   channel's volts --- against what the selected file's entry for the unit
+   says. ``--expect-absolute yes|no`` additionally requires every one of them
+   to read as given, so a run against the wrong file fails instead of agreeing
+   with it.
+
+Writing the file
+~~~~~~~~~~~~~~~~
+
+Edit it by hand if you like --- comments are kept --- but the calibration
+script writes it for you. Every mode of ``spike/calibrate_absolute.py`` takes
+``--write [PATH]`` (the active file by default), with ``--reference`` naming
+what the applied value came from and ``--uncertainty-rel`` its relative
+uncertainty. The script records each result as ``measured`` under the attached
+unit's serial, generates the note from the run, and moves the entry it
+replaces into ``history``. An offset's uncertainty is the larger of the
+relative figure and the reading's own spread, since a relative uncertainty on
+a value near zero would claim an exactness the measurement does not have.
+
+Without ``--write`` nothing is written: the script prints the new value beside
+the one it would replace, and where it would write. Run it twice; the second
+run shows whether the first converged.
+
+The write goes through :func:`~bitscope.units.write_unit_constants`, which
+validates the whole result before replacing the file atomically, so a reader
+sees the old file or the new one and never a partial one. There is **no
+lock**: do not run two writers against one file at once.
+
+.. note::
+
+   **Re-anchoring the voltage scale leaves both channels' gains alone.**
+   ``voltage`` mode on channel X rescales only the five shared converter
+   constants and writes no channel gain or offset. Its factor ``k`` is a ratio
+   of converter volts with channel X's own correction backed out of both the
+   applied and the reported value, so X's gain and offset cancel out of it; the
+   rescale is common to both channels, and each channel's existing correction
+   stays valid over it. Re-establish the gains with ``channel`` mode only if
+   they were obtained some other way.
+
+Bringing up a new unit
+----------------------
+
+What to do when a further BS10U is plugged in, in order. First select the
+units file for the whole session, so that every step below reads and writes
+the same one (a relative path resolves against the current directory: run
+from the repository root, or give an absolute path):
+
+.. code-block:: sh
+
+   export BITSCOPE_UNITS=<units file>
+
+Each step that writes is a ``--write`` run of ``spike/calibrate_absolute.py``;
+with more than one unit attached, name the new one with ``--serial`` on every
+command.
+
+1. **Find its serial.** ``python -m serial.tools.list_ports -v`` lists it,
+   with the USB descriptor strings; record the output and the ``?`` reply, and
+   photograph the board. With two units attached and none chosen,
+   :class:`~bitscope.scope.Scope` raises
+   :class:`~bitscope.scope.AmbiguousDeviceError`, which lists both.
+
+2. **Snapshot its registers at power-on**, before anything is written to it,
+   and compare against unit 1's:
+
+   .. code-block:: sh
+
+      python3 spike/snapshot_registers.py --serial <serial> -o unit2_power_on.txt
+      diff tests/fixtures/power_on_registers.txt unit2_power_on.txt
+
+   The power-on converter values and the PLL settings are assumed to be the
+   same on every unit and stay in the model. Any that differ belong to the
+   unit instead, which is a code change, not a units-file entry.
+
+3. **Add a stub entry** --- the serial, ``revision`` and a ``label``, with no
+   constants --- and confirm the unit still reads uncalibrated: the GUI
+   (``bitscope-scope --serial <serial>``) shows the badge, and
+   ``pytest -q -m hardware --serial <serial> --expect-absolute no`` passes.
+
+4. **Measure each channel's zero**, input tied to its ground pin:
+
+   .. code-block:: sh
+
+      python3 spike/calibrate_absolute.py channel --zero --channel A --serial <serial> \
+          --write --reference "input tied to ground" --uncertainty-rel 0
+      python3 spike/calibrate_absolute.py channel --zero --channel B --serial <serial> \
+          --write --reference "input tied to ground" --uncertainty-rel 0
+
+5. **Anchor the voltage scale on channel B** against a known DC source --- a
+   meter reading, or failing that a regulator rail and its tolerance:
+
+   .. code-block:: sh
+
+      python3 spike/calibrate_absolute.py voltage --applied <volts> --channel B \
+          --serial <serial> --write --reference "<source>" --uncertainty-rel <fraction>
+
+6. **Each channel's gain against the new anchor:** the same source on channel
+   B, then moved to channel A (substitution). This must come after step 5,
+   which it depends on. The anchor writes no channel gain, so a new unit's
+   gains are still ``typical`` until this step; on channel B it confirms a
+   gain of about 1.0 and records it as this unit's own.
+
+   .. code-block:: sh
+
+      python3 spike/calibrate_absolute.py channel --applied <volts> --channel B \
+          --serial <serial> --write --reference "<source>" --uncertainty-rel <fraction>
+      python3 spike/calibrate_absolute.py channel --applied <volts> --channel A \
+          --serial <serial> --write --reference "<source>" --uncertainty-rel <fraction>
+
+7. **Measure the clock** against a frequency reference that has itself been
+   transferred from the host's NTP-disciplined clock. A stock crystal is not
+   good enough: the board used for unit 1 ran 635 ppm fast, ten times the
+   effect being measured. The fixture, the transfer, and how the result is
+   checked are in :doc:`clock`.
+
+   .. code-block:: sh
+
+      python3 spike/calibrate_absolute.py time --applied <hz> --channel A \
+          --serial <serial> --write --reference "<source>" --uncertainty-rel <fraction>
+
+8. **Run the hardware tier against it**, expecting every absolute flag ---
+   converter, clock, and each channel's volts --- to read ``True``, and look at
+   the status bar: the badge should be gone.
+
+   .. code-block:: sh
+
+      pytest -q -m hardware --serial <serial> --expect-absolute yes

@@ -28,10 +28,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from pathlib import Path
+from types import MappingProxyType
 
 from bitscope.models import DeviceModel, identify
 from bitscope.registers import REGISTERS, Register, register
 from bitscope.transport import Transport
+from bitscope.units import UnitsFile, load_units, resolve_model
 
 #: Beyond this many steps, re-seeding the address pointer with ``<addr>@`` (three
 #: characters) is no longer than walking it with ``n``. Matching upstream's
@@ -122,10 +125,19 @@ class VirtualMachine:
     ----------
     transport : Transport
         An echo-verified, reply-framed transport.
+    units_path : pathlib.Path or None, optional
+        The units file :meth:`model` reads when the link reports a serial.
+        ``None`` uses :func:`bitscope.units.default_units_path`.
     """
 
-    def __init__(self, transport: Transport):
+    def __init__(self, transport: Transport, *, units_path: Path | None = None):
         self._transport = transport
+        self._units_path = units_path
+        #: The attached unit's resolved model, or None until :meth:`model`
+        #: first runs. Device identity does not change within a session, so it
+        #: is resolved once and kept; :meth:`reset` does not clear it, since
+        #: ``!`` does not change which unit is attached.
+        self._model: DeviceModel | None = None
         self._batch: dict[str, float] | None = None
         #: Analog channel count used by the most recent capture on this device,
         #: or None if none has run. Read and written by
@@ -154,19 +166,36 @@ class VirtualMachine:
         self._transport.issue(b"?")
         return self._transport.read_payload().decode("ascii")
 
-    def model(self) -> DeviceModel:
-        """Identify the attached device and return its constants.
+    def model(self, refresh: bool = False) -> DeviceModel:
+        """Identify the attached unit and return its constants.
 
-        An unrecognised revision yields a model whose constants are all
-        unknown rather than raising, so the device stays usable at the
+        The revision, the link's FTDI serial and the units file are resolved
+        once and cached. The units file is read only when the link reports a
+        serial. An unrecognised revision yields a model whose constants are
+        all unknown rather than raising, so the device stays usable at the
         register level.
+
+        Parameters
+        ----------
+        refresh : bool, optional
+            Re-identify the device and re-read the units file, discarding the
+            cache.
 
         Returns
         -------
         DeviceModel
-            Constants for the attached device, each with its provenance.
+            Constants for the attached unit, each with its provenance.
         """
-        return identify(self.revision())
+        if self._model is not None and not refresh:
+            return self._model
+        base = identify(self.revision())
+        serial = self._transport.serial_number
+        if serial is None:
+            units = UnitsFile(Path(), MappingProxyType({}))
+        else:
+            units = load_units(self._units_path)
+        self._model = resolve_model(base, serial, units)
+        return self._model
 
     def close(self) -> None:
         """Close the underlying transport."""

@@ -10,7 +10,7 @@ from bitscope.errors import (
     ResetFailedError,
     UnsafeCommandError,
 )
-from bitscope.transport import FakeLink, RecordingLink, SerialLink, Transport
+from bitscope.transport import FakeLink, PortInfo, RecordingLink, SerialLink, Transport
 
 from .conftest import FrozenClock
 
@@ -153,7 +153,107 @@ def test_reset_discards_buffered_input():
 def test_serial_link_refuses_a_tty_node():
     """/dev/tty.* blocks on open waiting for carrier detect."""
     with pytest.raises(ValueError, match="carrier detect"):
-        SerialLink("/dev/tty.usbserial-BSVXIUHK")
+        SerialLink("/dev/tty.usbserial-TEST0001")
+
+
+class _Port:
+    def __init__(
+        self, device, serial_number="S1", manufacturer="METACHIP", vid=0x0403, pid=0x6001
+    ):
+        self.device = device
+        self.serial_number = serial_number
+        self.manufacturer = manufacturer
+        self.product = "BA10U BitScope Pocket Analyzer"
+        self.description = "desc"
+        self.vid = vid
+        self.pid = pid
+
+
+def _patch_ports(monkeypatch, ports):
+    monkeypatch.setattr("serial.tools.list_ports.comports", lambda *a, **k: list(ports))
+
+
+def test_ports_keeps_metachip_and_absent_manufacturer(monkeypatch):
+    _patch_ports(
+        monkeypatch,
+        [
+            _Port("/dev/cu.usbserial-A"),
+            _Port("/dev/cu.usbserial-B", manufacturer=None),
+            _Port("/dev/cu.metachip", manufacturer="metachip systems"),
+        ],
+    )
+    assert [p.device for p in SerialLink.ports()] == [
+        "/dev/cu.usbserial-A",
+        "/dev/cu.usbserial-B",
+        "/dev/cu.metachip",
+    ]
+    assert isinstance(SerialLink.ports()[0], PortInfo)
+    assert SerialLink.ports()[0].serial_number == "S1"
+
+
+def test_ports_excludes_other_ftdi_devices_tty_nodes_and_other_ids(monkeypatch):
+    _patch_ports(
+        monkeypatch,
+        [
+            _Port("/dev/cu.usbserial-X", manufacturer="FTDI"),
+            _Port("/dev/tty.usbserial-Y"),
+            _Port("/dev/cu.other", vid=0x1234),
+            _Port("/dev/cu.ok"),
+        ],
+    )
+    assert SerialLink.discover() == ["/dev/cu.ok"]
+
+
+def test_serial_link_takes_its_serial_from_the_matching_port(monkeypatch):
+    import serial
+
+    monkeypatch.setattr(serial, "Serial", lambda *a, **k: object())
+    _patch_ports(
+        monkeypatch,
+        [_Port("/dev/cu.usbserial-A", "AAA"), _Port("/dev/cu.usbserial-B", "BBB")],
+    )
+    assert SerialLink("/dev/cu.usbserial-B").serial_number == "BBB"
+    assert SerialLink("/dev/cu.usbserial-Z").serial_number is None
+
+
+def test_serial_link_opens_even_if_the_port_lookup_fails(monkeypatch):
+    import serial
+
+    def boom(*a, **k):
+        raise OSError("no enumeration")
+
+    monkeypatch.setattr(serial, "Serial", lambda *a, **k: object())
+    monkeypatch.setattr("serial.tools.list_ports.comports", boom)
+    assert SerialLink("/dev/cu.usbserial-A").serial_number is None
+
+
+def test_serial_link_opens_when_the_lookup_raises_anything(monkeypatch):
+    import serial
+
+    def boom(*a, **k):
+        raise TypeError("int() argument must be a string")
+
+    monkeypatch.setattr(serial, "Serial", lambda *a, **k: object())
+    monkeypatch.setattr("serial.tools.list_ports.comports", boom)
+    assert SerialLink("/dev/cu.usbserial-A").serial_number is None
+
+
+def test_serial_link_matches_through_a_symlink(monkeypatch, tmp_path):
+    import serial
+
+    real = tmp_path / "ttyUSB0"
+    real.touch()
+    link = tmp_path / "by-id"
+    link.symlink_to(real)
+    monkeypatch.setattr(serial, "Serial", lambda *a, **k: object())
+    _patch_ports(monkeypatch, [_Port(str(real), "SYM")])
+    assert SerialLink(str(link)).serial_number == "SYM"
+
+
+def test_transport_and_recording_link_carry_the_serial():
+    assert Transport(FakeLink([], serial_number="S")).serial_number == "S"
+    assert Transport(FakeLink([])).serial_number is None
+    assert RecordingLink(FakeLink([], serial_number="S")).serial_number == "S"
 
 
 def test_transport_closes_its_link():

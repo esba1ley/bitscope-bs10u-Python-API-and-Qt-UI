@@ -53,19 +53,6 @@ class FakeCalibration:
     is_absolute = True
 
 
-class FakeConstant:
-    """Just the attribute InstrumentInfo reads."""
-
-    trusted = False
-
-
-class FakeModel:
-    """Just the mapping InstrumentInfo reads."""
-
-    def __init__(self):
-        self.constants = {"primary_clock_rate_hz": FakeConstant()}
-
-
 class FakeScope:
     """Records the thread it was built and used on, and how it was called."""
 
@@ -74,7 +61,9 @@ class FakeScope:
     #: The device-level answer, which is what the worker must report. It
     #: disagrees with ``calibration.is_absolute`` on purpose; see there.
     volts_are_absolute = False
-    model = FakeModel()
+    seconds_are_absolute = False
+    serial = "BSTEST01"
+    unit_label = "bench unit"
 
     def __init__(self, failures=0, channels=("A",), triggered=True):
         self.built_on = threading.get_ident()
@@ -355,3 +344,39 @@ class TestSettings:
 
         accepted = set(inspect.signature(Scope.capture).parameters) - {"self"}
         assert set(AcquisitionSettings().as_capture_kwargs()) <= accepted
+
+
+def test_opening_reports_which_unit_it_is(harness):
+    controller, _scope = harness()
+    assert controller.opened_info.serial == "BSTEST01"
+    assert controller.opened_info.unit_label == "bench unit"
+
+
+def test_serial_reaches_the_scope_constructor(monkeypatch, qtbot):
+    seen = {}
+
+    def fake_scope(port=None, *, serial=None):
+        seen.update(port=port, serial=serial)
+        raise BitScopeError("stop here")
+
+    monkeypatch.setattr("bitscope.gui.acquisition.Scope", fake_scope)
+    controller = AcquisitionController(AcquisitionWorker(serial="BSX"))
+    try:
+        with qtbot.waitSignal(controller.worker.failed, timeout=5000):
+            controller.start()
+    finally:
+        controller.shutdown()
+    assert seen == {"port": None, "serial": "BSX"}
+
+
+def test_an_ambiguous_device_error_reaches_failed_with_both_serials(controllers, qtbot):
+    from bitscope import AmbiguousDeviceError
+
+    def explode():
+        raise AmbiguousDeviceError("two BitScopes attached: /dev/a (S1), /dev/b (S2)")
+
+    controller = controllers(explode, wait_for_open=False)
+    with qtbot.waitSignal(controller.worker.failed, timeout=5000) as blocker:
+        controller.start()
+    assert "S1" in blocker.args[0]
+    assert "S2" in blocker.args[0]

@@ -21,6 +21,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from _port import add_port_arguments, resolve_port
 
 from bitscope import SerialLink, Transport, VirtualMachine, Waveform
 from bitscope.capture import ConfigurationError, capture
@@ -101,13 +102,13 @@ def align(measured, reference_table, samples_per_cycle):
 def main(argv=None):
     """Capture every shape and write a comparison grid."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("port", nargs="?", default="/dev/cu.usbserial-BSVXIUHK")
+    add_port_arguments(ap)
     ap.add_argument("-c", "--channel", default="B", choices=("A", "B"))
     ap.add_argument("-o", "--output", default="docs/_static/phase3_waveforms.png")
     args = ap.parse_args(argv)
 
     captured = []
-    vm = VirtualMachine(Transport(SerialLink(args.port)))
+    vm = VirtualMachine(Transport(SerialLink(resolve_port(ap, args))))
     try:
         vm.reset()
         revision = vm.revision()

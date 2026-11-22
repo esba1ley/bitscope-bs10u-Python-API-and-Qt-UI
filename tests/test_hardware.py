@@ -1,7 +1,7 @@
 """Hardware-in-the-loop tests. Requires a BS10U attached.
 
-Run with ``pytest -m hardware``; the default suite deselects these. Override the
-device node with ``--port``.
+Run with ``pytest -m hardware``; the default suite deselects these. Choose the
+unit with ``--port`` or ``--serial``; with two attached, one is required.
 
 Everything here is confined to virtual-machine registers, which a reset clears.
 Nothing is written to EEPROM.
@@ -227,14 +227,23 @@ def test_the_captured_frequency_matches_what_was_programmed(device, loopback, lo
     assert measured == pytest.approx(loopback.actual_frequency_hz, rel=0.02)
 
 
-def test_the_sample_rate_is_reported_as_verified(device, loopback, loopback_channel):
-    """The clock rate was measured against an external reference on 2026-09-20.
+def test_the_sample_rate_is_verified_only_for_a_trusted_unit_clock(
+    device, loopback, loopback_channel, port, request
+):
+    """A capture's rate is verified exactly when the unit's own clock is trusted.
 
-    Before that it was inherited from a BS05 and the capture had to say so.
+    Unit 1's clock was measured against an external reference on 2026-09-20,
+    but that holds only with its units-file entry selected; without it the
+    clock is the vendor nominal and the capture must say so in a note.
     """
+    _, trusted = _units_file_trust(port)
+    expected = trusted("primary_clock_rate_hz")
     result = _grab(device, loopback_channel)
-    assert result.sample_rate_is_verified is True
-    assert not any("inherited" in note for note in result.notes)
+    assert result.sample_rate_is_verified is expected
+    assert any("not established on this unit" in note for note in result.notes) is not expected
+    wanted = request.config.getoption("--expect-absolute")
+    if wanted is not None:
+        assert result.sample_rate_is_verified is (wanted == "yes")
 
 
 def test_repeat_captures_agree(device, loopback, loopback_channel):
@@ -531,17 +540,83 @@ def test_the_converter_clamp_is_where_it_was_measured(device, loopback, loopback
     assert max(spans) - min(spans) < 0.02 * max(spans), spans
 
 
-def test_the_calibration_reports_itself_as_absolute(device):
-    """The scale was referred to an external 3.3 V rail on 2026-09-20.
+def _units_file_trust(port):
+    """Return the port's FTDI serial and a predicate over its units-file entry.
 
-    It rested on the AWG's own assumed amplitude before that, which was
-    circular: the generator was the thing being measured. The flag says the
-    scale is anchored outside the instrument, not that it is highly accurate
-    --- the reference rail contributes about 2%.
+    The serial comes from port enumeration, not from the model under test, so
+    an expectation built from it is independent of the lookup it checks.
+    """
+    from bitscope.transport import SerialLink
+    from bitscope.units import load_units
+
+    serial = next((i.serial_number for i in SerialLink.ports() if i.device == port), None)
+    if serial is None:
+        pytest.fail(
+            f"{port} is not among the enumerated BitScope ports; cannot key the units file"
+        )
+    entry = load_units().units.get(serial)
+    constants = {} if entry is None else entry.constants
+
+    def trusted(name):
+        return name in constants and constants[name].trusted
+
+    return serial, trusted
+
+
+def test_the_calibration_reports_itself_as_absolute(device, port, request):
+    """Every absolute flag follows the attached unit's own entry in the units file.
+
+    Unit 1's scale was referred to an external 3.3 V rail on 2026-09-20. The
+    expectations are computed from the units file by the unit's FTDI serial,
+    taken from the port enumeration rather than from the model under test, and
+    by the rules restated here rather than imported: the clock alone decides the
+    seconds flag; the converter needs its scale, offset and bottom limit trusted;
+    a channel's volts need the converter and that channel's gain and offset all
+    trusted (D-0032). A miswired file or lookup therefore
+    fails here instead of agreeing with itself. With ``--expect-absolute``,
+    every flag must also equal the stated answer. A flag says the axis is
+    anchored outside the instrument, not that it is accurate.
     """
     from bitscope.calibrate import calibration_for
+    from bitscope.scope import Scope
+    from bitscope.units import load_units
 
-    assert calibration_for(device.model()).is_absolute is True
+    serial, trusted = _units_file_trust(port)
+
+    # Every converter constant that carries volts must be trusted, not the
+    # scale alone (D-0032); lo_min and hi_max are register codes.
+    scale = all(
+        trusted(name)
+        for name in ("converter_scale_v", "converter_offset_v", "converter_bottom_limit_v")
+    )
+    expected = {
+        "converter": scale,
+        "seconds": trusted("primary_clock_rate_hz"),
+        **{
+            f"volts {ch}": scale
+            and trusted(f"channel_{ch.lower()}_gain")
+            and trusted(f"channel_{ch.lower()}_offset_v")
+            for ch in ("A", "B")
+        },
+    }
+
+    model = device.model()
+    assert model.serial == serial
+    # Built over the open machine, not a second port: never close it here.
+    scope = Scope(vm=device)
+    actual = {
+        "converter": calibration_for(model).is_absolute,
+        "seconds": scope.seconds_are_absolute,
+        **{
+            f"volts {ch}": scope.calibration.is_absolute and scope.correction(ch).is_absolute
+            for ch in ("A", "B")
+        },
+    }
+    assert actual == expected, f"units file {load_units().path} entry {serial}"
+    assert scope.volts_are_absolute == (expected["volts A"] and expected["volts B"])
+    wanted = request.config.getoption("--expect-absolute")
+    if wanted is not None:
+        assert actual == dict.fromkeys(expected, wanted == "yes")
 
 
 # -- Phase 5: the instrument API ------------------------------------------
@@ -614,22 +689,26 @@ def test_a_narrower_window_gives_the_same_volts(scope, loopback_channel):
     assert narrow.mean_v == pytest.approx(wide.mean_v, abs=0.2)
 
 
-def test_the_scope_reports_both_axes_as_traceable(scope, loopback_channel):
-    """Both calibrations were closed on 2026-09-20, against separate references.
+def test_a_trace_carries_its_scopes_absolute_flags(scope, loopback_channel, request):
+    """A trace reports the axes its own unit has anchored, and no others.
 
-    The flags stayed deliberately independent throughout, so closing one never
-    implied the other: time was settled against a transferred crystal hours
-    before voltage was settled against a regulator rail. Neither flag claims
-    accuracy --- each constant's note carries its own uncertainty, 25 ppm for
-    the clock and about 2% for the voltage scale.
+    Unit 1's calibrations were closed on 2026-09-20 against separate
+    references, so the two flags are independent: either may hold without the
+    other. Which of them hold for the attached unit is pinned to its units-file
+    entry by :func:`test_the_calibration_reports_itself_as_absolute`; this test
+    checks a capture passes them through. Neither flag claims accuracy.
     """
     scope.generate(1000.0)
     try:
         trace = scope.capture(channels=(loopback_channel,), duration_s=4e-3)[loopback_channel]
     finally:
         scope.stop_generator()
-    assert trace.seconds_are_absolute is True
-    assert trace.volts_are_absolute is True
+    volts = scope.calibration.is_absolute and scope.correction(loopback_channel).is_absolute
+    assert trace.seconds_are_absolute is scope.seconds_are_absolute
+    assert trace.volts_are_absolute is volts
+    wanted = request.config.getoption("--expect-absolute")
+    if wanted is not None:
+        assert (trace.seconds_are_absolute, trace.volts_are_absolute) == (wanted == "yes",) * 2
 
 
 def test_the_time_axis_zero_lands_on_the_triggering_edge(scope, loopback_channel):

@@ -184,7 +184,40 @@ class TestMainWindow:
     def test_the_window_builds_without_touching_hardware(self, window):
         assert not window.run_button.isEnabled(), "controls must wait for an instrument"
         assert not window.single_button.isEnabled()
+
+    def test_the_badge_waits_for_an_instrument(self, window):
+        """Nothing is open, so there is no unit to call uncalibrated yet."""
+        assert window.calibration_label.isHidden()
+        assert "typical constants" in window.calibration_label.toolTip().lower()
+
+    def test_a_failed_open_leaves_the_badge_hidden(self, window):
+        window._on_failed("could not open the instrument: no BitScope found")
+        assert window.calibration_label.isHidden()
+
+    def test_a_failure_after_opening_keeps_the_badge(self, window):
+        """A capture failure leaves the unit open; the badge still describes it."""
+        from bitscope.gui.acquisition import InstrumentInfo
+
+        window._on_opened(
+            InstrumentInfo("BS001003", "/dev/fake", widest_window_v=(-5.22, 8.03))
+        )
+        window._on_failed("capture failed: timeout")
         assert window.calibration_label.text() == UNCALIBRATED_BADGE
+        assert not window.calibration_label.isHidden()
+
+    def test_an_unlabelled_unit_names_its_serial_once(self, window):
+        from bitscope.gui.acquisition import InstrumentInfo
+
+        window._on_opened(
+            InstrumentInfo(
+                "BS001003",
+                "/dev/fake",
+                widest_window_v=(-5.22, 8.03),
+                serial="BSX",
+                unit_label="BSX",
+            )
+        )
+        assert window.device_label.text() == "BS001003 \u00b7 BSX on /dev/fake"
 
     def test_every_panel_waits_for_an_instrument(self, window):
         for panel in (*window.panels, window.generator):
@@ -202,7 +235,7 @@ class TestMainWindow:
         assert window.channels.low_v.minimum() == pytest.approx(info.widest_window_v[0])
         assert window.channels.high_v.maximum() == pytest.approx(info.widest_window_v[1])
         assert window.channels.window_v == pytest.approx((-1.0, 4.5))
-        assert window.device_label.text() == "BS001003 on /dev/fake"
+        assert window.device_label.text() == "BS001003 \u00b7 unidentified on /dev/fake"
 
     def test_the_settings_are_folded_from_every_panel(self, window):
         window.timebase.samples.setValue(2048)
@@ -245,6 +278,53 @@ class TestMainWindow:
         )
         assert window.calibration_label.text() == ""
 
+    def test_the_status_bar_names_the_unit_and_its_serial(self, window):
+        from bitscope.gui.acquisition import InstrumentInfo
+
+        window._on_opened(
+            InstrumentInfo(
+                "BS001003",
+                "/dev/fake",
+                widest_window_v=(-5.22, 8.03),
+                serial="BSVXIUHK",
+                unit_label="unit 1",
+            )
+        )
+        assert window.device_label.text() == "BS001003 \u00b7 unit 1 (BSVXIUHK) on /dev/fake"
+
+    def test_an_uncalibrated_unit_shows_the_badge(self, window):
+        from bitscope.gui.acquisition import InstrumentInfo
+
+        window._on_opened(
+            InstrumentInfo(
+                "BS001003",
+                "/dev/fake",
+                widest_window_v=(-5.22, 8.03),
+                volts_are_absolute=True,
+                seconds_are_absolute=False,
+            )
+        )
+        assert window.calibration_label.text() == "uncalibrated unit: typical constants"
+        assert not window.calibration_label.isHidden()
+
+    def test_a_calibrated_unit_hides_the_badge(self, window):
+        from bitscope.gui.acquisition import InstrumentInfo
+
+        window._on_opened(
+            InstrumentInfo(
+                "BS001003",
+                "/dev/fake",
+                widest_window_v=(-5.22, 8.03),
+                volts_are_absolute=True,
+                seconds_are_absolute=True,
+            )
+        )
+        assert window.calibration_label.isHidden()
+
+    def test_an_ambiguity_error_reaches_the_status_bar_intact(self, window):
+        window._on_failed("could not open the instrument: two attached: A (S1), B (S2)")
+        assert "A (S1), B (S2)" in window.device_label.text()
+
     def test_changing_the_timebase_clears_the_views(self, window, qtbot):
         """A trail drawn at one timebase under a live trace at another is wrong.
 
@@ -274,6 +354,11 @@ class TestMainWindow:
         args = build_parser().parse_args(["/dev/cu.usbserial-X", "--samples", "2048"])
         assert args.port == "/dev/cu.usbserial-X"
         assert args.samples == 2048
+
+    def test_the_parser_accepts_a_serial(self):
+        args = build_parser().parse_args(["--serial", "BSVXIUHK"])
+        assert args.serial == "BSVXIUHK"
+        assert args.port is None
 
     def test_the_parser_defaults_to_discovery(self):
         assert build_parser().parse_args([]).port is None

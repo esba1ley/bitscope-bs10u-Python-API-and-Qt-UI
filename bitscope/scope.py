@@ -9,23 +9,30 @@ one speaks in **volts and seconds**, and is what you should normally use::
         trace = scope.capture(duration_s=4e-3, volts=(-1, 4.5))["A"]
         print(trace.volts[:10], trace.seconds[:10])
 
+With more than one BitScope attached, ``Scope(serial=...)`` chooses one;
+:meth:`Scope.discover` refuses to guess.
+
 Honesty about accuracy
 ----------------------
-Both of this instrument's axes are now referred to a reference outside it, and
-:class:`Trace` says which rather than letting a caller assume:
+Calibration is **per unit**: the constants come from the attached unit's entry
+in a units file, keyed by its USB serial (:mod:`bitscope.units`), and
+:class:`Trace` says whether its axes are referred to a reference outside the
+instrument rather than letting a caller assume:
 
 ``volts_are_absolute``
-    True on this model: the converter scale is anchored to an external
-    regulated rail, and each channel carries its own gain against it.
+    True when the unit's converter scale, offset and bottom limit and this
+    channel's gain and offset are all trusted --- measured or derived on this
+    unit. Unit 1's scale is
+    anchored to an external regulated rail.
 ``seconds_are_absolute``
-    True on this model: the primary clock rate was measured against a
-    reference transferred from the host's NTP-disciplined clock.
+    True when the unit's primary clock rate is trusted. Unit 1's was measured
+    against a reference transferred from the host's NTP-disciplined clock.
 
-Read either flag as "referred to an outside reference", **never** as
-"accurate". The volts axis inherits the rail's own ~2 % tolerance and the
-seconds axis about +/- 25 ppm; a channel whose gain has not been established
-reports ``volts_are_absolute = False`` on its own trace while the other
-channel may report ``True``. See ``.claude/ARCHITECTURE.md``.
+A unit with no entry is usable on typical constants and reports both flags
+``False``. Read either flag as "referred to an outside reference", **never** as
+"accurate": unit 1's volts axis inherits the rail's own ~2 % tolerance and its
+seconds axis about +/- 25 ppm, and one channel may report ``False`` while the
+other reports ``True``. See ``.claude/ARCHITECTURE.md``.
 """
 
 from __future__ import annotations
@@ -56,6 +63,14 @@ if TYPE_CHECKING:
 
 class NoDeviceError(BitScopeError):
     """No BitScope could be found."""
+
+
+class AmbiguousDeviceError(NoDeviceError):
+    """More than one BitScope is attached and nothing said which to open.
+
+    A subclass of :class:`NoDeviceError`, so existing handlers still catch it:
+    from the caller's side, the device it meant could not be determined.
+    """
 
 
 def time_axis(
@@ -264,6 +279,10 @@ class Scope:
     ----------
     port : str, optional
         Device node. Omit to discover one.
+    serial : str, optional
+        USB serial of the unit to open, chosen among the discovered BitScopes.
+        Cannot be combined with ``port`` or ``vm``, which already say which
+        unit is meant.
     vm : VirtualMachine, optional
         An already-built virtual machine to drive instead of opening a port.
         Chiefly for testing against a fake transport, but also the escape hatch
@@ -271,38 +290,97 @@ class Scope:
 
     Raises
     ------
+    ValueError
+        If ``serial`` is given together with ``port`` or ``vm``. Either the
+        serial would be silently ignored or it would contradict them.
     NoDeviceError
-        If no port is given, no ``vm`` is supplied, and none can be found.
+        If no port is given, no ``vm`` is supplied, and none can be found; or if
+        ``serial`` names a unit that is not attached, naming those that are.
+    AmbiguousDeviceError
+        If more than one BitScope is attached and neither ``port`` nor
+        ``serial`` says which. The driver refuses to guess: the units differ in
+        their calibration, and the first one listed is an accident of USB
+        enumeration.
     """
 
-    def __init__(self, port: str | None = None, *, vm: VirtualMachine | None = None):
+    def __init__(
+        self,
+        port: str | None = None,
+        *,
+        serial: str | None = None,
+        vm: VirtualMachine | None = None,
+    ):
+        if serial is not None and (port is not None or vm is not None):
+            given = "port" if port is not None else "vm"
+            raise ValueError(
+                f"serial={serial!r} cannot be combined with {given}=; "
+                "pass one way of choosing the unit"
+            )
         if vm is not None:
             self.port = port or "<injected>"
             self._vm = vm
         else:
             if port is None:
-                found = SerialLink.discover()
-                if not found:
-                    raise NoDeviceError(
-                        "no BitScope found. Check it is plugged in and appears as "
-                        "/dev/cu.usbserial-*"
-                    )
-                port = found[0]
+                port = self._choose_port(serial)
             self.port = port
             self._vm = VirtualMachine(Transport(SerialLink(port)))
-            self._vm.reset()
-        self._model = self._vm.model()
-        self._calibration = calibration_for(self._model)
-        self._corrections = corrections_for(self._model)
+        try:
+            if vm is None:
+                self._vm.reset()
+            self._model = self._vm.model()
+            self._calibration = calibration_for(self._model)
+            self._corrections = corrections_for(self._model)
+        except BaseException:
+            # A link this constructor opened has no other owner: no Scope
+            # exists to close it, so a units-file error would leak the port
+            # (and hold it against the next open). An injected vm belongs to
+            # the caller, who closes it.
+            if vm is None:
+                self._vm.close()
+            raise
         self._generator_running = False
+
+    @staticmethod
+    def _choose_port(serial: str | None) -> str:
+        """Pick the device node to open among the discovered BitScopes."""
+        found = SerialLink.ports()
+        if serial is not None:
+            for info in found:
+                if info.serial_number == serial:
+                    return info.device
+            seen = ", ".join(info.serial_number or "no serial" for info in found)
+            raise NoDeviceError(
+                f"no BitScope with serial {serial!r} found; "
+                + (f"found {seen}" if found else "no BitScope is attached at all")
+            )
+        if not found:
+            raise NoDeviceError(
+                "no BitScope found. Check it is plugged in and appears as /dev/cu.usbserial-*"
+            )
+        if len(found) > 1:
+            listed = ", ".join(
+                f"{info.device} ({info.serial_number or 'no serial'})" for info in found
+            )
+            raise AmbiguousDeviceError(
+                f"{len(found)} BitScopes found: {listed}. Pass serial= or port= to choose one"
+            )
+        return found[0].device
 
     @classmethod
     def discover(cls) -> Scope:
-        """Open the first BitScope found.
+        """Open the one attached BitScope.
 
         Returns
         -------
         Scope
+
+        Raises
+        ------
+        NoDeviceError
+            If no BitScope is attached.
+        AmbiguousDeviceError
+            If more than one is attached. Construct :class:`Scope` with
+            ``serial=`` or a port to choose one.
         """
         return cls()
 
@@ -325,8 +403,21 @@ class Scope:
         self.close()
 
     def __repr__(self) -> str:
-        """Describe the connected instrument."""
-        return f"<Scope {self._model.revision} on {self.port}>"
+        """Describe the connected instrument.
+
+        ``<Scope BS001003 · <serial> (unit 1) on /dev/cu.usbserial-<serial>>``
+        for a labelled unit. Without a label the serial stands alone, and
+        without a serial the unit is ``unidentified``.
+        """
+        serial = self.serial
+        label = self._model.label
+        if serial is None:
+            unit = self.unit_label
+        elif label:
+            unit = f"{serial} ({label})"
+        else:
+            unit = serial
+        return f"<Scope {self._model.revision} \u00b7 {unit} on {self.port}>"
 
     # -- what is attached --------------------------------------------------
 
@@ -334,6 +425,19 @@ class Scope:
     def model(self) -> DeviceModel:
         """Constants for the attached device, each with its provenance."""
         return self._model
+
+    @property
+    def serial(self) -> str | None:
+        """USB serial of the attached unit, or ``None`` if the link reports none."""
+        return self._model.serial
+
+    @property
+    def unit_label(self) -> str:
+        """The attached unit's units-file label, else its serial.
+
+        ``"unidentified"`` when neither is known.
+        """
+        return self._model.label or self._model.serial or "unidentified"
 
     @property
     def calibration(self) -> ConverterCalibration:
@@ -375,6 +479,15 @@ class Scope:
         return self._calibration.is_absolute and all(
             correction.is_absolute for correction in self._corrections.values()
         )
+
+    @property
+    def seconds_are_absolute(self) -> bool:
+        """Whether the time axis is referred to an outside reference.
+
+        True when this unit's primary clock rate is trusted --- measured or
+        derived for this unit, not a revision's typical value.
+        """
+        return self._model.constants["primary_clock_rate_hz"].trusted
 
     @property
     def revision(self) -> str:
@@ -507,7 +620,7 @@ class Scope:
             awg_running=self._generator_running,
         )
 
-        seconds_absolute = self._model.constants["primary_clock_rate_hz"].trusted
+        seconds_absolute = self.seconds_are_absolute
 
         traces = {}
         for name in captured.channels:

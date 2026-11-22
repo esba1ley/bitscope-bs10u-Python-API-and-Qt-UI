@@ -130,6 +130,11 @@ class InstrumentInfo:
         The largest input window the device can select, as ``(low, high)``.
     volts_are_absolute, seconds_are_absolute : bool
         Whether each axis is traceable to a reference.
+    serial : str or None
+        The attached unit's serial number, or ``None`` if it could not be read.
+    unit_label : str
+        The unit's name from the units file, else its serial, else
+        ``"unidentified"``.
     """
 
     revision: str
@@ -137,6 +142,8 @@ class InstrumentInfo:
     widest_window_v: tuple[float, float]
     volts_are_absolute: bool = False
     seconds_are_absolute: bool = False
+    serial: str | None = None
+    unit_label: str = "unidentified"
 
 
 @dataclass(frozen=True)
@@ -206,6 +213,9 @@ class AcquisitionWorker(QObject):
         Returns the object to drive. Called **on the worker thread** during
         :meth:`start`. Chiefly for tests, which pass a factory building a
         ``Scope`` over a fake transport; the default opens the real device.
+    serial : str, optional
+        Serial number of the unit to open, for choosing among several. Not
+        combinable with ``port``; :class:`~bitscope.scope.Scope` refuses that.
 
     Attributes
     ----------
@@ -239,9 +249,11 @@ class AcquisitionWorker(QObject):
         port: str | None = None,
         settings: AcquisitionSettings | None = None,
         scope_factory: Callable[[], Scope] | None = None,
+        serial: str | None = None,
     ):
         super().__init__()
         self._port = port
+        self._serial = serial
         self._settings = settings or AcquisitionSettings()
         self._scope_factory = scope_factory
         self._scope: Scope | None = None
@@ -299,7 +311,9 @@ class AcquisitionWorker(QObject):
 
         try:
             self._scope = (
-                self._scope_factory() if self._scope_factory is not None else Scope(self._port)
+                self._scope_factory()
+                if self._scope_factory is not None
+                else Scope(self._port, serial=self._serial)
             )
         except (BitScopeError, NoDeviceError, OSError) as exc:
             self.failed.emit(f"could not open the instrument: {exc}")
@@ -325,9 +339,9 @@ class AcquisitionWorker(QObject):
                 port=self._scope.port,
                 widest_window_v=self._scope.widest_window_v,
                 volts_are_absolute=self._scope.volts_are_absolute,
-                seconds_are_absolute=self._scope.model.constants[
-                    "primary_clock_rate_hz"
-                ].trusted,
+                seconds_are_absolute=self._scope.seconds_are_absolute,
+                serial=self._scope.serial,
+                unit_label=self._scope.unit_label,
             )
         )
 

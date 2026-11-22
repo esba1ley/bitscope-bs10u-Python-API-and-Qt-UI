@@ -11,7 +11,8 @@ machine with no GUI stack at all.
 
    pip install -e '.[gui]'
    bitscope-scope                      # discovers the instrument
-   bitscope-scope /dev/cu.usbserial-BSVXIUHK --samples 2000
+   bitscope-scope /dev/cu.usbserial-<serial> --samples 2000
+   bitscope-scope --serial <serial>    # chooses among several attached units
 
 .. figure:: _static/gui_m3_scope.png
    :alt: The oscilloscope window showing a 2 kHz triangle wave on channel A
@@ -21,6 +22,12 @@ machine with no GUI stack at all.
    channel B enabled and grounded. Both axes are anchored, so neither carries
    the qualifier the GUI shows while a scale is referred to nothing and the
    status bar carries no badge; see :ref:`gui-honesty`.
+
+With more than one BitScope attached and nothing chosen, the status bar reports
+the error, which lists each device and its serial; relaunch with ``--serial``.
+The status bar otherwise names the unit and its serial, and an
+``uncalibrated unit: typical constants`` badge appears while either axis is not
+referred to a reference.
 
 What is built
 -------------
@@ -311,14 +318,17 @@ Saying which numbers are trustworthy
 ------------------------------------
 
 :attr:`~bitscope.scope.Trace.volts_are_absolute` and
-:attr:`~bitscope.scope.Trace.seconds_are_absolute` both report ``True`` on this
-unit today --- time to about ± 25 ppm, volts to ~2 %. Read either as "referred
-to a reference outside the instrument", never as "accurate"; :doc:`calibration`
-carries what each one is anchored to and what that anchor is worth.
+:attr:`~bitscope.scope.Trace.seconds_are_absolute` both report ``True`` for
+the bench unit with its units-file entry selected --- time to about ± 25 ppm,
+volts to ~2 % --- and ``False`` for a unit with no entry (:ref:`units-file`).
+Read either as "referred to a reference outside the instrument", never as
+"accurate"; :doc:`calibration` carries what each one is anchored to and what
+that anchor is worth.
 
 The GUI surfaces whichever answer it gets rather than burying it. While a scale
 is referred to nothing, the axis labels read ``volts (uncalibrated)`` and
-``time from trigger (uncalibrated)`` and a badge sits in the status bar; once
+``time from trigger (uncalibrated)`` and an *uncalibrated unit: typical
+constants* badge sits in the status bar; once
 it is anchored, the qualifier and the badge disappear with **no GUI change**,
 because the constants are data, not structure. There is a test for exactly
 that, and it is what made the change of state a no-op here.

@@ -19,6 +19,7 @@ import itertools
 import sys
 
 import numpy as np
+from _port import add_port_arguments, resolve_port
 
 from bitscope import SerialLink, Transport, VirtualMachine, Waveform
 from bitscope.capture import ConfigurationError, capture
@@ -76,14 +77,14 @@ def measure(vm, channel, lo, hi):
 def main(argv=None):
     """Sweep converter settings and report the window each selects."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("port", nargs="?", default="/dev/cu.usbserial-BSVXIUHK")
+    add_port_arguments(ap)
     ap.add_argument("-c", "--channel", default="B", choices=("A", "B"))
     args = ap.parse_args(argv)
 
     grid = [0.05, 0.15, 0.25, 0.35, 0.45]
     highs = [0.55, 0.65, 0.75, 0.85, 0.95]
     rows = []
-    vm = VirtualMachine(Transport(SerialLink(args.port)))
+    vm = VirtualMachine(Transport(SerialLink(resolve_port(ap, args))))
     try:
         vm.reset()
         print(f"revision: {vm.revision()}   channel: {args.channel}")

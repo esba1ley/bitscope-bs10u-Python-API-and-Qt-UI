@@ -5,6 +5,134 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0033 — Reference clock transfers to `time.monotonic()`, its rate measured by an NTP bracket
+
+**Status:** Accepted · 2026-11-21
+
+**Context:** The clock-transfer method used `time.time()` as the host reference,
+because it is NTP-disciplined and `time.monotonic()` is not (JOURNAL C-21).
+On 2026-11-21, while validating the rebuilt fixture on unit 1, a ten-minute run
+on `time.time()` implied a clock 55 ppm low, outside the stored ±25 ppm. The two
+host clocks disagreed by 58 ppm, and the wall clock's residuals were ten times
+monotonic's. The 30-minute rerun recorded raw marks and showed the cause: NTP
+stepped `time.time()` by ~12 ms in the middle of the run. Disciplined is not
+the same as steady; the discipline is applied in steps and slews at moments the
+measurement does not choose.
+
+**Decision:** Fit the marks on `time.monotonic()`, which is never adjusted, and
+correct that fit by monotonic's rate against NTP, measured by five `sntp`
+queries before the run and five after (`clock_transfer.py --reference monotonic
+--ntp-server <server>`). Both host clocks are still fitted and recorded. The
+bench owner chose monotonic; the bracket is what makes it traceable.
+
+**Consequences:** The host link is good to ~2.4 ppm over 30 minutes, from the
+queries' stated errors, and ~1.2 ppm over an hour. It no longer depends on when NTP
+chooses to act. `sntp` is read-only and needs no privileges. Monotonic alone
+ran 4.32 ppm slow over the run, so dropping the bracket would leave an unbounded
+bias of that size; the bracket is required, not optional polish. Rejected:
+`time.time()` alone (shown unsafe); monotonic alone (unbounded, which is C-21's
+point); `time.time()` with step detection (needs a model of how the system
+applies NTP corrections, and discards data). A network path asymmetry constant
+across the run cancels in the bracket and is not covered. Evidence and budget:
+ARCHITECTURE, "Primary clock, re-measured (2026-11-21)"; `docs/clock.rst`.
+
+---
+
+## D-0032 — ~~A channel's volts are absolute only if its gain and offset are both trusted~~ Volts are absolute only if every constant carrying them is trusted *(amended 2026-11-15)*
+
+**Status:** Accepted · 2026-11-14 · amended 2026-11-15
+
+**Context:** `corrections_for` set a channel's `is_absolute` from its gain
+alone. With per-unit constants (D-0029), a unit whose entry has a measured
+scale and gains but no measured offsets would report absolute volts while
+applying another unit's offsets, about 5 mV.
+
+**Decision:** A channel reports `is_absolute` only when its gain **and** its
+offset are trusted.
+
+**Consequences:** "Absolute" now vouches for zero as well as scale. No change
+for unit 1, whose offsets are `derived`. Bringing up a unit needs the grounded
+`channel --zero` pass on each channel before its volts read absolute. Rejected:
+keeping the gain-only rule and documenting that "absolute" does not cover the
+offset --- a flag whose meaning needs a footnote is the problem D-0020 exists
+to prevent. Spec: `.claude/specs/2026-11-14-per-unit-calibration-design.md`.
+
+**Amendment (2026-11-15, after the final review): the converter too.** The
+rule above stopped at the channel. ~~`calibration_for` sets
+`ConverterCalibration.is_absolute` from `converter_scale_v` alone.~~ It now
+requires `converter_scale_v`, `converter_offset_v` **and**
+`converter_bottom_limit_v` all trusted --- every converter constant that carries
+volts; `converter_lo_min` and `converter_hi_max` are register codes. A unit
+whose entry measured the scale but left the offset `TYPICAL` would otherwise
+report absolute volts with another unit's offset in them, the same gap the
+channel rule closed. No change for unit 1, whose three are all trusted. The
+hardware tier computes its expectation by the same three-constant rule.
+
+---
+
+## D-0031 — Resolve unit identity through the link; cache the model on the VM
+
+**Status:** Accepted · 2026-11-14
+
+**Context:** `capture()` and `start_waveform()` read constants through
+`vm.model()` on every call (`capture.py:647`, `generator.py:185`), bypassing
+`Scope`. Per-unit constants resolved in `Scope` alone would leave the clock
+wrong on exactly the paths that use it.
+
+**Decision:** The FTDI serial travels with the link: `SerialLink`,
+`Transport`, and `FakeLink`/`RecordingLink` all expose `serial_number`.
+`VirtualMachine.model()` resolves revision, serial and units file once and
+caches the result; `model(refresh=True)` re-identifies. Discovery excludes
+FTDI devices whose manufacturer string is present and not `METACHIP`, and more
+than one BitScope with no port or serial named raises `AmbiguousDeviceError`.
+
+**Consequences:** `capture.py` and `generator.py` need no change, and each
+capture saves a `?` round trip. An edit to the units file is not seen until
+the device is reopened or refreshed. ~~Every scripted test that encodes one `?`
+per `model()` call changes.~~ *(Corrected below.)* Rejected: passing constants
+explicitly into `capture()` and `start_waveform()` (widens two public
+signatures to fix a lookup); resolving in `Scope` only (leaves the clock
+wrong).
+
+**Amendment (2026-11-15), as implemented.**
+
+- **No scripted test changed.** Every scripted exchange encodes at most one
+  `?`, and the first `model()` call still sends it; the ~35 the plan counted
+  were literals in `test_transport.py`, not repeated identifications.
+- **`Scope(port, serial=...)` is a `ValueError`**, as is `serial` with `vm`.
+  Choosing a unit two ways either ignores one or contradicts it; refusing is
+  the same reasoning as refusing to guess between two units.
+  `AmbiguousDeviceError` subclasses `NoDeviceError`, so existing handlers,
+  the GUI worker's included, still catch it.
+- **`SerialLink` looks the serial up before opening the port**, best-effort
+  and matching device nodes by `os.path.realpath`. Looking it up after the
+  open leaked an open port when enumeration raised, which pyserial does on
+  Linux when a sysfs attribute vanishes mid-scan; a failed lookup now yields
+  `None`, never a failed open.
+
+---
+
+## D-0030 — `Provenance.TYPICAL` for constants not established on this unit
+
+**Status:** Accepted · 2026-11-14
+
+**Context:** An unrecognised unit should still convert counts and ticks, but
+nothing about it has been measured. `PROVISIONAL` already means a caveat on
+*this unit's own* measurement.
+
+**Decision:** Add `Provenance.TYPICAL`, "representative of the model, not
+established on this unit", not in `TRUSTED`. Every unit-level constant in
+`models.py` becomes `TYPICAL`: the clock at the vendor's nominal 40 MHz, the
+rest at unit 1's values with a note saying so. A units file may not use it.
+
+**Consequences:** Both "absolute" flags read `False` for a unit with no entry,
+through the existing `.trusted` checks. Code can tell "measured elsewhere"
+from "measured here with a caveat", which the units-file validator and the
+"unknown serial" tests depend on. Cross-reference D-0020, whose `MEASURED`
+means "on this unit". Rejected: reusing `PROVISIONAL`.
+
+---
+
 ## D-0029 — Per-unit constants live in a units file keyed by FTDI serial
 
 **Status:** Accepted · 2026-11-14
@@ -38,7 +166,7 @@ plain types before building constants, so no ruamel type reaches
 checks still belongs in fields. Verified on 0.18.14 and 0.19.1, the versions in
 the three test environments.
 
-**Consequences:** PyYAML becomes a dependency. Evidence that today lives in
+**Consequences:** ~~PyYAML~~ ruamel.yaml (see the amendment) becomes a dependency. Evidence that today lives in
 free-text notes gains structured fields, and stays in git. A user without a
 units file --- including the bench owner without the variable set --- sees
 uncalibrated axes, which is correct and must be documented rather than worked
@@ -386,6 +514,10 @@ read the value is not exact.
 carries more weight than before. `TRUSTED` membership is unchanged, so
 `require()` and the `volts_are_absolute` / `seconds_are_absolute` flags behave
 exactly as they did. See ARCHITECTURE, "Primary clock, measured".
+
+**Cross-reference (2026-11-15).** "On this unit" is now enforced by storage:
+unit-level constants live per serial in a units file (D-0029), and a value
+measured on another unit is `TYPICAL` (D-0030), not `MEASURED`.
 
 ---
 

@@ -8,17 +8,32 @@ hardware tier is opt-in via ``-m hardware``.
 from __future__ import annotations
 
 import ast
+import itertools
 import pathlib
+from typing import TYPE_CHECKING
 
 import pytest
 
+from bitscope.capture import (
+    TraceStatus,
+    _configure_registers,
+    _dump_registers,
+    plan_capture,
+)
+from bitscope.models import DeviceModel, identify
 from bitscope.transport import FakeLink, Transport
-from bitscope.vm import VirtualMachine
+from bitscope.units import load_units, resolve_model
+from bitscope.vm import VirtualMachine, encode_writes
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+REPO = pathlib.Path(__file__).parent.parent
 
-#: Device node for the hardware tier. Overridden with --port.
-DEFAULT_PORT = "/dev/cu.usbserial-BSVXIUHK"
+#: Device node for the hardware tier. ``None`` means choose by --serial or
+#: discovery; no unit is ever assumed.
+DEFAULT_PORT = None
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -27,6 +42,26 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store",
         default=DEFAULT_PORT,
         help="serial device node for hardware-in-the-loop tests",
+    )
+    parser.addoption(
+        "--serial",
+        action="store",
+        default=None,
+        help="FTDI serial of the unit for hardware tests (used when --port is not given)",
+    )
+    parser.addoption(
+        "--expect-absolute",
+        action="store",
+        default=None,
+        choices=("yes", "no"),
+        help=(
+            "assert every absolute flag of the attached unit (converter, clock, and "
+            "each channel's volts) reads as given: 'yes' with BITSCOPE_UNITS pointing "
+            "at bench/units.yaml, 'no' when no units file applies to the unit -- "
+            "unsetting BITSCOPE_UNITS is not enough if the default "
+            "~/.config/bitscope/units.yaml exists; omitted, the flags are checked "
+            "against the units file only"
+        ),
     )
     parser.addoption(
         "--loopback-channel",
@@ -44,6 +79,29 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "calibration checks; incompatible with the loopback wiring"
         ),
     )
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_units(request, monkeypatch):
+    """Point ``BITSCOPE_UNITS`` at an empty units file, so no test sees the bench's.
+
+    Hardware tests are exempt: they run against the real unit and select the
+    real file themselves.
+    """
+    if request.node.get_closest_marker("hardware"):
+        return
+    monkeypatch.setenv("BITSCOPE_UNITS", str(FIXTURES / "units" / "none.yaml"))
+
+
+@pytest.fixture
+def unit1_model() -> DeviceModel:
+    """Return unit 1 (``BSVXIUHK``) resolved from ``bench/units.yaml``.
+
+    Reads the file by explicit path, not through the environment, so it is
+    unaffected by the hermetic fixture.
+    """
+    units = load_units(REPO / "bench" / "units.yaml")
+    return resolve_model(identify("BS001003"), "BSVXIUHK", units)
 
 
 class FrozenClock:
@@ -123,9 +181,183 @@ def vm_from_script(script, **kwargs) -> tuple[VirtualMachine, FakeLink]:
     return VirtualMachine(transport), link
 
 
+def script_capture(
+    *,
+    revision: str | None = "BS001003",
+    samples: Sequence[int],
+    model: DeviceModel | None = None,
+    channels: Sequence[str] = ("A",),
+    period_s: float = 1e-3,
+    nsamples: int = 1000,
+    trigger: str | None = None,
+    trigger_level: float = 0.5,
+    trigger_falling: bool = False,
+    trigger_position: float = 0.25,
+    timeout_s: float | None = None,
+    converter_lo: float | None = None,
+    converter_hi: float | None = None,
+    awg_running: bool = False,
+    analog_filter: bool = True,
+    cause: TraceStatus = TraceStatus.Done,
+    timestamp: int = 0,
+) -> list[tuple[bytes, list[bytes]]]:
+    r"""Build a :class:`FakeLink` script for one complete capture exchange.
+
+    Replays what ``bitscope.capture._capture_once`` sends: the configuration
+    batch with ``>UD`` folded in, the trace status and buffer address replies,
+    then per channel the dump-register batch with ``>`` and the binary ``A``
+    dump. The register values come from the same ``_configure_registers`` and
+    ``_dump_registers`` the driver calls, compiled by
+    :func:`~bitscope.vm.encode_writes`; this builder owns only the command
+    sequence and the replies. Keyword arguments after ``model`` are those of
+    :func:`bitscope.capture.capture`, so a dict of the arguments a ``Scope``
+    passed to it can be splatted straight in.
+
+    Parameters
+    ----------
+    revision : str or None
+        Prepend the ``?`` identification step answering with this revision, as
+        constructing a ``Scope`` issues it. ``None`` omits it --- for a second
+        capture on the same link, since the virtual machine caches its model.
+    samples : sequence of int
+        Raw counts each channel's dump returns, cycled to fill the dump. Values
+        are taken modulo the sample width (one byte in the fast modes, two in
+        the macro modes, which are offset-binary here as on the wire).
+    model : DeviceModel, optional
+        The model the capture will be planned against --- its clock decides the
+        timebase registers. Defaults to ``identify(revision)``.
+    cause : TraceStatus
+        Why the trace stopped. Must not be ``Wait``.
+    timestamp : int
+        Device timestamp reported with the status.
+
+    Returns
+    -------
+    list of tuple
+        ``(expected_write, response_chunks)`` steps.
+
+    Notes
+    -----
+    The reply framing --- ``<status>\r<timestamp>\r<address>\r`` after the
+    ``>UD`` echo, with no leading empty field --- is derived from what
+    ``VirtualMachine.trace_status`` and ``read_reply_int`` parse, **not** from a
+    recorded hardware transcript. It proves the driver consistent with itself,
+    not with the device.
+
+    A dual-channel capture entered from a single-channel one is taken twice
+    (JOURNAL C-13). Appending a second exchange built with ``revision=None``
+    should script that, but the recipe is **untested**.
+    """
+    if cause is TraceStatus.Wait:
+        raise ValueError("the final status of a trace cannot be Wait")
+    if model is None:
+        model = identify(revision or "BS001003")
+    requested = sorted(c.upper() for c in channels)
+    trigger_channel = (trigger or requested[0]).upper()
+    plan = plan_capture(
+        model,
+        period_s=period_s,
+        nsamples=nsamples,
+        analog_channels=len(requested),
+        trigger_position=trigger_position,
+    )
+    registers = _configure_registers(
+        model,
+        plan,
+        requested=requested,
+        trigger_channel=trigger_channel,
+        trigger_level=trigger_level,
+        trigger_falling=trigger_falling,
+        timeout_s=timeout_s,
+        converter_lo=converter_lo,
+        converter_hi=converter_hi,
+        awg_running=awg_running,
+        analog_filter=analog_filter,
+    )
+
+    script: list[tuple[bytes, list[bytes]]] = []
+    if revision is not None:
+        script.append((b"?", [b"?\r" + revision.encode("ascii") + b"\r"]))
+    configure = encode_writes(registers) + b">UD"
+    # The buffer address the trace ends at; one record past zero keeps the dump's
+    # start address at zero. Dual captures align it down to even, as the driver does.
+    address = plan.nsamples
+    status = f"{int(cause):x}\r{timestamp:x}\r{address:x}\r".encode("ascii")
+    script.append((configure, [configure, status]))
+
+    width = plan.mode.sample_width
+    buffer_width = model.get("capture_buffer_bytes") // width
+    per_channel = plan.nsamples // len(requested)
+    aligned = address - address % 2 if len(requested) == 2 else address
+    counts = list(itertools.islice(itertools.cycle(samples), per_channel))
+    if width == 1:
+        data = bytes(c & 0xFF for c in counts)
+    else:
+        # decode_samples reads big-endian signed and adds 32768.
+        data = b"".join(((c - 32768) & 0xFFFF).to_bytes(2, "big") for c in counts)
+    for dump_channel in range(len(requested)):
+        dump = (
+            encode_writes(
+                _dump_registers(
+                    plan,
+                    address=aligned,
+                    buffer_width=buffer_width,
+                    dump_channel=dump_channel,
+                    per_channel=per_channel,
+                )
+            )
+            + b">"
+        )
+        script.append((dump, [dump]))
+        script.append((b"A", [b"A", data]))
+    return script
+
+
+def resolve_hardware_port(explicit: str | None, serial: str | None) -> str:
+    """Resolve the hardware tier's device node: port, else serial, else discovery.
+
+    Skips when no BitScope is attached; fails, naming them, when several are
+    attached and neither argument chose one --- no unit is ever opened by default.
+
+    Parameters
+    ----------
+    explicit : str or None
+        The ``--port`` value.
+    serial : str or None
+        The ``--serial`` value.
+
+    Returns
+    -------
+    str
+        The device node to open.
+    """
+    if explicit and serial:
+        pytest.fail("--port and --serial both choose the unit; give one")
+    if explicit:
+        return explicit
+    from bitscope.transport import SerialLink
+
+    found = SerialLink.ports()
+    if serial:
+        for info in found:
+            if info.serial_number == serial:
+                return info.device
+        pytest.skip(f"no BitScope with serial {serial!r} attached")
+    if not found:
+        pytest.skip("no BitScope attached")
+    if len(found) > 1:
+        listed = ", ".join(f"{i.device} ({i.serial_number or 'no serial'})" for i in found)
+        pytest.fail(f"{len(found)} BitScopes attached: {listed}. Pass --serial or --port")
+    return found[0].device
+
+
 @pytest.fixture
 def port(request: pytest.FixtureRequest) -> str:
-    return request.config.getoption("--port")
+    """Device node of the unit under test; see :func:`resolve_hardware_port`."""
+    pytest.importorskip("serial")
+    return resolve_hardware_port(
+        request.config.getoption("--port"), request.config.getoption("--serial")
+    )
 
 
 @pytest.fixture

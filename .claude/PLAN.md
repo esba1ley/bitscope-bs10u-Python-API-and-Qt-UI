@@ -347,8 +347,13 @@ bench owner's call, not a criterion this plan can mark met on its own.
 1. **Voltage.** Tie a DC source to a channel, measure it with a multimeter, then
    `python3 spike/calibrate_absolute.py voltage --applied <your reading>`.
    Several voltages across the range give a better estimate than one.
-   Paste the three corrected constants into `bitscope/models.py` and change
-   their provenance from `PROVISIONAL` to `MEASURED`.
+   ~~Paste the three corrected constants into `bitscope/models.py` and change
+   their provenance from `PROVISIONAL` to `MEASURED`.~~ *Superseded 2026-11-15
+   (Phase 8):* unit-level constants no longer live in `models.py`. Add
+   `--write --reference "<meter>" --uncertainty-rel <fraction>` and the script
+   records them, as `measured`, in the units file under the unit's serial.
+   ~~then re-measure the other channel's gain, as the script's warning says.~~
+   The channel gains survive a re-anchor and are not rewritten (JOURNAL C-42).
 2. ~~**Time.**~~ **Done 2026-09-20.** The advice this step used to give was
    wrong and is worth keeping visible: it said an Arduino's crystal-derived
    output "is ample". It is not. The board used here ran **+635 ppm** fast ---
@@ -578,7 +583,7 @@ Two results constrain the UI design:
 
 ---
 
-## Phase 8 — Per-unit calibration
+## Phase 8 — Per-unit calibration  ✅ COMPLETE (2026-11-22)
 
 **Entry:** `develop` current (merged 2026-11-14). No bench needed. **Must land
 before the second unit is plugged in.** Issue 1.
@@ -616,11 +621,63 @@ committed. Design and task list: `.claude/specs/`, written and approved first.
 4. Add a stub entry; confirm the GUI and the hardware tier report it
    uncalibrated.
 5. Calibrate grounded zeros, the rail on B, A by substitution, and the clock,
-   each written to the units file. Run the hardware tier against it.
+   each written to the units file. Clock with the reference-clock fixture
+   (ARCHITECTURE, "Primary clock, measured"), cross-checked by Phase 11's
+   cross-generator ratio against unit 1. Run the
+   hardware tier against it.
 
 ### Outcome
 
-Not started.
+**Complete** (2026-11-22). Code complete 2026-11-15; bench-verified on unit 1
+2026-11-21 and 2026-11-22; merged into `develop` from
+`ft/esbailey/issue-1-per-unit-calibration`. Built as designed in
+`.claude/specs/2026-11-14-per-unit-calibration-design.md`, with two amendments
+made after the final review and recorded there: voltage mode writes no channel
+gain (C-42), so a new unit's gains stay `typical` until bring-up step 6 measures
+them. The structure is in ARCHITECTURE, "Unit identity", and the narrative in
+JOURNAL, 2026-11-15 to 2026-11-22. Every exit criterion is met; on the closing
+day the matrix gave 1218 passed on each of 3.11, 3.12 and 3.13, and the
+hardware tier 65 passed, 2 skipped both with and without the units file.
+
+Not done here, and not a criterion: unit 2 itself. Its arrival checklist above
+is the next use of this phase's work. "Unit identity" stays Open in
+ARCHITECTURE until unit 2's power-on registers confirm which constants are
+truly model-level.
+
+- **Criterion 1 met.** `tests/fixtures/unit_BSVXIUHK_constants.json` froze
+  unit 1's constants before migration, and a test resolves them through
+  `bench/units.yaml` and requires value, provenance and note to be identical.
+- **Criterion 2 met in the protocol tier.** An unrecognised serial resolves to
+  `TYPICAL` and reports both flags `False`
+  (`test_an_unknown_serial_is_absolute_on_neither_axis`). The capture evidence
+  uses serial-less links: every scripted capture runs on an unidentified
+  `FakeLink`, and an unrecognised serial takes the same `resolve_model` branch
+  (no entry, base constants). On the instrument it is the no-units-file run of
+  criterion 3.
+- **Criterion 3 met** on 2026-11-21. Unit 1 passed both runs: with
+  `BITSCOPE_UNITS=bench/units.yaml --expect-absolute yes`, and with no units
+  file and `--expect-absolute no`. Each gave 65 passed, 2 skipped for
+  `--both-grounded`. That took a fix to two tests that predated this phase and
+  assumed unit 1 was calibrated (JOURNAL C-43).
+- **Criterion 4 met.** No test, spike or page defaults to unit 1's port;
+  spikes share `spike/_port.py`, the hardware tier takes `--serial`.
+- **Criterion 5 met.** Matrix, lint and `make -C docs strict` green.
+
+Also waiting on that bench session, beyond the criteria:
+
+- ~~**The rebuilt clock-reference fixture** must reproduce unit 1's clock
+  within its uncertainty before it is trusted on unit 2.~~ **Done 2026-11-21:**
+  −1.3 ppm from the stored value, against a ~15 ppm budget. The host
+  reference is now `time.monotonic()`, its rate measured by an NTP bracket
+  (D-0033). ARCHITECTURE, "Primary clock, re-measured"; `docs/clock.rst`. The
+  fixture branch is merged into this one.
+- ~~**"Throughput, measured"** is not re-measured. The cached model removes one
+  `?` exchange per capture; the saving is unquantified.~~ **Done 2026-11-22:**
+  16 ms per capture, one exchange; 14.1 -> 18.2 captures/s on one channel,
+  9.7 -> 11.5 on two. ARCHITECTURE, "Throughput, measured".
+- ~~**The GUI figures** (`spike/shoot_gui_figures.py`) still show the old status
+  bar, which now names the unit and its serial.~~ **Done 2026-11-22:** all
+  five re-shot on unit 1 with the units file; only the status bar changed.
 
 ---
 
@@ -690,9 +747,50 @@ exposed on each trace; each trace on its own unit's clock. Measure the skew
 between units and the drift across a buffer, and cross-check unit 2's clock by
 the ratio of the two units' timestamps over a shared periodic edge.
 
+Three further ways to compare the two clocks, added 2026-11-21. Each measures
+the same thing --- the ratio of the two clocks --- so they cross-check one
+another rather than add precision. None is absolute: unit 2's clock comes out
+`derived` from unit 1's, carrying unit 1's ~25 ppm.
+
+- **Cross-generator.** Each unit's AWG drives one input on *both* units (A's
+  generator to CHA of each, B's to CHB of each), grounds joined. A unit
+  measuring its own generator learns nothing, since generator and sampler share
+  its clock. Measuring the other unit's tone gives the ratio. The two units' readings
+  are reciprocals, so their product equalling 1 is a consistency check, not a
+  second measurement. No fixture needed. Use **sines** with
+  `estimate_frequency_crossings`, not squares. A square's edge is located only to
+  the nearest sample, and with two clocks tens of ppm apart that error drifts
+  slowly across the record. It is a bias, which repetition does not average away.
+- **One shared Arduino source.** A timer-driven Uno output, through 1 kΩ, into
+  the same input on both units. The output comes from Timer1 hardware, never
+  toggled in software, where interrupt jitter would land on the edges. Each unit
+  measures the same signal; the ratio of the two readings is the clock ratio,
+  and the Uno's own crystal error cancels. The same source also gives each unit
+  its own reference-clock measurement, once the host clock is transferred onto it.
+- **A coded timing source, for skew and drift.** The Uno emits a pattern of
+  edges that does not repeat within a capture, from Timer1 hardware:
+  - either PWM whose duty cycle steps every period (OCR1A, double-buffered by
+    the timer, updated from the overflow interrupt),
+  - or a maximal-length pseudo-random sequence.
+
+  A periodic source cannot tell the units which cycle each one triggered on.
+  Here every edge is identifiable by its place in the pattern, so the two
+  units' edge lists match one to one. Fit unit B's edge times against unit A's:
+  - the **slope** is the clock ratio;
+  - the **intercept** is the trigger skew;
+  - the **residual** is the jitter.
+
+  All three come out of one capture pair, with the Uno's clock cancelling.
+  Expected [unconfirmed]: the Uno's 16 MHz bears no simple ratio to the
+  sampler, so edge quantisation varies from edge to edge and the fit resolves
+  better than one sample. Analog CHA first; logic inputs once Phase 9 lands.
+
 ### Exit criteria
 
 - Skew and drift measured and recorded in ARCHITECTURE with their evidence.
+- The clock ratio from the cross-generator, shared-source and coded-source
+  methods, and from each unit's own reference-clock measurement, agree within their stated
+  uncertainties --- or the disagreement is recorded and explained.
 - The helper refuses an uncalibrated unit unless told otherwise.
 - Hardware tests run against two named units.
 - Matrix, lint and docs green.

@@ -1,0 +1,166 @@
+# Bench units. Selected with: export BITSCOPE_UNITS=bench/units.yaml
+schema: bitscope-units/1
+units:
+  BSVXIUHK:
+    revision: BS001003
+    label: unit 1
+    constants:
+      primary_clock_rate_hz:
+        value: 40002700
+        provenance: measured
+        date: 2026-09-20
+        uncertainty: 1000
+        reference: "OSEPP Uno Timer1 10 kHz, transferred from host time.time() over 300 s"
+        method: "spike/calibrate_absolute.py time"
+        evidence: ".claude/ARCHITECTURE.md, \"Primary clock, measured (2026-09-20)\""
+        note: >-
+          measured 2026-09-20 against a 10 kHz square wave from an Arduino crystal, itself
+          transferred from the host's NTP-disciplined clock. +67 ppm from the 40 MHz
+          inherited from upstream, which it confirms rather than overturns; combined
+          uncertainty ~25 ppm (+/- 1000 Hz), dominated by the reference crystal's thermal
+          drift. Rounded to the hundred: the measurement does not support more figures.
+          See ARCHITECTURE.md, 'Primary clock'
+      converter_scale_v:
+        value: 18.5108
+        provenance: measured
+        date: 2026-09-20
+        uncertainty: 0.370216
+        reference: "Arduino 3.3 V regulator rail"
+        method: "both converter registers swept for slope; scale referred to the regulator rail at a window clear of the knee"
+        evidence: ".claude/ARCHITECTURE.md, \"Absolute voltage scale, measured (2026-09-20)\""
+        note: >-
+          volts per unit of ConverterLo/ConverterHi, and the anchor every other voltage
+          constant is referred to. Both registers were swept and found to share this slope
+          within 0.39% with cross-coupling below 0.2%; that *structure* needed no voltage
+          reference. Referred 2026-09-20 to an Arduino's 3.3 V regulator rail, replacing
+          the AWG amplitude previously assumed -- which was circular, the generator being
+          the thing measured. **Uncertainty ~2%**, entirely the rail's own tolerance: a
+          nominal LDO output is not a calibrated source. The correction came to +0.11%, so
+          the assumed value was already well inside that; this anchors the scale
+          externally rather than sharpening it. A meter would replace the 2% with the
+          meter's accuracy. Measured at a window clear of the converter knee, never the
+          widest -- see converter_lo_min. The four decimals carry the fit's internal
+          consistency, not an accuracy claim
+      converter_offset_v:
+        value: -7.6186
+        provenance: measured
+        date: 2026-09-20
+        uncertainty: 0.152372
+        reference: "Arduino 3.3 V regulator rail"
+        method: "intercept of the converter register map, referred to the regulator rail alongside converter_scale_v"
+        evidence: ".claude/ARCHITECTURE.md, \"Absolute voltage scale, measured (2026-09-20)\""
+        note: >-
+          volts at a converter register value of zero; the two registers agree within
+          0.26%. Moves with converter_scale_v or the window mapping stops agreeing with
+          itself. Same reference and uncertainty
+      converter_lo_min:
+        value: 0.1292
+        provenance: derived
+        method: "fitted line meets the measured floor of -5.22 V, so the model stays continuous"
+        evidence: ".claude/ARCHITECTURE.md, \"The converter window (Phase 4)\""
+        note: >-
+          where the fitted line meets the measured floor of -5.22 V, so the model stays
+          continuous. The real transition is a smooth knee, not a step: the bottom is
+          fully pinned below about 0.08 and approaches the floor asymptotically between
+          there and ~0.15. Treating the knee as a clamp at this point keeps the worst
+          error near 0.08 V. Upstream clamps a BS05 at 0.07, which would be inside our
+          pinned region
+      converter_hi_max:
+        value: 0.95
+        provenance: measured
+        method: "highest ConverterHi exercised without trouble"
+        evidence: ".claude/ARCHITECTURE.md, \"The converter window (Phase 4)\""
+        note: >-
+          highest ConverterHi exercised without trouble. Upstream clamps a BS05 at 0.88,
+          so the BS10 usable range extends further -- though 0.95 is the highest tried,
+          not a demonstrated limit
+      converter_bottom_limit_v:
+        value: -5.2259
+        provenance: measured
+        date: 2026-09-20
+        uncertainty: 0.104518
+        reference: "Arduino 3.3 V regulator rail"
+        method: "window bottom measured once ConverterLo is clamped, rescaled with converter_scale_v"
+        evidence: ".claude/ARCHITECTURE.md, \"Absolute voltage scale, measured (2026-09-20)\""
+        note: >-
+          window bottom once ConverterLo is clamped. Same reference and uncertainty as
+          converter_scale_v
+      counts_per_volt:
+        value: 4533.1
+        provenance: measured
+        date: 2026-09-20
+        uncertainty: 90.662
+        reference: "Arduino 3.3 V regulator rail"
+        method: "reciprocal of the volts-valued scale, referred to the regulator rail"
+        evidence: ".claude/ARCHITECTURE.md, \"Absolute voltage scale, measured (2026-09-20)\""
+        note: >-
+          a reciprocal, so it scales as 1/k where the volts-valued constants scale as k --
+          multiplying it would double the error rather than correct it. Same reference and
+          uncertainty as converter_scale_v
+      converter_window_v:
+        value: [-4.9556, 9.5007]
+        provenance: measured
+        date: 2026-09-20
+        uncertainty: [0.099112, 0.190014]
+        reference: "Arduino 3.3 V regulator rail"
+        method: "derived from zero_volt_counts and counts_per_volt, not recomputed after the per-channel split"
+        evidence: ".claude/ARCHITECTURE.md, \"Absolute voltage scale, measured (2026-09-20)\""
+        note: >-
+          derived from the retired zero_volt_counts (22490) and counts_per_volt, and **not
+          recomputed** when that constant was split per channel on 2026-09-21 -- the
+          per-channel zeros, 22496 and 22464, bracket it. Nothing reads this at runtime;
+          it is informational. Same reference and uncertainty as converter_scale_v
+      channel_a_gain:
+        value: 1.0008
+        provenance: measured
+        date: 2026-09-20
+        method: "substitution: the same 3.3 V regulator on each channel in turn, compared directly"
+        evidence: ".claude/ARCHITECTURE.md, \"Absolute voltage scale, measured (2026-09-20)\", paragraph \"Channel A and channel B match to 0.08 %\""
+        note: >-
+          channel A's gain relative to the shared converter scale, by substitution
+          2026-09-20: the same 3.3 V regulator on each channel in turn, 40 s apart against
+          a rail drifting ~0.25 mV in that span. Inherits the ~2% of converter_scale_v's
+          reference. See ARCHITECTURE, 'Absolute voltage scale'
+      channel_a_offset_v:
+        value: -0.0049
+        provenance: derived
+        method: "negated grounded channel A reading of +0.0049 V (channel_a_zero_counts)"
+        evidence: ".claude/ARCHITECTURE.md, \"Per-channel calibration (2026-09-21)\""
+        note: >-
+          from channel_a_zero_counts: a grounded channel A read +0.0049 V, so the
+          correction removes it. Taken at a different moment and calibration state from
+          the gains, against a reference that drifts 0.35% over half an hour (JOURNAL
+          C-29)
+      channel_a_zero_counts:
+        value: 22496
+        provenance: measured
+        method: "channel A tied to its adjacent ground pin"
+        evidence: ".claude/ARCHITECTURE.md, \"Per-channel calibration (2026-09-21)\""
+        note: >-
+          channel A tied to its adjacent ground pin
+      channel_b_gain:
+        value: 1.0
+        provenance: derived
+        method: "identity by construction: the regulator anchor was taken on channel B"
+        evidence: ".claude/ARCHITECTURE.md, \"Per-channel calibration (2026-09-21)\""
+        note: >-
+          1.0 **by construction, not by measurement**: the regulator anchor was taken on
+          channel B, so the shared converter scale is already B's and its correction is
+          definitionally identity. A bench pass measuring both channels against one
+          reference would give both a non-trivial gain and privilege neither
+      channel_b_offset_v:
+        value: 0.0063
+        provenance: derived
+        method: "negated grounded channel B reading of -0.0063 V (channel_b_zero_counts)"
+        evidence: ".claude/ARCHITECTURE.md, \"Per-channel calibration (2026-09-21)\""
+        note: >-
+          from channel_b_zero_counts: a grounded channel B read -0.0063 V. Same caveat as
+          channel_a_offset_v
+      channel_b_zero_counts:
+        value: 22464
+        provenance: derived
+        method: "inferred from a sine minimum, not a grounded input"
+        evidence: ".claude/ARCHITECTURE.md, \"Per-channel calibration (2026-09-21)\""
+        note: >-
+          inferred from a sine minimum, **not** a grounded input. Re-measure in the next
+          bench pass

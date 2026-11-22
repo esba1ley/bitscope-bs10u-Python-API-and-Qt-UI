@@ -27,6 +27,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from _port import add_port_arguments, resolve_port
 
 from bitscope import SerialLink, Transport, VirtualMachine, Waveform
 from bitscope.capture import ConfigurationError, capture
@@ -109,7 +110,7 @@ def measure(vm, frequency, channel, cycles=10, samples_per_cycle=60):
 def main(argv=None):
     """Sweep, measure, and write a magnitude response plot."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("port", nargs="?", default="/dev/cu.usbserial-BSVXIUHK")
+    add_port_arguments(ap)
     ap.add_argument("-c", "--channel", default="B", choices=("A", "B"))
     ap.add_argument("--low", type=float, default=20.0)
     ap.add_argument("--high", type=float, default=100e3)
@@ -119,7 +120,7 @@ def main(argv=None):
 
     targets = np.logspace(np.log10(args.low), np.log10(args.high), args.points)
     rows = []
-    vm = VirtualMachine(Transport(SerialLink(args.port)))
+    vm = VirtualMachine(Transport(SerialLink(resolve_port(ap, args))))
     try:
         vm.reset()
         revision = vm.revision()

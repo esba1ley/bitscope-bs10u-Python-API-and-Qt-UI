@@ -112,7 +112,11 @@ What follows from it:
 ### Electrical ratings, documented
 
 From the Data Dynamics "BS10 Specifications (PS4SV)" sheet, a secondary source
-(RESEARCH_RESULTS.md §7). `DOCUMENTED`, not measured:
+(RESEARCH_RESULTS.md §7). `DOCUMENTED`, not measured. The vendor's own product
+page is the root source and agrees where it speaks --- 40 MSps logic, two
+level-adjustable logic channels, 5 V and 3.3 V on the header --- but its
+specification table has not yet been retrieved; until it is, the figures below
+rest on the distributor alone:
 
 | Property | Value |
 |---|---|
@@ -142,11 +146,15 @@ normally use. It converts between the instrument's terms and the user's:
 
 `Trace` carries the converted data, the raw counts it came from, and
 **`volts_are_absolute` / `seconds_are_absolute`** --- so nothing silently implies
-a calibrated measurement while the voltage scale and clock rate remain
-untraceable.
+a calibrated measurement. Both are **per unit**: they report `True` only where
+the attached unit's own constants are trusted (see "Unit identity").
 
 `Scope(vm=...)` accepts an injected virtual machine. Without it the class would
 construct its own `SerialLink` and could not be tested without hardware.
+`Scope(serial=...)` chooses among attached units; with two attached and neither
+`port` nor `serial` given it raises `AmbiguousDeviceError` rather than taking
+whichever enumerated first, and `port` with `serial` is a `ValueError`.
+`Scope.serial`, `Scope.unit_label` and `repr(scope)` name the unit.
 
 ## Software layering
 
@@ -174,8 +182,8 @@ See `docs/uml/component-layers.svg` for the component view and
   │    clock divider, buffer layout, trigger encoding            │
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
-  │  bitscope/calibrate.py  counts ↔ volts, per-range gain and   │
-  │                         offset, EEPROM-stored constants      │
+  │  bitscope/calibrate.py  counts ↔ volts: shared converter     │
+  │                         model, per-channel gain and offset   │
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
   │  bitscope/capture.py    trace modes, pre/post-trigger counts,│
@@ -184,7 +192,8 @@ See `docs/uml/component-layers.svg` for the component view and
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
   │  bitscope/vm.py         register map + opcode encoding +     │
-  │                         transaction batching                 │
+  │                         transaction batching; the unit's     │
+  │                         model, resolved once and cached      │
   └──────────────────────────────┬───────────────────────────────┘
   ┌──────────────────────────────▼───────────────────────────────┐
   │  bitscope/transport.py  serial link, echo-sync, reply framing│
@@ -203,6 +212,93 @@ deliberately outside the GUI package so the part worth testing hardest is
 testable without a widget and usable from a REPL. Three tests enforce the
 separation, one of which greps the driver source for Qt names so an import
 hidden inside a function cannot slip through.
+
+**Constants are resolved once, at the bottom, and read everywhere.** The flow:
+
+```
+SerialLink(port)          looks up the port's FTDI serial (realpath match),
+  │                       *before* opening it; None if enumeration fails
+Transport.serial_number   passes it up; FakeLink/RecordingLink carry one too
+  │
+VirtualMachine.model()    identify(revision())          → model-level DeviceModel
+  │                       load_units() if serial known  → UnitsFile
+  │                       resolve_model(base, serial, units)
+  │                       cached in vm._model; model(refresh=True) re-reads
+  ├── capture.py, generator.py   read the clock etc. through vm.model()
+  └── Scope                      calibration_for / corrections_for(model)
+```
+
+Because `capture()` and `start_waveform()` read constants through
+`vm.model()` themselves, resolving there rather than in `Scope` is what puts
+the right unit's clock on every path (D-0031). The cache also removes the `?`
+exchange each capture used to spend re-identifying the device. Its cost: a
+units file edited while the instrument is open is not seen until it is
+reopened or refreshed. A link with no serial never reads the file.
+
+## Unit identity
+
+**Status:** Open --- unit 2 has not yet been seen.
+
+**Two units of one model differ, and only the FTDI serial tells them apart.**
+Both report `BS001003`; the `?` reply is identical across units and the EEPROM
+is unprobed (D-0012). The serial (`/dev/cu.usbserial-<serial>`) is the only
+per-unit identity, so constants that vary by unit are keyed by it (D-0029).
+
+- **Which constants are per unit:** exactly `models.UNIT_CONSTANTS` --- the
+  primary clock rate, the converter scale, offset, `lo_min`, `hi_max`, bottom
+  limit, `counts_per_volt` and window, and each channel's gain, offset and zero
+  counts. Only these may appear in a units file.
+- **Where they live:** a YAML units file, `schema: bitscope-units/1`, keyed by
+  serial (`bitscope/units.py`). `$BITSCOPE_UNITS` if set (then it must exist),
+  else `$XDG_CONFIG_HOME/bitscope/units.yaml`, else
+  `~/.config/bitscope/units.yaml` (absent is normal: no entries). Unit 1's
+  entry, **BSVXIUHK**, is versioned at `bench/units.yaml`. Every measured
+  constant in the dated sections of this file is unit 1's, and its current
+  value is that file's, not `models.py`'s.
+- **What `models.py` holds:** every unit-level constant as
+  `Provenance.TYPICAL` (D-0030), not trusted --- the clock at the vendor's
+  nominal 40 MHz, the rest at unit 1's values. An unknown unit therefore
+  converts, captures and generates, and reports both "absolute" flags `False`.
+- **Merging** is constant by constant (`resolve_model`): what an entry sets
+  replaces the `TYPICAL` value, the rest stays. The converter is absolute only
+  when its scale, offset and bottom limit (every constant of it that carries
+  volts) are all trusted; a channel's volts only when the converter and that
+  channel's gain **and** offset are all trusted (D-0032); the clock decides
+  `seconds_are_absolute` alone.
+- **Validation is strict and loud.** Provenances allowed: `measured`
+  (requires `method`), `derived`, `provisional`, `unknown` (`value: null`); any
+  entry with a `reference` needs an `uncertainty`; unknown fields, a revision
+  differing from the device's, and non-finite or overflowing numbers are
+  refused. Every `UnitsFileError` names the file, serial and key, and the line
+  for a YAML syntax error. A bad file stops the open rather than being ignored.
+  ruamel.yaml is used in round-trip mode only, and its types are converted to
+  plain Python before anything reaches a `Constant`.
+- **Writing** is `write_unit_constants`, used by
+  `spike/calibrate_absolute.py --write`: comments kept (byte-identical
+  round-trip of `bench/units.yaml` on ruamel 0.18.14 and 0.19.1), the replaced
+  constant moved whole to the front of its `history`, the result validated,
+  then a temp file in the same directory `os.replace`d over the original with
+  its mode kept.
+- **Discovery** keeps a `0403:6001` port only if its manufacturer string is
+  absent or contains `METACHIP` (unit 1 reports `METACHIP`, product
+  `BA10U BitScope Pocket Analyzer`, read live 2026-11-14), so an Arduino clone
+  on the same generic VID:PID is not mistaken for a BitScope.
+
+**Still open:**
+
+- **The power-on converter values and the register-read PLL constants**
+  (`pll_prescale_n/m`) stay model-level on the assumption that every unit
+  shares them. Unit 2's power-on snapshot, diffed against
+  `tests/fixtures/power_on_registers.txt`, settles it; any that differ move
+  into `UNIT_CONSTANTS`.
+- **No writer lock.** Two concurrent `write_unit_constants` calls on one file
+  can each read the old file, and the second `os.replace` discards the first's
+  change. Acceptable while one bench owner runs one script at a time; not
+  safe for anything that writes from a GUI and a script together. The writer
+  also probes the umask with `os.umask(0)`/restore for a new file's mode,
+  which is process-global.
+- **The manufacturer filter** rests on one unit's descriptor strings; unit 2's
+  are recorded on arrival before the filter is trusted for it.
 
 ## The virtual machine
 
@@ -385,6 +481,10 @@ Dominated by the reference crystal, so improving this needs a better reference
   `mach_absolute_time()`, a free-running counter with **no** NTP correction;
   `time.time()` is the disciplined one. Measured here as only +4.2 ppm apart, but
   that was luck, not design — it is not bounded by anything.
+  *Amended 2026-11-21:* `time.time()` is no safer over a short run. NTP stepped
+  it by ~12 ms mid-measurement (see "Re-measured" below). The reference is now
+  `time.monotonic()`, whose rate is measured over the run by NTP queries either
+  side of it, so that neither clock is trusted on its own (D-0033).
 
 **The frequency estimator matters as much as the reference.** Interpolating a
 parabola through an FFT peak — what `estimate_frequency` does, and what this
@@ -393,6 +493,51 @@ within a bin, by up to 264 ppm measured across a full bin, in a direction no
 amount of repetition averages away. `estimate_frequency_crossings` fits every
 rising crossing instead and is flat to ≤ 15 ppm. On the bench the two disagreed
 by 141 ppm on the same records. See D-0019.
+
+### Primary clock, re-measured (2026-11-21)
+
+Validation of unit 1's stored clock with the reference-clock fixture rebuilt in
+Phase 8, before that fixture is trusted on unit 2. **-1.3 ppm** from the stored
+40,002,700 Hz (implied 40,002,647 Hz), against a ~15 ppm uncertainty: the stored
+value stands, and the fixture is validated. Method, figures and the full budget
+are in `docs/clock.rst`. Evidence: `bench/evidence/*_2026-11-21T212755.json`.
+
+| Link | Value | How established |
+|---|---|---|
+| BitScope reports D9 as | 10,006.4649 Hz ± 0.0026 (21,405 captures, 30 min) | `bench/measure_reference.py`; error from one-minute block means |
+| D9 on `time.monotonic()` | 10,006.4950 Hz ± 0.0006 | 1800 marks, `bench/clock_transfer.py` |
+| `time.monotonic()` rate against NTP | −4.32 ppm ± 2.43 | five `sntp` queries each side, 1811 s baseline |
+| D9 actually is | 10,006.4517 Hz | the monotonic fit corrected by that rate |
+| `time.time()` rate against NTP | +3.67 ppm ± 2.43 | same bracket; stepped ~12 ms at 6.5 min |
+| reference crystal error | +645 ppm | the corrected D9 |
+
+By reference: monotonic NTP-corrected −1.3 ppm; monotonic alone +3.0 ppm;
+`time.time()` −4.3 ppm. All three lie inside the stored ±25 ppm.
+
+**Uncertainty, ~15 ppm (RSS):** crossing-estimator bias ≤ 15 (cited above,
+not re-tested); NTP bracket 2.4; Uno drift not cancelled ~0.5 (−2.5 ppm across
+the run, logged on both sides); BitScope mean 0.26; transfer fit 0.06. The
+reference chain is now good to a few ppm, so the estimator dominates.
+
+Three findings from the raw data:
+
+- **NTP steps the wall clock mid-run.** `time.time()`'s residuals jump ~12 ms
+  and change slope at 6.5 minutes; monotonic shows nothing there. A first
+  10-minute run that evening, referenced to `time.time()`, implied −55 ppm,
+  outside the stored uncertainty, with the two clocks 58 ppm apart. Its raw
+  marks were not recorded, so this mechanism is inferred for it, not shown.
+- **Single captures fall in two clusters**, near +28 and −20 ppm. At 200 kSa/s
+  D9 lasts almost exactly 20 samples, so its edges keep their position on the
+  sample grid for many cycles at a time [inference]. That is a direct sign of the estimator's
+  bias term; the one-minute means agree within ±2 ppm. Re-bounding it needs a
+  capture rate whose sample period does not divide D9's — open.
+- **Both host clocks' residuals carry a ~1-minute sawtooth of ~4 ms**,
+  consistent with the Uno's ATmega16U2 USB bridge releasing serial data in
+  fixed batches [unconfirmed]. Zero-mean; it does not bias the fit.
+
+The first 11 captures read flat (0.04 V peak to peak): opening the Uno's port
+resets it, and D9 is silent while the bootloader runs. `measure_reference.py`
+excludes captures with no signal and records how many.
 
 ### Trigger timing, measured (2026-09-20)
 
@@ -1088,7 +1233,8 @@ second.
 |---|---|---|
 | original | ~10 | 3.0 /s |
 | reply-read fix | ~10 | 7.5 /s |
-| + opcode batching | ~6 | **14.1 /s** |
+| + opcode batching | ~6 | 14.1 /s |
+| + cached model (Phase 8) | one fewer | **18.2 /s** |
 
 `VirtualMachine.transaction(then=...)` appends opcodes to the compiled register
 command so they ride in the same exchange. Arming a trace is now
@@ -1106,6 +1252,29 @@ docstring says so, because a silent wrong answer is worse than a refusal.
 
 Dual-channel capture remains roughly twice the cost of single (151 ms against
 71 ms), since the dump sequence repeats per channel.
+
+**Re-measured 2026-11-22, after Phase 8's cached model.** The same spike ran
+on this branch and on `develop` (which predates the cache), alternated twice in
+one session on unit 1, 30 repeats each, triggering on the reference clock's
+10 kHz D9 on channel A. The two rounds agree to 0.6 ms.
+
+| median, 2 ms window | `develop` | cached model | saved |
+|---|---|---|---|
+| one channel, 250 samples | 68.0 ms | 52.0 ms | 16.0 ms |
+| one channel, 1000 samples | 70.8 ms (14.1 /s) | 55.1 ms (**18.2 /s**) | 15.7 ms |
+| one channel, 4000 samples | 76.0 ms | 60.1 ms | 15.9 ms |
+| both channels, 1000 samples | 103.0 ms (9.7 /s) | 87.1 ms (**11.5 /s**) | 15.9 ms |
+
+The saving is one exchange, 16 ms, at every size and channel count --- exactly
+the `?` the cache removes. `develop` reproduces the 14.1 /s recorded above, so
+the bench has not moved. Dual-channel now costs 1.6x single, not 2x; the
+151/71 ms pair above predates the cache and was not re-taken separately.
+
+The spike's 100-sample row is not a throughput figure on this wiring: at
+50 kSa/s every capture ended `Auto` at the 50 ms timeout. The trigger filter's
+8-sample intro and outro span 160 us, longer than D9's 50 us half period, so it
+never accepts an edge. The 1 kHz generator signal the spike was written for
+passes it.
 
 ### Register map
 
@@ -1371,4 +1540,33 @@ Two tiers, split by pytest marker:
   BS05 and are provisional for the BS10 until confirmed here. Known-signal
   round trips (internal waveform generator into the analog front end) are the
   cheapest way to check calibration without external gear.
+
+**Units files are hermetic.** An autouse fixture in `tests/conftest.py` points
+`BITSCOPE_UNITS` at `tests/fixtures/units/none.yaml`, a units file with no entries, for every
+non-hardware test, so no test's outcome depends on the developer's own
+`~/.config` or on `bench/units.yaml`. Tests that need unit 1 use the
+`unit1_model` fixture, which reads `bench/units.yaml` by explicit path; tests of
+the file itself write their own under `tmp_path`. Unit 1's migrated constants
+are pinned by `tests/fixtures/unit_BSVXIUHK_constants.json`, frozen before the
+migration from what `models.py` then returned.
+
+The **hardware tier selects the file itself**: `BITSCOPE_UNITS=bench/units.yaml`
+for a calibrated run (relative, so from the repository root). The port comes
+from `--port`, else `--serial`, else discovery, which fails naming the units if
+more than one is attached; no default port exists anywhere. The absolute-flag
+test takes the unit's serial from port enumeration, reads its entry with
+`load_units()`, and derives each flag's expectation from the file by the rules
+restated in the test: the converter's (scale, offset and bottom limit all
+trusted), the clock's (`seconds_are_absolute`), and each channel's volts
+(converter, gain and offset all trusted, D-0032). That is
+consistent with *whatever* file is selected, so a run against the wrong file
+would still pass; `--expect-absolute yes|no` closes that by requiring every one
+of those flags to read as given. Spikes resolve the port the same way through
+`spike/_port.py`.
+
+**Scripted captures share the driver's register sequence.**
+`tests/conftest.py:script_capture` builds a `FakeLink` script for a whole
+capture from `capture._configure_registers` and `capture._dump_registers`, the
+same pure functions `_capture_once` uses, so the test script cannot drift from
+what the driver actually sends.
 

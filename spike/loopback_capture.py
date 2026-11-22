@@ -10,6 +10,8 @@ generator is stopped on the way out even if the capture fails.
 import argparse
 import sys
 
+from _port import add_port_arguments, resolve_port
+
 from bitscope import SerialLink, Transport, VirtualMachine, Waveform
 from bitscope.capture import capture
 from bitscope.generator import start_waveform, stop_waveform
@@ -18,13 +20,13 @@ from bitscope.generator import start_waveform, stop_waveform
 def main(argv=None):
     """Run one loopback capture and report what came back."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("port", nargs="?", default="/dev/cu.usbserial-BSVXIUHK")
+    add_port_arguments(ap)
     ap.add_argument("-f", "--frequency", type=float, default=1000.0)
     ap.add_argument("-n", "--nsamples", type=int, default=1000)
     ap.add_argument("-p", "--period", type=float, default=4e-3)
     args = ap.parse_args(argv)
 
-    vm = VirtualMachine(Transport(SerialLink(args.port)))
+    vm = VirtualMachine(Transport(SerialLink(resolve_port(ap, args))))
     try:
         vm.reset()
         print(f"revision : {vm.revision()}")

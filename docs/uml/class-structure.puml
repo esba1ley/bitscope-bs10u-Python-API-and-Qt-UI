@@ -28,15 +28,30 @@ package "bitscope" {
 
   class SerialLink {
     + port : str
+    + serial_number : str | None
     - _serial : serial.Serial
+    + {static} ports() : list<PortInfo>
     + {static} discover() : list<str>
   }
   note bottom of SerialLink
     Rejects /dev/tty.* nodes: on macOS they
     block on open awaiting carrier detect.
+    Looks its serial up **before** opening,
+    matching ports by realpath; best-effort.
+    ports() drops FTDI devices whose
+    manufacturer is present and not METACHIP.
   end note
 
+  class PortInfo <<(D,#AAD4F5) dataclass>> {
+    + device : str
+    + serial_number : str | None
+    + manufacturer : str | None
+    + product : str | None
+    + description : str | None
+  }
+
   class FakeLink {
+    + serial_number : str | None
     - _script : list<tuple>
     - _chunks : list<bytes>
     + writes : list<bytes>
@@ -49,11 +64,13 @@ package "bitscope" {
   end note
 
   class RecordingLink {
+    + serial_number : str | None
     + transcript : list<tuple>
     + save(path, header) : void
   }
 
   class Transport {
+    + serial_number : str | None
     - _buffer : bytearray
     - _clock : Callable
     + issue(command : bytes) : void
@@ -70,8 +87,11 @@ package "bitscope" {
 
   class VirtualMachine {
     - _batch : dict | None
+    - _units_path : Path | None
+    - _model : DeviceModel | None
     + reset() : void
     + revision() : str
+    + model(refresh = False) : DeviceModel
     + get_register(name) : float
     + set_registers(**values) : bytes
     + transaction() : ContextManager
@@ -96,12 +116,37 @@ package "bitscope" {
 
   class "REGISTERS : dict<str, Register>" as REGISTERS <<constant>>
 
+  class DeviceModel <<(D,#AAD4F5) frozen dataclass>> {
+    + revision : str
+    + name : str
+    + constants : Mapping<str, Constant>
+    + serial : str | None
+    + units_source : str | None
+    + label : str | None
+  }
+
+  class UnitsFile <<(D,#AAD4F5) frozen dataclass>> {
+    + path : Path
+    + units : Mapping<str, UnitEntry>
+  }
+  class "bitscope.units" as unitsfns <<module>> {
+    + {static} load_units(path) : UnitsFile
+    + {static} resolve_model(base, serial, units) : DeviceModel
+    + {static} write_unit_constants(path, serial, revision, updates) : void
+  }
+  note bottom of unitsfns
+    Read only when the link reports a serial;
+    an entry replaces the model's TYPICAL
+    constants one by one.
+  end note
+
   package "errors" {
     class BitScopeError <<exception>>
     class EchoMismatchError <<exception>>
     class ReplyTimeoutError <<exception>>
     class ResetFailedError <<exception>>
     class UnknownRegisterError <<exception>>
+    class UnitsFileError <<exception>>
   }
 }
 
@@ -113,16 +158,22 @@ RecordingLink o--> "1" Link : wraps >
 Transport o--> "1" Link : delegates to >
 VirtualMachine *--> "1" Transport
 VirtualMachine ..> REGISTERS : looks up >
+VirtualMachine o--> "0..1" DeviceModel : caches >
+VirtualMachine ..> unitsfns : resolves through, once >
+unitsfns ..> UnitsFile : returns >
+SerialLink ..> PortInfo : enumerates >
 REGISTERS *--> "72" Register
 
 BitScopeError <|-- EchoMismatchError
 BitScopeError <|-- ReplyTimeoutError
 BitScopeError <|-- ResetFailedError
 BitScopeError <|-- UnknownRegisterError
+BitScopeError <|-- UnitsFileError
 
 Transport ..> EchoMismatchError : <<throws>>
 Transport ..> ReplyTimeoutError : <<throws>>
 Transport ..> ResetFailedError : <<throws>>
 Register ..> UnknownRegisterError : <<throws>>
+unitsfns ..> UnitsFileError : <<throws>>
 
 @enduml

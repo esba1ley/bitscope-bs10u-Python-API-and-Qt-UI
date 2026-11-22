@@ -18,6 +18,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from _port import add_port_arguments, resolve_port
 
 from bitscope import SerialLink, Transport, VirtualMachine, Waveform
 from bitscope.calibrate import calibration_for
@@ -57,13 +58,13 @@ def measure(vm, lo, hi, channel):
 def main(argv=None):
     """Sweep, fit and plot the converter window mapping."""
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("port", nargs="?", default="/dev/cu.usbserial-BSVXIUHK")
+    add_port_arguments(ap)
     ap.add_argument("-c", "--channel", default="B", choices=("A", "B"))
     ap.add_argument("-o", "--output", default="docs/_static/phase4_converter_window.png")
     args = ap.parse_args(argv)
 
     lo_pts, hi_pts, clamp_pts = [], [], []
-    vm = VirtualMachine(Transport(SerialLink(args.port)))
+    vm = VirtualMachine(Transport(SerialLink(resolve_port(ap, args))))
     try:
         vm.reset()
         revision = vm.revision()

@@ -40,18 +40,23 @@ and how they surfaced. Read its corrections log before repeating an inference fr
 because those inferences went wrong.
 
 **Status.** The driver works and is exercised against real hardware; a Qt GUI is
-being built on top of it. Phases 0--3 are complete, 4 and 5 partial, 7 in
-progress, and 8--11 (v1.1) planned, with issues numbered in
-`.claude/ISSUES.md`. `PLAN.md` is the authority --- read the milestone table there rather
-than trusting a summary here, which is exactly the drift this file has already
+being built on top of it. Phases 0--3 and 8 are complete, 4 and 5 partial, 7 in
+progress, and 9--11 (v1.1) planned, with issues numbered in `.claude/ISSUES.md`.
+`PLAN.md` is the authority --- read the milestone table there rather than
+trusting a summary here, which is exactly the drift this file has already
 suffered from once.
 
-**Both axes are now anchored outside the instrument** (2026-09-20), so
-`volts_are_absolute` and `seconds_are_absolute` both report `True`. Read those
-flags as "referred to an external reference", **never** as "accurate":
+**Calibration is per unit** (Phase 8, D-0029): `volts_are_absolute` and
+`seconds_are_absolute` report `True` only for a unit with a trusted entry in
+the units file. Unit 1's entry is `bench/units.yaml`, selected with
+`BITSCOPE_UNITS`; **without it, unit 1 reads uncalibrated**, which is correct.
+Its axes were anchored outside the instrument on 2026-09-20. Read the flags as
+"referred to an external reference", **never** as "accurate":
 
 - time, +/- 25 ppm, against a crystal transferred from the host's NTP clock;
 - volts, **+/- 2%**, against an Arduino's nominal 3.3 V regulator rail.
+
+How a unit is identified and resolved: ARCHITECTURE, "Unit identity".
 
 Tagging v1.0 is therefore no longer blocked on a measurement --- it is a
 judgement about whether a 2% voltage axis is what a 1.0 should ship. One reading
@@ -73,6 +78,14 @@ pytest -q tests/test_vm.py             # one file
 pytest -q tests/test_vm.py::test_reset  # one test
 pytest -q -m hardware                  # only HIL tests; requires a BS10U attached
 pytest -q -m hardware --loopback-channel=B   # ... with the generator jumpered to B
+pytest -q -m hardware --serial <serial>      # ... choosing one of several units
+
+# The hardware tier reads unit 1's calibration only with the units file selected
+# (relative path: run from the repo root). It checks the converter, clock and
+# per-channel volts flags against the file's entry; --expect-absolute also
+# requires every one of them to read as given:
+BITSCOPE_UNITS=bench/units.yaml pytest -q -m hardware --expect-absolute yes
+pytest -q -m hardware --expect-absolute no   # no units file: unit 1 uncalibrated
 
 QT_QPA_PLATFORM=offscreen pytest -q -m gui   # widgets only, no display needed
 QT_QPA_PLATFORM=offscreen pytest -q -m "gui and hardware"
@@ -89,6 +102,10 @@ make -C docs/uml                       # render the UML 2.0 diagrams to SVG
 make -C docs/uml check                 # verify the Graphviz PlantUML will use
 
 python3 spike/shoot_gui_figures.py     # re-shoot docs/_static/gui_*.png (needs hardware)
+
+# Calibrate and record in the units file (every mode; see docs/calibration.rst):
+python3 spike/calibrate_absolute.py channel --zero --channel A --serial <serial> \
+    --write --reference "input tied to ground" --uncertainty-rel 0
 ```
 
 **Re-shoot the GUI figures whenever what the GUI *shows* changes** --- an axis
@@ -187,10 +204,13 @@ ls /dev/cu.usbserial-*
 - **A frequency reference is not trustworthy because it is crystal-derived.**
   The Arduino used to measure the primary clock ran **+635 ppm** fast; taken at
   its nominal value it would have put the clock 615 ppm wrong and marked it
-  `MEASURED`. Transfer the host clock onto any reference first --- and on macOS
-  that means `time.time()`, since `time.monotonic()` is `mach_absolute_time()`
-  and carries no NTP correction. JOURNAL C-20 and C-21; method in ARCHITECTURE
-  under "Primary clock, measured".
+  `MEASURED`. Transfer the host clock onto any reference first, and trust
+  neither host clock alone. `time.monotonic()` is `mach_absolute_time()`, with
+  no NTP correction (it ran −4.3 ppm). `time.time()` is disciplined, but NTP
+  steps it mid-run (~12 ms, seen on 2026-11-21). Fit on monotonic and measure
+  its rate with `sntp` queries either side of the run:
+  `bench/clock_transfer.py --reference monotonic --ntp-server <server>`
+  (D-0033; JOURNAL C-20, C-21; `docs/clock.rst`).
 - **Do not estimate a calibration frequency from an FFT peak.** Parabolic
   interpolation of the peak is biased by where the tone sits within a bin, by up
   to 264 ppm, and repetition cannot average a bias away. Use
@@ -209,6 +229,14 @@ intent**, not as an ABI to match — see DECISIONS.md D-0004. Its enums are
 **family-wide** and describe bench units this model has nothing in common with;
 never read per-model capability out of them. The vendor's own `report.c` probes
 for capability at runtime — do the same.
+
+**The vendor's product page is the root source for product claims:**
+<https://web.archive.org/web/20250201190608/https://www.bitscope.com/product/BS10/>
+(the bench owner's ruling, 2026-11-14). Where it and a secondary source (the
+Data Dynamics sheet, sigrok) disagree, it wins; where it is silent, cite the
+secondary source as such. Its "Specifications" sub-page (`?p=specs`) was not
+yet retrieved --- the archive was offline. RESEARCH_RESULTS §7 records what it
+says.
 
 **The primary protocol reference is the vendor's own, archived in
 `reference/bitscope-vm-docs/`** — BitScope's "The BitScope Virtual Machine"

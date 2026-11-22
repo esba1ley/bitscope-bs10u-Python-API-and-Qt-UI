@@ -51,6 +51,7 @@ from bitscope.errors import (
     EchoMismatchError,
     ReplyTimeoutError,
     ResetFailedError,
+    UnitsFileError,
     UnknownRegisterError,
     UnsafeCommandError,
 )
@@ -68,10 +69,24 @@ from bitscope.generator import (
     tone_sum_table,
     triangle_table,
 )
-from bitscope.models import MODELS, Constant, DeviceModel, Provenance, identify
+from bitscope.models import (
+    MODELS,
+    UNIT_CONSTANTS,
+    Constant,
+    DeviceModel,
+    Evidence,
+    Provenance,
+    identify,
+)
 from bitscope.registers import REGISTERS, Register, register
-from bitscope.scope import NoDeviceError, Scope, Trace, TraceSet
+from bitscope.scope import AmbiguousDeviceError, NoDeviceError, Scope, Trace, TraceSet
 from bitscope.transport import FakeLink, Link, RecordingLink, SerialLink, Transport
+from bitscope.units import (
+    default_units_path,
+    load_units,
+    resolve_model,
+    write_unit_constants,
+)
 from bitscope.vm import VirtualMachine, encode_read, encode_writes
 
 __version__ = "0.1.0"
@@ -81,7 +96,9 @@ __all__ = [
     "FULL_SCALE_COUNTS",
     "MODELS",
     "REGISTERS",
+    "UNIT_CONSTANTS",
     "WINDOWS",
+    "AmbiguousDeviceError",
     "BitScopeError",
     "BufferMode",
     "CalibrationError",
@@ -96,6 +113,7 @@ __all__ = [
     "DeviceModel",
     "DumpMode",
     "EchoMismatchError",
+    "Evidence",
     "FakeLink",
     "KitchenSinkA",
     "KitchenSinkB",
@@ -115,6 +133,7 @@ __all__ = [
     "TraceSet",
     "TraceStatus",
     "Transport",
+    "UnitsFileError",
     "UnknownRegisterError",
     "UnsafeCommandError",
     "VirtualMachine",
@@ -126,6 +145,7 @@ __all__ = [
     "capture",
     "corrections_for",
     "decode_samples",
+    "default_units_path",
     "encode_read",
     "encode_writes",
     "estimate_frequency",
@@ -134,10 +154,12 @@ __all__ = [
     "harmonics",
     "identify",
     "intended_samples",
+    "load_units",
     "plan_capture",
     "plan_waveform",
     "psd",
     "register",
+    "resolve_model",
     "sawtooth_table",
     "sine_table",
     "spectrum",
@@ -147,4 +169,5 @@ __all__ = [
     "tone_sum_table",
     "triangle_table",
     "window_of",
+    "write_unit_constants",
 ]

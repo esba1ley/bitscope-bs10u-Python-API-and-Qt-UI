@@ -25,13 +25,17 @@ node "Host (macOS arm64)" {
     component "calibrate" as Calibrate
     component "capture" as Capture
     component "generator" as Generator
-    component "vm" as VM
+    component "vm\n<<caches the unit's model>>" as VM
+    component "units" as Units
+    component "models\n<<TYPICAL fallbacks>>" as Models
     component "registers" as Registers
     component "transport" as Transport
 
     portout " " as pVM
     VM -- pVM
   }
+
+  artifact "units file (YAML)\n$BITSCOPE_UNITS, else\n$XDG_CONFIG_HOME/bitscope/units.yaml,\nelse $HOME/.config/bitscope/units.yaml" as UnitsYaml
 
   component "AppleUSBFTDI\n<<in-kernel VCP>>" as FTDIDriver
   interface "/dev/cu.usbserial-*" as DevNode
@@ -56,6 +60,11 @@ Calibrate ..> Capture
 Generator ..> VM
 Capture ..> VM : register reads/writes
 VM ..> Registers : <<use>>
+VM ..> Models : identify(revision)
+VM ..> Units : resolve(serial), once
+Units ..> UnitsYaml : read / write
+Units ..> Models
+Scope ..> Transport : ports(): choose by serial
 VM ..> Transport : echo-verified commands
 Transport ..> DevNode : bytes
 DevNode -- FTDIDriver
@@ -80,6 +89,12 @@ note right of GuiPkg
   a test enforces that.
   The Scope is built **inside** the worker
   thread and never handed across one.
+end note
+
+note bottom of UnitsYaml
+  Keyed by FTDI serial. No entry:
+  TYPICAL constants, both
+  "absolute" flags False.
 end note
 
 note left of Analysis

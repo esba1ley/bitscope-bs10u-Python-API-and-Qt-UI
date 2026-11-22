@@ -19,8 +19,10 @@ allowed to trust.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
+from types import MappingProxyType
 from typing import Any
 
 
@@ -53,12 +55,66 @@ class Provenance(Enum):
     **not** trusted: the assumption it rests on is named in the note.
     """
 
+    TYPICAL = "typical"
+    """Representative of the model, not established on this unit.
+
+    A vendor nominal, or another unit's measurement. Lets an uncalibrated unit
+    convert counts to volts and ticks to seconds while saying plainly that
+    nothing about *it* has been measured. Not trusted.
+    """
+
     UNKNOWN = "unknown"
     """Not yet established. The value is ``None``."""
 
 
 #: Provenances whose values may be relied upon for this specific unit.
 TRUSTED = frozenset({Provenance.MEASURED, Provenance.DERIVED, Provenance.DOCUMENTED})
+
+
+#: The constants that differ from one physical unit to the next.
+UNIT_CONSTANTS = frozenset(
+    {
+        "primary_clock_rate_hz",
+        "converter_scale_v",
+        "converter_offset_v",
+        "converter_lo_min",
+        "converter_hi_max",
+        "converter_bottom_limit_v",
+        "counts_per_volt",
+        "converter_window_v",
+        "channel_a_gain",
+        "channel_b_gain",
+        "channel_a_offset_v",
+        "channel_b_offset_v",
+        "channel_a_zero_counts",
+        "channel_b_zero_counts",
+    }
+)
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """Structured evidence behind a constant that came from a units file.
+
+    Parameters
+    ----------
+    date : str or None, optional
+        When the measurement was made.
+    uncertainty : Any, optional
+        The stated uncertainty, in whatever form the source gives it.
+    reference : str or None, optional
+        The external reference the measurement was made against.
+    method : str or None, optional
+        How it was measured.
+    source : str or None, optional
+        Where the full record lives, e.g. a path under ``bench/evidence/``.
+    """
+
+    date: str | None = None
+    uncertainty: Any = None
+    reference: str | None = None
+    method: str | None = None
+    source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,11 +130,14 @@ class Constant:
         How the value was established.
     note : str, optional
         Evidence, inference, or the reason it is still unknown.
+    evidence : Evidence or None, optional
+        Structured evidence, present only for constants read from a units file.
     """
 
     value: Any
     provenance: Provenance
     note: str = ""
+    evidence: Evidence | None = None
 
     @property
     def trusted(self) -> bool:
@@ -100,13 +159,27 @@ class DeviceModel:
         The revision string the device reports, e.g. ``'BS001003'``.
     name : str
         Human-readable model name.
-    constants : dict of str to Constant
-        Named constants with their provenance.
+    constants : mapping of str to Constant
+        Named constants with their provenance. Frozen into a read-only
+        mapping on construction.
+    serial : str or None, optional
+        The unit's serial number, when known.
+    units_source : str or None, optional
+        ``"<path>#<serial>"`` when a units-file entry was applied.
+    label : str or None, optional
+        A human-readable name for the unit.
     """
 
     revision: str
     name: str
-    constants: dict[str, Constant]
+    constants: Mapping[str, Constant]
+    serial: str | None = None
+    units_source: str | None = None
+    label: str | None = None
+
+    def __post_init__(self) -> None:
+        """Freeze ``constants`` into a read-only mapping."""
+        object.__setattr__(self, "constants", MappingProxyType(dict(self.constants)))
 
     def __getitem__(self, key: str) -> Any:
         """Return a constant's value, without regard to provenance."""
@@ -147,7 +220,11 @@ class DeviceModel:
     def summary(self) -> str:
         """Render a table of constants, values and provenance."""
         width = max(len(k) for k in self.constants) if self.constants else 0
-        lines = [f"{self.name} ({self.revision})", ""]
+        lines = [
+            f"{self.name} ({self.revision})",
+            f"serial: {self.serial or 'unknown'} ({self.units_source or 'no units entry'})",
+            "",
+        ]
         for key in sorted(self.constants):
             entry = self.constants[key]
             mark = " " if entry.trusted else "?"
@@ -167,6 +244,7 @@ def _bs001003() -> DeviceModel:
     derived = Provenance.DERIVED
     inherited = Provenance.INHERITED
     unknown = Provenance.UNKNOWN
+    typical = Provenance.TYPICAL
 
     power_on = "power-on register snapshot, tests/fixtures/power_on_registers.txt"
 
@@ -179,7 +257,21 @@ def _bs001003() -> DeviceModel:
             "analog_channels": Constant(2, documented, "vendor product page"),
             "logic_channels": Constant(8, documented, "vendor product page"),
             "analog_bandwidth_hz": Constant(100e6, documented, "vendor product page"),
-            "max_sample_rate_sa_per_s": Constant(40e6, documented, "vendor product page"),
+            "max_logic_sample_rate_sa_per_s": Constant(
+                40e6, documented, "vendor product page (archived 2025-02-01)"
+            ),
+            "max_analog_sample_rate_sa_per_s": Constant(
+                20e6,
+                documented,
+                "Data Dynamics BS10 specification sheet "
+                "(reference/BS10_Specifications_PS4SV_datadynamics.html)",
+            ),
+            "timebase_tolerance_ppm": Constant(
+                100,
+                documented,
+                "Data Dynamics BS10 specification sheet "
+                "(reference/BS10_Specifications_PS4SV_datadynamics.html)",
+            ),
             "capture_buffer_bytes": Constant(
                 12288,
                 documented,
@@ -188,19 +280,18 @@ def _bs001003() -> DeviceModel:
             "pll_prescale_n": Constant(3, measured, f"PrimaryClockN, {power_on}"),
             "pll_multiplier_m": Constant(40, measured, f"PrimaryClockM, {power_on}"),
             "primary_clock_rate_hz": Constant(
-                40_002_700,
-                measured,
-                "measured 2026-09-20 against a 10 kHz square wave from an Arduino "
-                "crystal, itself transferred from the host's NTP-disciplined clock. "
-                "+67 ppm from the 40 MHz inherited from upstream, which it confirms "
-                "rather than overturns; combined uncertainty ~25 ppm (+/- 1000 Hz), "
-                "dominated by the reference crystal's thermal drift. Rounded to the "
-                "hundred: the measurement does not support more figures. See "
-                "ARCHITECTURE.md, 'Primary clock'",
+                40_000_000,
+                typical,
+                "nominal, not measured: the vendor documents the master clock as "
+                "'nominally 40 MHz' (reference/bitscope-vm-docs/"
+                "the-bitscope-virtual-machine.txt:513) and rates the timebase at "
+                "100 ppm (timebase_tolerance_ppm). BSVXIUHK's own measured value "
+                "lives in bench/units.yaml",
             ),
             "channel_a_gain": Constant(
                 1.00080,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "channel A's gain relative to the shared converter scale, by "
                 "substitution 2026-09-20: the same 3.3 V regulator on each "
                 "channel in turn, 40 s apart against a rail drifting ~0.25 mV "
@@ -209,7 +300,8 @@ def _bs001003() -> DeviceModel:
             ),
             "channel_b_gain": Constant(
                 1.0,
-                derived,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "1.0 **by construction, not by measurement**: the regulator "
                 "anchor was taken on channel B, so the shared converter scale "
                 "is already B's and its correction is definitionally identity. "
@@ -218,18 +310,21 @@ def _bs001003() -> DeviceModel:
             ),
             "channel_a_zero_counts": Constant(
                 22496,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "channel A tied to its adjacent ground pin",
             ),
             "channel_b_zero_counts": Constant(
                 22464,
-                derived,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "inferred from a sine minimum, **not** a grounded input. "
                 "Re-measure in the next bench pass",
             ),
             "channel_a_offset_v": Constant(
                 -0.0049,
-                derived,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "from channel_a_zero_counts: a grounded channel A read "
                 "+0.0049 V, so the correction removes it. Taken at a different "
                 "moment and calibration state from the gains, against a "
@@ -237,20 +332,23 @@ def _bs001003() -> DeviceModel:
             ),
             "channel_b_offset_v": Constant(
                 0.0063,
-                derived,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "from channel_b_zero_counts: a grounded channel B read "
                 "-0.0063 V. Same caveat as channel_a_offset_v",
             ),
             "counts_per_volt": Constant(
                 4533.1,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "a reciprocal, so it scales as 1/k where the volts-valued constants "
                 "scale as k -- multiplying it would double the error rather than "
                 "correct it. Same reference and uncertainty as converter_scale_v",
             ),
             "converter_window_v": Constant(
                 (-4.9556, 9.5007),
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "derived from the retired zero_volt_counts (22490) and "
                 "counts_per_volt, and **not recomputed** when that constant was "
                 "split per channel on 2026-09-21 -- the per-channel zeros, 22496 "
@@ -260,7 +358,8 @@ def _bs001003() -> DeviceModel:
             ),
             "converter_scale_v": Constant(
                 18.5108,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "volts per unit of ConverterLo/ConverterHi, and the anchor every other "
                 "voltage constant is referred to. Both registers were swept and found "
                 "to share this slope within 0.39% with cross-coupling below 0.2%; that "
@@ -277,14 +376,16 @@ def _bs001003() -> DeviceModel:
             ),
             "converter_offset_v": Constant(
                 -7.6186,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "volts at a converter register value of zero; the two registers agree "
                 "within 0.26%. Moves with converter_scale_v or the window mapping stops "
                 "agreeing with itself. Same reference and uncertainty",
             ),
             "converter_lo_min": Constant(
                 0.1292,
-                derived,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "where the fitted line meets the measured floor of -5.22 V, so the "
                 "model stays continuous. The real transition is a smooth knee, not a "
                 "step: the bottom is fully pinned below about 0.08 and approaches the "
@@ -294,14 +395,16 @@ def _bs001003() -> DeviceModel:
             ),
             "converter_hi_max": Constant(
                 0.95,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "highest ConverterHi exercised without trouble. Upstream clamps a BS05 "
                 "at 0.88, so the BS10 usable range extends further -- though 0.95 is "
                 "the highest tried, not a demonstrated limit",
             ),
             "converter_bottom_limit_v": Constant(
                 -5.2259,
-                measured,
+                typical,
+                "BSVXIUHK's measurement, not established on this unit. "
                 "window bottom once ConverterLo is clamped. Same reference and "
                 "uncertainty as converter_scale_v",
             ),

@@ -934,9 +934,344 @@ D-0009 amendment record its outcomes; PLAN gains Phases 8--11 and
 
 **Next:** Phase 8's design spec, for approval before any code.
 
+## 2026-11-15 — Phase 8: per-unit calibration, code complete
+
+**Starting point.** The spec and its fifteen-task plan, approved 2026-11-14
+(`.claude/specs/2026-11-14-per-unit-calibration-*.md`), on
+`ft/esbailey/issue-1-per-unit-calibration` from `395f138`. Executed task by
+task by subagents, each reviewed before the next began.
+
+**Where it landed.** Constants that vary by unit now live in a units file keyed
+by FTDI serial; unit 1's are in `bench/units.yaml`; an unrecognised unit
+captures on `TYPICAL` constants and says so. Everything the spec asked of the
+code is in, the protocol-tier exit criteria hold, and the matrix, lint and
+strict docs are green. **The bench session has not happened**, so the hardware
+tier has not been run against the change; see PLAN, Phase 8 Outcome for what
+waits on it. Structure: ARCHITECTURE, "Unit identity".
+
+How it was built, in order:
+
+- **Freeze before moving.** Unit 1's fourteen unit-level constants were
+  written to `tests/fixtures/unit_BSVXIUHK_constants.json` from unchanged code,
+  with a test passing on it, before anything moved (`f9507cb`). Every later
+  step had to reproduce that fixture exactly --- value, provenance and note.
+- `Provenance.TYPICAL`, `Evidence` and immutable models (`9123bd0`); the
+  loader, validator and resolver in `bitscope/units.py` on ruamel.yaml
+  (`30eabb7`); unit 1 migrated (`b0e717f`) and `models.py` relabelled
+  `TYPICAL`, the clock to the 40 MHz nominal (`07b0fd7`); a channel absolute
+  only with a trusted offset too, D-0032 (`3dae510`).
+- The serial carried from `SerialLink` through `Transport` (`7082e65`); the
+  model resolved once and cached on the VM (`865a952`); `Scope(serial=)` and
+  `AmbiguousDeviceError` (`28b073d`).
+- The writer, keeping comments and history, atomic (`00554b8`);
+  `calibrate_absolute.py --write` in every mode (`4cb5adc`); the unit's name
+  and an uncalibrated badge in the GUI, with `--serial` (`e5cf4f3`); no unit-1
+  port defaulted anywhere, spikes sharing `spike/_port.py` (`5a5e6a6`).
+- The Arduino reference-clock sketch and transfer script, never committed in
+  September, rebuilt on their own branch
+  (`ft/esbailey/issue-1-reference-clock-fixture`, pending merge). Not trusted
+  until it reproduces unit 1's clock at the bench.
+
+**Expected work that turned out to be none.** The plan budgeted a commit to
+drop about 35 surplus `?` exchanges from scripted tests once the model was
+cached. There were none: no scripted exchange carried more than one `?`, and
+the count had been taken from literals in `test_transport.py`. D-0031 is
+amended to say so.
+
+### Corrected during the session
+
+- **A hardware assertion that could not fail.** The plan's own form for the
+  absolute-flag test compared `is_absolute` with the provenance it is defined
+  from. Committed, then caught in review and replaced with an expectation taken
+  from the units file by the unit's serial, plus `--expect-absolute yes|no` for
+  the bench runs. C-41.
+- **The strict docs build was broken from `865a952` to `7be89d4`** while a
+  task report called it clean. Task 8's `vm.py` docstring cross-referenced
+  `bitscope.units.default_units_path`, which had no API page, so `-n -W`
+  failed. The next task's report said strict passed; the controller ran it,
+  found otherwise, and had a minimal `docs/api/units.rst` added. A report of a
+  check is not the check.
+- **A test helper that copied the code under test.** `script_capture`, which
+  builds a scripted capture for the end-to-end clock test, first reproduced
+  `_capture_once`'s register computation verbatim --- the copy would have gone
+  on passing after the driver changed. The computation was extracted into
+  `capture._configure_registers` and `_dump_registers`, which both now call
+  (`d527cc1`).
+- **An offset's uncertainty as a fraction of nearly nothing.** The spec gave
+  every written constant `rel * |value|`; for an offset of a few millivolts
+  that claims sub-millivolt exactness the readings do not have. It is now the
+  larger of that and the reading spread, and the spec is amended in place
+  (`ac480f6`).
+- ~~**Re-anchoring silently staled the other channel's gain.** `voltage` mode on
+  channel X sets `channel_x_gain` to 1.0 by construction, but the other
+  channel's gain was measured against the previous anchor. The script now warns
+  and prints the command to re-measure it, where its printout had said the
+  gains "survive this as documented" (`ac480f6`). No page in `docs/` or
+  ARCHITECTURE repeated the claim.~~ **Wrong, and reverted after the final
+  review:** the printout it replaced was right, and the "1.0 by construction"
+  rule it rested on was the defect. C-42.
+- **Looking the serial up after opening the port leaked it.** pyserial's
+  enumeration can raise on Linux when a sysfs attribute vanishes mid-scan; with
+  the lookup after `serial.Serial(...)`, the exception left the port open. The
+  lookup now runs first, is best-effort, and matches by `realpath` (`7418a8c`).
+- **ruamel moved a comment.** A comment line after an entry is stored on the
+  entry's last scalar, so appending a constant put `# unit 2 is on the shelf`
+  above the new constant. Found by reading the writer's output on both ruamel
+  versions rather than trusting the round-trip test; the trailing comment is
+  now detached and reattached at the new end.
+
+### The final review, and its fix pass
+
+A whole-branch review of both branches before the bench session. Its one
+critical finding: `voltage` mode wrote the anchor channel's gain as 1.0, which
+discarded that channel's measured gain --- with a channel gain of 1.01, the
+anchor channel then read 2.4753 V for 2.5 V applied (C-42). Fixed in one pass:
+
+- **Voltage mode writes only the five converter constants**, and prints again
+  that the channel gains survive; the spec's anchor-channel rule is struck and
+  amended. The test is now a round trip: after a write, the resolved model's
+  converter and each channel's existing correction map the same counts back to
+  the applied volts, on both channels. One consequence the 1.0 write had
+  hidden: a new unit's gains stay `typical` after the anchor, so the bring-up
+  procedure (`docs/calibration.rst`) now measures **both** channels' gains with
+  `channel` mode after it, and the script names any gain still untrusted.
+- **The converter's absolute flag needs its scale, offset and bottom limit
+  trusted**, not the scale alone; D-0032 amended in place, the hardware tier's
+  expectation computed by the same rule.
+- **The spike prints the provenance actually in force** instead of asserting
+  "already MEASURED", which was false for any unit on `TYPICAL` constants.
+- **`Scope` closes a link it opened when construction fails** (a malformed
+  units file used to leak the port); an injected `vm` is left to its owner.
+- The docs no longer suggest `vm.model(refresh=True)` after editing the units
+  file --- an open `Scope` keeps what it built --- but reopening the `Scope`.
+- GUI: an unlabelled unit's serial is shown once, and the uncalibrated badge
+  starts hidden and is shown only once an instrument says what it is.
+- The hardware tier fails naming the port when it is not enumerated, instead
+  of a bare `StopIteration`; serial-less listings say `no serial`, not `None`.
+- On the clock-fixture branch: the transfer script aborts on a stalled mark
+  stream, records the actual span and the fit's standard error, and no longer
+  overwrites an earlier evidence file.
+
+### Methods that paid off
+
+- **Freezing the fixture from unchanged code first.** It turned a migration of
+  fourteen constants with long free-text notes into a single equality check.
+- **Live enumeration before trusting a filter.** `SerialLink.ports()` on the
+  bench returned manufacturer `METACHIP`, product `BA10U BitScope Pocket
+  Analyzer`, before the manufacturer filter was relied on.
+
+**Next:** the bench session --- the hardware tier both ways
+(`BITSCOPE_UNITS=bench/units.yaml ... --expect-absolute yes`, and no file with
+`--expect-absolute no`), validating the rebuilt clock fixture against unit 1's
+40 002 700 ± 1000 Hz, re-measuring per-capture time for "Throughput", and
+re-shooting the GUI figures --- then merge to `develop`.
+
+## 2026-11-21 — Phase 8 bench session: hardware tier, clock fixture validated
+
+**Hardware tier, unit 1, both ways.** With CHA on the generator, CHB grounded
+and the Uno attached on USB, `BITSCOPE_UNITS=bench/units.yaml ... --expect-absolute yes`
+passed (65 passed, 2 skipped for `--both-grounded`). Without the units file,
+two tests failed. Both predated Phase 8 and asserted unit 1's calibrated state
+outright (C-43). With their expectations taken from the units file, both runs
+passed. The Uno clone enumerates as `2341:0043` (ATmega16U2), not FTDI, so it
+never collides with a BitScope in discovery.
+
+**Merged the fixture branch** into the per-unit branch (bench owner's decision),
+so Phase 8's evidence, tooling and documentation land together.
+
+**Validating the clock fixture took three runs.**
+- *First transfer:* lost when the Uno dropped off USB during rewiring. The
+  script died with a traceback; it now reports and exits.
+- *Second, ten minutes on `time.time()`:* implied a clock 55 ppm low, outside
+  the stored ±25 ppm. The host clocks disagreed by 58 ppm, and the wall clock's
+  residuals were 10× monotonic's. The evidence held no raw marks (C-44), so
+  the cause could not be shown.
+- *Third, thirty minutes:* the bench owner chose `time.monotonic()` as the
+  reference. Five `sntp` queries either side bounded it, and the BitScope log
+  was started with the transfer. The raw marks show NTP stepping `time.time()`
+  ~12 ms at 6.5 minutes. Over the run, monotonic was −4.32 ppm against NTP.
+  Unit 1's clock came out at **−1.3 ppm** from the stored value, inside a
+  ~15 ppm budget, so the stored value stands. D-0033 records the method;
+  ARCHITECTURE, "Primary clock, re-measured", has the numbers; `docs/clock.rst`
+  has the figures.
+
+**Also seen in the data:**
+- single BitScope readings fall in two clusters about 48 ppm apart, because D9
+  lasts almost exactly 20 samples at that capture rate;
+- the host timestamps carry a ~4 ms sawtooth, attributed to the USB bridge;
+- the first 11 captures were flat while the Uno restarted after its port opened.
+
+**Smaller things.**
+- The series resistor first fitted was 10 kΩ (brown-black-*orange*), read as
+  1 kΩ. Harmless for frequency; it would matter for edge timing.
+- A 6 ppm difference between a reading through 10 kΩ and later ones through
+  1 kΩ cannot be separated from crystal drift.
+
+**Plan.** Phase 11 gained the bench owner's methods for comparing two units'
+clocks: cross-generator, one shared Uno source, and a coded (PWM-sweep or
+pseudo-random) edge source for skew and drift. Two-unit work cannot start
+before 2026-11-25, when the second USB cable arrives. Single-unit bring-up of
+unit 2 can start before then.
+
+### Methods that paid off
+
+- **Keeping every raw sample.** The second run's summary numbers pointed at
+  the cause and could not prove it; the third run's raw marks showed the NTP
+  step in one plot.
+- **Running both halves over the same minutes.** The Uno drifted −2.5 ppm in
+  30 minutes; logged on both sides, the drift is common and cancels.
+
+**Next:** re-measure "Throughput" and re-shoot the GUI figures; then the Phase 8
+outcome and the merge to `develop`. Unit 2's power-on snapshot on its first
+power-up.
+
+## 2026-11-22 — Phase 8 bench: throughput re-measured
+
+**A/B in one session.** `spike/measure_throughput.py` (unchanged since M0) ran
+on this branch and, from a temporary detached worktree, on `develop`, which
+predates the cached model. The two versions were alternated twice on unit 1
+with the Uno's D9 still on channel A. The cached model saves 16 ms per capture
+at every size and channel count, one exchange: 14.1 -> 18.2 captures/s on one
+channel. `develop` reproduced M0's 14.1 exactly, which is what makes the
+comparison trustworthy. Numbers: ARCHITECTURE, "Throughput, measured".
+
+**A row that was not measuring throughput.** The 100-sample row read 99 ms on
+both versions, against 67 ms in `docs/using.rst`. Every one of those captures
+ended `Auto`: at 50 kSa/s the trigger filter is longer than D9's half period,
+so the timeout set the time. The spike was written for the 1 kHz generator.
+Checking the trigger cause before believing the timing caught it.
+
+`docs/using.rst` had also been quoting 6.6 captures/s on two channels, stale
+since opcode batching. `develop` itself measures 9.7.
+
+**GUI figures re-shot** on unit 1 with `BITSCOPE_UNITS=bench/units.yaml`,
+generator on A and B grounded. Against the old set, only the status bar
+changed (it now names `unit 1 (BSVXIUHK)`); the measured numbers on screen
+agree to the last digit shown, apart from a 0.1 Hz frequency readout.
+
+**Phase 8 closed** at the bench owner's call, with the full matrix and both
+hardware-tier runs green that afternoon, and merged into `develop`. Issue 1
+closed.
+
+**Next:** unit 2's power-on register snapshot on its first power-up, then its
+single-unit bring-up; two-unit work from 2026-11-25.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-44 · Evidence that kept the conclusion and dropped the data
+
+**What happened.** The rebuilt `clock_transfer.py` wrote only fit summaries
+(frequency, standard error, residual RMS) into its evidence file. Its README
+said the file held "residuals". The first real ten-minute run produced a
+55 ppm discrepancy and a tenfold difference in residual scatter between the
+host clocks. With no raw marks, neither could be plotted or diagnosed, and the
+run had to be repeated.
+
+**How it surfaced.** On the first real use, when a result was wrong and needed
+explaining.
+
+**The fix.** Every mark's sequence number and both receipt times are recorded
+(`marks_raw`). The BitScope logger records every capture, including those it
+excludes and why. The plot script reads only evidence files.
+
+**The reusable part.** An evidence file is for the run that goes wrong, and
+that run needs the raw data. A summary carries the conclusion you expected to
+draw. A README describing a file is a claim to test, the same as a docstring.
+
+### C-43 · Two tests that knew which unit they were on
+
+**What happened.** Phase 8 made calibration a property of the unit's
+units-file entry, and Task 7 and Task 15 swept the tests that relied on
+trusted constants. Two hardware tests survived the sweep:
+`test_the_sample_rate_is_reported_as_verified` and
+`test_the_scope_reports_both_axes_as_traceable`. Both asserted `True`
+outright, so they could only pass with unit 1's entry selected. The capture
+note for an untrusted clock still said "inherited-unverified", wording from
+before `TYPICAL` existed.
+
+**How it surfaced.** The first run of the hardware tier without the units
+file, the run criterion 3 exists to require.
+
+**The fix.** Both tests take their expectations from the units-file entry
+keyed by the enumerated serial, through a helper shared with the flag test,
+and honour `--expect-absolute`. The note now names the clock's actual
+provenance.
+
+**The reusable part.** A sweep by search finds the tests that use the old
+mechanism. It misses tests that assert the old *answer*, because those name
+no mechanism at all. When a value goes from fixed to configured, search for
+the literal outcome (`is True`) as well as for the API.
+
+### C-42 · A correct printout replaced with a wrong warning, by ruling
+
+**What happened.** `spike/calibrate_absolute.py`'s `voltage` mode printed,
+correctly, that the `channel_*_gain` constants survive a re-anchor: since C-32,
+`k = unapply(applied) / unapply(reported)` backs the measuring channel's gain
+and offset out of both sides, so `k` carries nothing of either channel and
+rescaling the five shared converter constants by it leaves every channel's
+correction valid. The approved spec nevertheless told `--write` to record the
+anchor channel's gain as `1.0`, `derived`, "by construction", reasoning from
+unit 1's `channel_b_gain` being 1.0. A review in the implementation's fix round
+then noticed the printout and the write disagreed, and the controller's ruling
+resolved it the wrong way: the printout was replaced with a WARNING that the
+*other* channel's gain was now stale and must be re-measured (`ac480f6`), the
+docs gained a warning box saying the same, and a test pinned the warning. With
+a channel gain of 1.01 the anchor channel then read 2.4753 V for 2.5 V applied
+--- a ~1 % error introduced by the step meant to calibrate it.
+
+**How it surfaced.** The final whole-branch review evaluated the arithmetic:
+substitute `k` into the converter, apply the channel's existing correction, and
+see whether the applied volts come back. They do with the gains untouched; they
+do not with the anchor's gain forced to 1.0.
+
+**The fix.** Voltage mode writes only the converter constants; the "gains
+survive" text is restored; the warning, its docs box and its test are gone; the
+spec's rule is struck and amended. The test that replaced them is the round
+trip that would have caught this: counts produced by a simulated converter
+error, read through the written model and each channel's own correction, must
+return the applied volts on **both** channels.
+
+**The reusable part.** This is C-32 again: a change to calibration arithmetic
+made on a reading of the prose, not an evaluation of the expression --- and
+this time the error was in the approved spec, so implementing it faithfully
+reproduced it, and a review that saw the contradiction picked the side with
+the spec behind it. When a printout and a write disagree about arithmetic,
+settle it by computing the round trip, not by which document has more
+authority. A spec is a statement of intent; it is not evidence about algebra.
+
+### C-41 · A test that compared a value with its own definition
+
+**What happened.** The plan specified the hardware absolute-flag test as
+`calibration_for(model).is_absolute == model.constants["converter_scale_v"].trusted`.
+`ConverterCalibration.is_absolute` *is* `converter_scale_v.trusted`
+(`calibrate.py`, `calibration_for`), so the assertion compared an expression
+with itself. It would pass with the units file selected, without it, against
+the wrong file, or with the resolution code broken in either direction ---
+exactly the cases the Phase 8 hardware run exists to tell apart. It was
+written into the plan, implemented as written, and committed (`5a5e6a6`).
+
+**How it surfaced.** The task's review read the assertion against the
+definition of the thing it asserted. Nothing executed could have caught it:
+a test that cannot fail never goes red.
+
+**The fix** (`7941662`). The expectation is computed independently of the
+model: the unit's serial is taken from port enumeration, its entry looked up in
+`load_units()`, and the flag must be `True` exactly when that entry's
+`converter_scale_v` is trusted; `model.serial` must also match. Since even that
+agrees with a wrong-but-consistent units file, the bench runs pass
+`--expect-absolute yes|no`, an operand from outside the code entirely.
+A second review found the fix still covered only the converter's flag while
+the docs said "the flags"; it was extended to the clock and each channel's
+volts, each derived from the file by restated rules (`8b29c2c`).
+
+**The reusable part.** For every assertion, ask where its expected value comes
+from. If it is derived through the same code path as the actual value, the
+test checks only that the code agrees with itself. Expected values come from an
+independent source --- a fixture frozen before the change, the file read
+another way, or the person running the test. Same family as C-17, where a
+test asserted a flag the call under test had just written.
 
 ### C-40 · Conclusions committed from a photograph of a different board
 

@@ -229,3 +229,56 @@ def test_batching_cannot_smuggle_a_destructive_opcode():
     with pytest.raises(UnsafeCommandError), vm.transaction(then=b">w"):
         vm.set_registers(TraceMode=0)
     assert link.writes == []
+
+
+# -- the model cache (D-0031) ----------------------------------------------
+
+IDENTIFY = (b"?", [b"?\rBS001003\r"])
+
+
+def test_model_issues_one_identify_across_calls():
+    link = FakeLink([IDENTIFY])
+    vm = VirtualMachine(Transport(link))
+    first = vm.model()
+    assert vm.model() is first
+    assert link.exhausted
+
+
+def test_refresh_reidentifies():
+    link = FakeLink([IDENTIFY, IDENTIFY])
+    vm = VirtualMachine(Transport(link))
+    vm.model()
+    vm.model(refresh=True)
+    assert link.exhausted
+
+
+def test_a_serial_with_an_entry_resolves_that_unit(tmp_path):
+    path = tmp_path / "units.yaml"
+    path.write_text(
+        "schema: bitscope-units/1\n"
+        "units:\n"
+        "  U1:\n"
+        "    revision: BS001003\n"
+        "    constants:\n"
+        "      primary_clock_rate_hz:\n"
+        "        value: 40002700\n"
+        "        provenance: measured\n"
+        "        date: 2026-09-20\n"
+        "        method: spike/calibrate_absolute.py time\n"
+    )
+    link = FakeLink([IDENTIFY], serial_number="U1")
+    vm = VirtualMachine(Transport(link), units_path=path)
+    model = vm.model()
+    assert model["primary_clock_rate_hz"] == 40002700
+    assert model.constants["primary_clock_rate_hz"].trusted
+    assert model.serial == "U1"
+
+
+def test_no_serial_never_reads_the_file(monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("units file read")
+
+    monkeypatch.setattr("bitscope.vm.load_units", boom)
+    link = FakeLink([IDENTIFY], serial_number=None)
+    model = VirtualMachine(Transport(link)).model()
+    assert model.serial is None

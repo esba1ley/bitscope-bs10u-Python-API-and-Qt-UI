@@ -20,7 +20,10 @@ Quick start
 
    from bitscope import SerialLink, Transport, VirtualMachine
 
-   port, = SerialLink.discover()          # finds 0403:6001, skips /dev/tty.*
+   port, = SerialLink.discover()          # finds 0403:6001; skips /dev/tty.* and
+                                          # FTDI devices not made by METACHIP.
+                                          # SerialLink.ports() adds each serial,
+                                          # to choose between two units
    vm = VirtualMachine(Transport(SerialLink(port)))
 
    vm.reset()                             # resynchronises framing
@@ -56,7 +59,7 @@ To capture a new transcript from a live session, wrap the link:
 
    from bitscope import RecordingLink, SerialLink, Transport, VirtualMachine
 
-   link = RecordingLink(SerialLink("/dev/cu.usbserial-BSVXIUHK"))
+   link = RecordingLink(SerialLink("/dev/cu.usbserial-<serial>"))
    vm = VirtualMachine(Transport(link))
    vm.reset()
    vm.revision()
