@@ -227,14 +227,23 @@ def test_the_captured_frequency_matches_what_was_programmed(device, loopback, lo
     assert measured == pytest.approx(loopback.actual_frequency_hz, rel=0.02)
 
 
-def test_the_sample_rate_is_reported_as_verified(device, loopback, loopback_channel):
-    """The clock rate was measured against an external reference on 2026-09-20.
+def test_the_sample_rate_is_verified_only_for_a_trusted_unit_clock(
+    device, loopback, loopback_channel, port, request
+):
+    """A capture's rate is verified exactly when the unit's own clock is trusted.
 
-    Before that it was inherited from a BS05 and the capture had to say so.
+    Unit 1's clock was measured against an external reference on 2026-09-20,
+    but that holds only with its units-file entry selected; without it the
+    clock is the vendor nominal and the capture must say so in a note.
     """
+    _, trusted = _units_file_trust(port)
+    expected = trusted("primary_clock_rate_hz")
     result = _grab(device, loopback_channel)
-    assert result.sample_rate_is_verified is True
-    assert not any("inherited" in note for note in result.notes)
+    assert result.sample_rate_is_verified is expected
+    assert any("not established on this unit" in note for note in result.notes) is not expected
+    wanted = request.config.getoption("--expect-absolute")
+    if wanted is not None:
+        assert result.sample_rate_is_verified is (wanted == "yes")
 
 
 def test_repeat_captures_agree(device, loopback, loopback_channel):
@@ -531,6 +540,29 @@ def test_the_converter_clamp_is_where_it_was_measured(device, loopback, loopback
     assert max(spans) - min(spans) < 0.02 * max(spans), spans
 
 
+def _units_file_trust(port):
+    """Return the port's FTDI serial and a predicate over its units-file entry.
+
+    The serial comes from port enumeration, not from the model under test, so
+    an expectation built from it is independent of the lookup it checks.
+    """
+    from bitscope.transport import SerialLink
+    from bitscope.units import load_units
+
+    serial = next((i.serial_number for i in SerialLink.ports() if i.device == port), None)
+    if serial is None:
+        pytest.fail(
+            f"{port} is not among the enumerated BitScope ports; cannot key the units file"
+        )
+    entry = load_units().units.get(serial)
+    constants = {} if entry is None else entry.constants
+
+    def trusted(name):
+        return name in constants and constants[name].trusted
+
+    return serial, trusted
+
+
 def test_the_calibration_reports_itself_as_absolute(device, port, request):
     """Every absolute flag follows the attached unit's own entry in the units file.
 
@@ -547,19 +579,9 @@ def test_the_calibration_reports_itself_as_absolute(device, port, request):
     """
     from bitscope.calibrate import calibration_for
     from bitscope.scope import Scope
-    from bitscope.transport import SerialLink
     from bitscope.units import load_units
 
-    serial = next((i.serial_number for i in SerialLink.ports() if i.device == port), None)
-    if serial is None:
-        pytest.fail(
-            f"{port} is not among the enumerated BitScope ports; cannot key the units file"
-        )
-    entry = load_units().units.get(serial)
-    constants = {} if entry is None else entry.constants
-
-    def trusted(name):
-        return name in constants and constants[name].trusted
+    serial, trusted = _units_file_trust(port)
 
     # Every converter constant that carries volts must be trusted, not the
     # scale alone (D-0032); lo_min and hi_max are register codes.
@@ -667,22 +689,26 @@ def test_a_narrower_window_gives_the_same_volts(scope, loopback_channel):
     assert narrow.mean_v == pytest.approx(wide.mean_v, abs=0.2)
 
 
-def test_the_scope_reports_both_axes_as_traceable(scope, loopback_channel):
-    """Both calibrations were closed on 2026-09-20, against separate references.
+def test_a_trace_carries_its_scopes_absolute_flags(scope, loopback_channel, request):
+    """A trace reports the axes its own unit has anchored, and no others.
 
-    The flags stayed deliberately independent throughout, so closing one never
-    implied the other: time was settled against a transferred crystal hours
-    before voltage was settled against a regulator rail. Neither flag claims
-    accuracy --- each constant's note carries its own uncertainty, 25 ppm for
-    the clock and about 2% for the voltage scale.
+    Unit 1's calibrations were closed on 2026-09-20 against separate
+    references, so the two flags are independent: either may hold without the
+    other. Which of them hold for the attached unit is pinned to its units-file
+    entry by :func:`test_the_calibration_reports_itself_as_absolute`; this test
+    checks a capture passes them through. Neither flag claims accuracy.
     """
     scope.generate(1000.0)
     try:
         trace = scope.capture(channels=(loopback_channel,), duration_s=4e-3)[loopback_channel]
     finally:
         scope.stop_generator()
-    assert trace.seconds_are_absolute is True
-    assert trace.volts_are_absolute is True
+    volts = scope.calibration.is_absolute and scope.correction(loopback_channel).is_absolute
+    assert trace.seconds_are_absolute is scope.seconds_are_absolute
+    assert trace.volts_are_absolute is volts
+    wanted = request.config.getoption("--expect-absolute")
+    if wanted is not None:
+        assert (trace.seconds_are_absolute, trace.volts_are_absolute) == (wanted == "yes",) * 2
 
 
 def test_the_time_axis_zero_lands_on_the_triggering_edge(scope, loopback_channel):

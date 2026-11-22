@@ -14,10 +14,11 @@ A note on time
 The device settings this module computes --- ``ClockTicks`` and ``ClockScale``
 --- are exact: they are integers written to registers. The *sample rate in
 hertz* derived from them is only as good as ``primary_clock_rate_hz``, which is
-still inherited-unverified for this model. :class:`Capture` therefore reports
-both, and says which is which. Verifying the rate needs a frequency reference
-independent of the device's own oscillator; the built-in waveform generator runs
-from that same clock and cannot settle it.
+a per-unit constant: trusted only for a unit whose clock has been measured, and
+otherwise the vendor nominal. :class:`Capture` therefore reports both, and says
+which is which. Verifying the rate needs a frequency reference independent of
+the device's own oscillator; the built-in waveform generator runs from that same
+clock and cannot settle it.
 """
 
 from __future__ import annotations
@@ -300,7 +301,7 @@ class Capture:
         Derived sample rate. ``None`` when the primary clock rate is not
         established for this model.
     sample_rate_is_verified : bool
-        False while ``primary_clock_rate_hz`` remains inherited-unverified.
+        False unless this unit's ``primary_clock_rate_hz`` is trusted.
     pre_trigger_sample_rate_sa_per_s : float or None
         Rate the samples *before* the trigger were acquired at, when it differs
         from :attr:`sample_rate_sa_per_s`. ``None`` means the record is
@@ -847,12 +848,13 @@ def _capture_once(
         address -= address % 2
 
     clock_rate = model.get("primary_clock_rate_hz")
-    verified = model.constants["primary_clock_rate_hz"].trusted
+    clock = model.constants["primary_clock_rate_hz"]
+    verified = clock.trusted
     notes = []
     if not verified:
         notes.append(
-            "sample rate derived from an inherited-unverified primary clock rate; "
-            "clock_ticks and clock_scale are exact"
+            f"sample rate derived from a {clock.provenance.value} primary clock rate, "
+            "not established on this unit; clock_ticks and clock_scale are exact"
         )
 
     # With two channels the buffer is shared, so each gets half the samples and
