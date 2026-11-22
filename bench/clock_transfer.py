@@ -248,7 +248,13 @@ def main(argv=None):
     if out.exists():
         print(f"refusing to overwrite {out}", file=sys.stderr)
         return 1
-    seqs, t_wall, t_mono = _collect(args.port, args.duration_s)
+    import serial  # deferred: only the bench run needs it
+
+    try:
+        seqs, t_wall, t_mono = _collect(args.port, args.duration_s)
+    except serial.SerialException as exc:
+        print(f"lost the Uno on {args.port}: {exc}; no evidence written", file=sys.stderr)
+        return 1
     if len(seqs) < 3:
         print("too few marks to fit", file=sys.stderr)
         return 1
@@ -266,11 +272,17 @@ def main(argv=None):
         "time_time": _fit_record(wall),
         "monotonic": _fit_record(mono),
         "clock_disagreement_ppm": mono.ppm_error - wall.ppm_error,
+        # Every mark, so the fit can be redone, plotted and its residuals read.
+        "marks_raw": {
+            "seq": [int(n) for n in seqs],
+            "t_time_s": [float(t) for t in t_wall],
+            "t_monotonic_s": [float(t) for t in t_mono],
+        },
     }
     out.parent.mkdir(exist_ok=True)
     with out.open("x") as fh:  # never replace earlier evidence
         fh.write(json.dumps(record, indent=2) + "\n")
-    print(json.dumps(record, indent=2))
+    print(json.dumps({k: v for k, v in record.items() if k != "marks_raw"}, indent=2))
     print(f"wrote {out}")
     return 0
 

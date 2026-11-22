@@ -28,5 +28,6 @@ The result is written to `bench/evidence/clock_transfer_<YYYY-MM-DDTHHMMSS>.json
 (an existing file is never replaced): the D9 frequency and ppm error, each with
 the standard error of the fit, against `time.time()` (the reference) and
 against `time.monotonic()` (reported to show their disagreement), with
-residuals and the span the marks actually covered. The standard error is the
+every mark's sequence number and both receipt times (`marks_raw`), so the fit
+can be redone and plotted, and the span the marks actually covered. The standard error is the
 fit's scatter only; it says nothing of a bias in the host clock.

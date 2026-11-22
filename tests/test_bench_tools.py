@@ -118,3 +118,35 @@ def test_main_records_span_and_errors_and_never_overwrites(monkeypatch, tmp_path
     before = out.read_text()
     assert ct.main(["--port", "/dev/x"]) == 1
     assert out.read_text() == before
+
+
+def test_main_keeps_every_mark_so_the_fit_can_be_redone(monkeypatch, tmp_path):
+    import datetime
+    import json
+
+    t, seq = _stream(635.0, n=10)
+    mono = list(t + 5.0)
+    monkeypatch.setattr(ct, "_collect", lambda port, duration_s: (list(seq), list(t), mono))
+    monkeypatch.setattr(ct, "__file__", str(tmp_path / "clock_transfer.py"))
+    monkeypatch.setattr(ct, "_now", lambda: datetime.datetime(2026, 11, 21, 21, 1, 10))
+    assert ct.main(["--port", "/dev/x"]) == 0
+    record = json.loads(next((tmp_path / "evidence").iterdir()).read_text())
+    raw = record["marks_raw"]
+    assert raw["seq"] == [int(s) for s in seq]
+    assert raw["t_time_s"] == pytest.approx(list(t))
+    assert raw["t_monotonic_s"] == pytest.approx(mono)
+    refit = ct.fit_rate(raw["t_time_s"], raw["seq"])
+    assert refit.d9_hz == pytest.approx(record["time_time"]["d9_hz"])
+
+
+def test_a_lost_uno_aborts_with_a_message_not_a_traceback(monkeypatch, tmp_path, capsys):
+    import serial
+
+    def lost(port, duration_s):
+        raise serial.SerialException("read failed: [Errno 6] Device not configured")
+
+    monkeypatch.setattr(ct, "_collect", lost)
+    monkeypatch.setattr(ct, "__file__", str(tmp_path / "clock_transfer.py"))
+    assert ct.main(["--port", "/dev/x"]) == 1
+    assert "lost the Uno" in capsys.readouterr().err
+    assert not (tmp_path / "evidence").exists()
