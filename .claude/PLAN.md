@@ -621,7 +621,10 @@ committed. Design and task list: `.claude/specs/`, written and approved first.
 4. Add a stub entry; confirm the GUI and the hardware tier report it
    uncalibrated.
 5. Calibrate grounded zeros, the rail on B, A by substitution, and the clock,
-   each written to the units file. Run the hardware tier against it.
+   each written to the units file. Clock with the reference-clock fixture
+   (ARCHITECTURE, "Primary clock, measured"), cross-checked by Phase 11's
+   cross-generator ratio against unit 1. Run the
+   hardware tier against it.
 
 ### Outcome
 
@@ -727,9 +730,50 @@ exposed on each trace; each trace on its own unit's clock. Measure the skew
 between units and the drift across a buffer, and cross-check unit 2's clock by
 the ratio of the two units' timestamps over a shared periodic edge.
 
+Three further ways to compare the two clocks, added 2026-11-21. Each measures
+the same thing --- the ratio of the two clocks --- so they cross-check one
+another rather than add precision. None is absolute: unit 2's clock comes out
+`derived` from unit 1's, carrying unit 1's ~25 ppm.
+
+- **Cross-generator.** Each unit's AWG drives one input on *both* units (A's
+  generator to CHA of each, B's to CHB of each), grounds joined. A unit
+  measuring its own generator learns nothing, since generator and sampler share
+  its clock. Measuring the other unit's tone gives the ratio. The two units' readings
+  are reciprocals, so their product equalling 1 is a consistency check, not a
+  second measurement. No fixture needed. Use **sines** with
+  `estimate_frequency_crossings`, not squares. A square's edge is located only to
+  the nearest sample, and with two clocks tens of ppm apart that error drifts
+  slowly across the record. It is a bias, which repetition does not average away.
+- **One shared Arduino source.** A timer-driven Uno output, through 1 kΩ, into
+  the same input on both units. The output comes from Timer1 hardware, never
+  toggled in software, where interrupt jitter would land on the edges. Each unit
+  measures the same signal; the ratio of the two readings is the clock ratio,
+  and the Uno's own crystal error cancels. The same source also gives each unit
+  its own reference-clock measurement, once the host clock is transferred onto it.
+- **A coded timing source, for skew and drift.** The Uno emits a pattern of
+  edges that does not repeat within a capture, from Timer1 hardware:
+  - either PWM whose duty cycle steps every period (OCR1A, double-buffered by
+    the timer, updated from the overflow interrupt),
+  - or a maximal-length pseudo-random sequence.
+
+  A periodic source cannot tell the units which cycle each one triggered on.
+  Here every edge is identifiable by its place in the pattern, so the two
+  units' edge lists match one to one. Fit unit B's edge times against unit A's:
+  - the **slope** is the clock ratio;
+  - the **intercept** is the trigger skew;
+  - the **residual** is the jitter.
+
+  All three come out of one capture pair, with the Uno's clock cancelling.
+  Expected [unconfirmed]: the Uno's 16 MHz bears no simple ratio to the
+  sampler, so edge quantisation varies from edge to edge and the fit resolves
+  better than one sample. Analog CHA first; logic inputs once Phase 9 lands.
+
 ### Exit criteria
 
 - Skew and drift measured and recorded in ARCHITECTURE with their evidence.
+- The clock ratio from the cross-generator, shared-source and coded-source
+  methods, and from each unit's own reference-clock measurement, agree within their stated
+  uncertainties --- or the disagreement is recorded and explained.
 - The helper refuses an uncalibrated unit unless told otherwise.
 - Hardware tests run against two named units.
 - Matrix, lint and docs green.
