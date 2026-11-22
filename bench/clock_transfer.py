@@ -241,6 +241,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", required=True, help="the Uno's serial port")
     ap.add_argument("--duration-s", type=float, default=300.0)
+    ap.add_argument(
+        "--reference",
+        choices=("time", "monotonic"),
+        default="time",
+        help="which host clock is the reference; both are always fitted and recorded",
+    )
     args = ap.parse_args(argv)
 
     started = _now()
@@ -268,7 +274,7 @@ def main(argv=None):
         # What the fit actually spans, first mark to last, by the reference.
         "span_s": t_wall[-1] - t_wall[0],
         "marks": len(seqs),
-        "reference": "time.time()",
+        "reference": "time.monotonic()" if args.reference == "monotonic" else "time.time()",
         "time_time": _fit_record(wall),
         "monotonic": _fit_record(mono),
         "clock_disagreement_ppm": mono.ppm_error - wall.ppm_error,

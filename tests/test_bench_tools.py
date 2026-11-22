@@ -150,3 +150,17 @@ def test_a_lost_uno_aborts_with_a_message_not_a_traceback(monkeypatch, tmp_path,
     assert ct.main(["--port", "/dev/x"]) == 1
     assert "lost the Uno" in capsys.readouterr().err
     assert not (tmp_path / "evidence").exists()
+
+
+def test_the_reference_clock_is_named_in_the_evidence(monkeypatch, tmp_path):
+    import datetime
+    import json
+
+    t, seq = _stream(635.0, n=10)
+    monkeypatch.setattr(ct, "_collect", lambda port, duration_s: (list(seq), list(t), list(t)))
+    monkeypatch.setattr(ct, "__file__", str(tmp_path / "clock_transfer.py"))
+    monkeypatch.setattr(ct, "_now", lambda: datetime.datetime(2026, 11, 21, 22, 0, 0))
+    assert ct.main(["--port", "/dev/x", "--reference", "monotonic"]) == 0
+    record = json.loads(next((tmp_path / "evidence").iterdir()).read_text())
+    assert record["reference"] == "time.monotonic()"
+    assert record["clock_disagreement_ppm"] == pytest.approx(0.0)
