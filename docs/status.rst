@@ -50,14 +50,14 @@ is in ``.claude/PLAN.md``.
        are what remain. See :doc:`gui`.
    * - 8
      - Per-unit calibration
-     - **In progress** --- code complete, bench verification pending.
-       Constants are keyed by each unit's USB serial in a units file, so a
-       second BS10U no longer inherits the first one's calibration; an
-       unrecognised unit works but reports both axes uncalibrated, and two
+     - **Complete.** Constants are keyed by each unit's USB serial in a units
+       file, so a second BS10U no longer inherits the first one's calibration;
+       an unrecognised unit works but reports both axes uncalibrated, and two
        attached units must be told apart by ``serial=``. Unit 1's constants
-       moved unchanged into ``bench/units.yaml``. The hardware tier against
-       the file, the rebuilt clock-reference fixture and the GUI figures wait
-       for the next bench session. See :ref:`units-file`.
+       moved unchanged into ``bench/units.yaml``, and the hardware tier passes
+       on unit 1 both with the file and without it. The rebuilt
+       clock-reference fixture reproduced unit 1's clock within 1.3 ppm (see
+       :doc:`clock`). See :ref:`units-file`.
    * - 9
      - Logic capture, UART decode and VCD export
      - **Planned.** The eight logic inputs, a UART decoder, and export for

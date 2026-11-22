@@ -583,7 +583,7 @@ Two results constrain the UI design:
 
 ---
 
-## Phase 8 — Per-unit calibration  ◑ IN PROGRESS (2026-11-15)
+## Phase 8 — Per-unit calibration  ✅ COMPLETE (2026-11-22)
 
 **Entry:** `develop` current (merged 2026-11-14). No bench needed. **Must land
 before the second unit is plugged in.** Issue 1.
@@ -628,10 +628,21 @@ committed. Design and task list: `.claude/specs/`, written and approved first.
 
 ### Outcome
 
-**Code complete; bench verification pending** (2026-11-15, branch
-`ft/esbailey/issue-1-per-unit-calibration`, not yet merged). Built as designed
-in `.claude/specs/2026-11-14-per-unit-calibration-design.md`; the structure is
-in ARCHITECTURE, "Unit identity", and the narrative in JOURNAL, 2026-11-15.
+**Complete** (2026-11-22). Code complete 2026-11-15; bench-verified on unit 1
+2026-11-21 and 2026-11-22; merged into `develop` from
+`ft/esbailey/issue-1-per-unit-calibration`. Built as designed in
+`.claude/specs/2026-11-14-per-unit-calibration-design.md`, with two amendments
+made after the final review and recorded there: voltage mode writes no channel
+gain (C-42), so a new unit's gains stay `typical` until bring-up step 6 measures
+them. The structure is in ARCHITECTURE, "Unit identity", and the narrative in
+JOURNAL, 2026-11-15 to 2026-11-22. Every exit criterion is met; on the closing
+day the matrix gave 1218 passed on each of 3.11, 3.12 and 3.13, and the
+hardware tier 65 passed, 2 skipped both with and without the units file.
+
+Not done here, and not a criterion: unit 2 itself. Its arrival checklist above
+is the next use of this phase's work. "Unit identity" stays Open in
+ARCHITECTURE until unit 2's power-on registers confirm which constants are
+truly model-level.
 
 - **Criterion 1 met.** `tests/fixtures/unit_BSVXIUHK_constants.json` froze
   unit 1's constants before migration, and a test resolves them through

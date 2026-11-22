@@ -1149,8 +1149,12 @@ generator on A and B grounded. Against the old set, only the status bar
 changed (it now names `unit 1 (BSVXIUHK)`); the measured numbers on screen
 agree to the last digit shown, apart from a 0.1 Hz frequency readout.
 
-**Next:** the Phase 8 outcome, and the merge to `develop` (the bench owner's
-call).
+**Phase 8 closed** at the bench owner's call, with the full matrix and both
+hardware-tier runs green that afternoon, and merged into `develop`. Issue 1
+closed.
+
+**Next:** unit 2's power-on register snapshot on its first power-up, then its
+single-unit bring-up; two-unit work from 2026-11-25.
 
 ## Corrections log
 

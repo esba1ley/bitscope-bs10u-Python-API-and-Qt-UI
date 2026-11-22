@@ -40,9 +40,8 @@ and how they surfaced. Read its corrections log before repeating an inference fr
 because those inferences went wrong.
 
 **Status.** The driver works and is exercised against real hardware; a Qt GUI is
-being built on top of it. Phases 0--3 are complete, 4 and 5 partial, 7 in
-progress, 8 code-complete on its branch with its bench verification pending,
-and 9--11 (v1.1) planned, with issues numbered in `.claude/ISSUES.md`.
+being built on top of it. Phases 0--3 and 8 are complete, 4 and 5 partial, 7 in
+progress, and 9--11 (v1.1) planned, with issues numbered in `.claude/ISSUES.md`.
 `PLAN.md` is the authority --- read the milestone table there rather than
 trusting a summary here, which is exactly the drift this file has already
 suffered from once.

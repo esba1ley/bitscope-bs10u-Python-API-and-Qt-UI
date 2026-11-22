@@ -1,6 +1,8 @@
 # Per-unit calibration — design
 
-**Status:** approved 2026-11-14 (bench owner); decisions recorded as D-0030 to D-0032.
+**Status:** implemented · Phase 8 closed 2026-11-22 --- superseded by D-0029 to
+D-0032 and by `ARCHITECTURE.md` under "Unit identity", which carry what is now
+true. Approved 2026-11-14 (bench owner); amended in place 2026-11-15 where marked.
 **Implements** D-0029 (units file keyed by FTDI serial, ruamel.yaml).
 **Proposes** three decisions recorded when this is approved: `Provenance.TYPICAL`
 (D-0030), identity resolved through the link and cached on the VM (D-0031),
