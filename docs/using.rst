@@ -61,15 +61,15 @@ the convention a bench oscilloscope uses.
 How fast can it capture?
 ------------------------
 
-About **14 captures per second** on one channel, and **6.6** on two --- the dump
-sequence repeats per channel.
+About **18 captures per second** on one channel, and **11.5** on two --- the
+dump sequence repeats per channel.
 
-Capture time is almost entirely per-exchange latency, not data volume: 100
-samples costs 67 ms and 4000 costs 77 ms. **Ask for generous records**; there is
+Capture time is almost entirely per-exchange latency, not data volume: 250
+samples costs 52 ms and 4000 costs 60 ms. **Ask for generous records**; there is
 no speed argument for small ones.
 
-The floor is the FTDI bridge's 16 ms latency timer, at roughly six exchanges per
-capture. It is not adjustable through ``pyserial``.
+The floor is the FTDI bridge's 16 ms latency timer, paid on every exchange
+with the instrument. It is not adjustable through ``pyserial``.
 
 Choosing a window
 -----------------

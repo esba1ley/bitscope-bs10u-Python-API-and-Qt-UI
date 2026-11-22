@@ -660,8 +660,10 @@ Also waiting on that bench session, beyond the criteria:
   reference is now `time.monotonic()`, its rate measured by an NTP bracket
   (D-0033). ARCHITECTURE, "Primary clock, re-measured"; `docs/clock.rst`. The
   fixture branch is merged into this one.
-- **"Throughput, measured"** is not re-measured. The cached model removes one
-  `?` exchange per capture; the saving is unquantified.
+- ~~**"Throughput, measured"** is not re-measured. The cached model removes one
+  `?` exchange per capture; the saving is unquantified.~~ **Done 2026-11-22:**
+  16 ms per capture, one exchange; 14.1 -> 18.2 captures/s on one channel,
+  9.7 -> 11.5 on two. ARCHITECTURE, "Throughput, measured".
 - **The GUI figures** (`spike/shoot_gui_figures.py`) still show the old status
   bar, which now names the unit and its serial.
 

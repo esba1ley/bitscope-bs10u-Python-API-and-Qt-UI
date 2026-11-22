@@ -1233,7 +1233,8 @@ second.
 |---|---|---|
 | original | ~10 | 3.0 /s |
 | reply-read fix | ~10 | 7.5 /s |
-| + opcode batching | ~6 | **14.1 /s** |
+| + opcode batching | ~6 | 14.1 /s |
+| + cached model (Phase 8) | one fewer | **18.2 /s** |
 
 `VirtualMachine.transaction(then=...)` appends opcodes to the compiled register
 command so they ride in the same exchange. Arming a trace is now
@@ -1252,8 +1253,28 @@ docstring says so, because a silent wrong answer is worse than a refusal.
 Dual-channel capture remains roughly twice the cost of single (151 ms against
 71 ms), since the dump sequence repeats per channel.
 
-Since Phase 8 the cached model removes one `?` exchange per capture; the saving
-has not yet been re-measured.
+**Re-measured 2026-11-22, after Phase 8's cached model.** The same spike ran
+on this branch and on `develop` (which predates the cache), alternated twice in
+one session on unit 1, 30 repeats each, triggering on the reference clock's
+10 kHz D9 on channel A. The two rounds agree to 0.6 ms.
+
+| median, 2 ms window | `develop` | cached model | saved |
+|---|---|---|---|
+| one channel, 250 samples | 68.0 ms | 52.0 ms | 16.0 ms |
+| one channel, 1000 samples | 70.8 ms (14.1 /s) | 55.1 ms (**18.2 /s**) | 15.7 ms |
+| one channel, 4000 samples | 76.0 ms | 60.1 ms | 15.9 ms |
+| both channels, 1000 samples | 103.0 ms (9.7 /s) | 87.1 ms (**11.5 /s**) | 15.9 ms |
+
+The saving is one exchange, 16 ms, at every size and channel count --- exactly
+the `?` the cache removes. `develop` reproduces the 14.1 /s recorded above, so
+the bench has not moved. Dual-channel now costs 1.6x single, not 2x; the
+151/71 ms pair above predates the cache and was not re-taken separately.
+
+The spike's 100-sample row is not a throughput figure on this wiring: at
+50 kSa/s every capture ended `Auto` at the 50 ms timeout. The trigger filter's
+8-sample intro and outro span 160 us, longer than D9's 50 us half period, so it
+never accepts an edge. The 1 kHz generator signal the spike was written for
+passes it.
 
 ### Register map
 

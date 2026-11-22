@@ -1125,6 +1125,28 @@ unit 2 can start before then.
 outcome and the merge to `develop`. Unit 2's power-on snapshot on its first
 power-up.
 
+## 2026-11-22 — Phase 8 bench: throughput re-measured
+
+**A/B in one session.** `spike/measure_throughput.py` (unchanged since M0) ran
+on this branch and, from a temporary detached worktree, on `develop`, which
+predates the cached model. The two versions were alternated twice on unit 1
+with the Uno's D9 still on channel A. The cached model saves 16 ms per capture
+at every size and channel count, one exchange: 14.1 -> 18.2 captures/s on one
+channel. `develop` reproduced M0's 14.1 exactly, which is what makes the
+comparison trustworthy. Numbers: ARCHITECTURE, "Throughput, measured".
+
+**A row that was not measuring throughput.** The 100-sample row read 99 ms on
+both versions, against 67 ms in `docs/using.rst`. Every one of those captures
+ended `Auto`: at 50 kSa/s the trigger filter is longer than D9's half period,
+so the timeout set the time. The spike was written for the 1 kHz generator.
+Checking the trigger cause before believing the timing caught it.
+
+`docs/using.rst` had also been quoting 6.6 captures/s on two channels, stale
+since opcode batching. `develop` itself measures 9.7.
+
+**Next:** re-shoot the GUI figures; then the Phase 8 outcome and the merge to
+`develop`.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
