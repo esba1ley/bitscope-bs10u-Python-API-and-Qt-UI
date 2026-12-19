@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import itertools
 import json
 import math
 import sys
@@ -82,6 +83,8 @@ def logic_capture(
     trigger_filter=0,
     timeout_s=0.05,
     awg=True,
+    trigger_intro=None,
+    trigger_outro=None,
 ):
     """Run one logic capture with the registers given; return a result dict.
 
@@ -92,7 +95,10 @@ def logic_capture(
     clock_hz = vm.model().get("primary_clock_rate_hz")
     intro = nsamples // 4 if intro is None else intro
     outro = nsamples - intro
-    tail_s = (2 * trigger_filter + outro + 2) * ticks / clock_hz
+    # Register units (samples / 2); both default to trigger_filter.
+    t_intro = trigger_filter if trigger_intro is None else trigger_intro
+    t_outro = trigger_filter if trigger_outro is None else trigger_outro
+    tail_s = (2 * (t_intro + t_outro) + outro + 2) * ticks / clock_hz
     timeout_ticks = min(0xFFFF, math.ceil((tail_s + timeout_s) / (256 / clock_hz)))
     registers = {
         "TraceMode": mode,
@@ -106,8 +112,8 @@ def logic_capture(
         "TraceOutro": outro,
         "TraceDelay": 0,
         "Timeout": timeout_ticks,
-        "TriggerIntro": trigger_filter,
-        "TriggerOutro": trigger_filter,
+        "TriggerIntro": t_intro,
+        "TriggerOutro": t_outro,
         "Prelude": 0,
         "SpockOption": spock,
         "KitchenSinkA": 0,
@@ -158,6 +164,8 @@ def logic_capture(
         "trigger_mask": trigger_mask,
         "spock": spock,
         "trigger_filter": trigger_filter,
+        "trigger_intro": t_intro,
+        "trigger_outro": t_outro,
         "cause": TraceStatus(code).name,
         "timestamp_ticks": timestamp,
         "address": address,
@@ -352,12 +360,149 @@ def cmd_l4(vm, args, log):
     log["l4"].append(r)
 
 
+def edge_near(col, index, rising=True):
+    """Return the index of the 0->1 (or 1->0) transition nearest ``index``."""
+    d = np.diff(col.astype(int))
+    hits = np.flatnonzero(d == (1 if rising else -1)) + 1
+    if hits.size == 0:
+        return None
+    return int(hits[np.argmin(np.abs(hits - index))])
+
+
+def rate_switch(col, awg_hz, pre_hz, post_hz):
+    """Locate where the sample rate changes, from the generator's known period.
+
+    For consecutive rising edges r_a < k < r_b straddling the switch at k,
+    period = (k - r_a) / pre + (r_b - k) / post; solved for k on the pair whose
+    spacing fits neither rate alone.
+    """
+    rising = np.flatnonzero(np.diff(col.astype(int)) == 1) + 1
+    period = 1.0 / awg_hz
+    for r_a, r_b in itertools.pairwise(rising):
+        span = r_b - r_a
+        if abs(span - period * pre_hz) > 2 and abs(span - period * post_hz) > 2:
+            k = (period + r_a / pre_hz - r_b / post_hz) / (1 / pre_hz - 1 / post_hz)
+            return float(k), int(r_a), int(r_b)
+    return None
+
+
+def cmd_edges(vm, args, log):
+    """Where the triggering edge lands against TraceIntro, per filter setting."""
+    clock_hz = vm.model().get("primary_clock_rate_hz")
+    cases = [
+        (TraceMode.Logic, 40, 5_000.0),
+        (TraceMode.Logic, 8, 50_000.0),
+        (TraceMode.LogicShot, 2, 50_000.0),
+    ]
+    log["edges"] = []
+    print("\n  mode       ticks  intro outro  cause  TraceIntro  edge  edge-TraceIntro  switch")
+    for mode, ticks, awg_target in cases:
+        plan = square(vm, awg_target, args)
+        awg = plan.actual_frequency_hz
+        for t_in, t_out in ((1, 8), (8, 1), (2, 2)):
+            n = 4000
+            intro = 1000
+            r = logic_capture(
+                vm,
+                mode=mode,
+                ticks=ticks,
+                nsamples=n,
+                intro=intro,
+                trigger_logic=0x01,
+                trigger_mask=0xFE,
+                trigger_intro=t_in,
+                trigger_outro=t_out,
+                timeout_s=0.2,
+            )
+            col = bits_of(bytes.fromhex(r["data_hex"]))[:, 0]
+            edge = edge_near(col, intro)
+            switch = None
+            if mode is TraceMode.LogicShot:
+                found = rate_switch(col, awg, clock_hz / 4, clock_hz / ticks)
+                switch = found[0] if found else None
+            r.update(awg_hz=awg, edge_index=edge, rate_switch_index=switch)
+            offset = edge - intro if edge is not None else None
+            sw = f"{switch:7.1f}" if switch is not None else "    ---"
+            print(
+                f"  {mode.name:10s} {ticks:5d}  {t_in:5d} {t_out:5d}  {r['cause']:5s}  "
+                f"{intro:10d}  {edge}  {offset!s:>15}  {sw}"
+            )
+            log["edges"].append(r)
+
+
+def cmd_freerun(vm, args, log):
+    """Test whether a level trigger on an always-true condition fires at once."""
+    clock_hz = vm.model().get("primary_clock_rate_hz")
+    log["freerun"] = []
+    for mode, ticks, awg_target in (
+        (TraceMode.Logic, 40, 5_000.0),
+        (TraceMode.LogicShot, 1, 65_000.0),
+    ):
+        plan = square(vm, awg_target, args)
+        awg = plan.actual_frequency_hz
+        n = BUFFER if mode is TraceMode.LogicShot else 4000
+        started = time.monotonic()
+        r = logic_capture(
+            vm,
+            mode=mode,
+            ticks=ticks,
+            nsamples=n,
+            intro=0,
+            trigger_logic=0x00,
+            trigger_mask=0xFF,
+            trigger_intro=0,
+            trigger_outro=1,
+            timeout_s=0.2,
+        )
+        elapsed = time.monotonic() - started
+        rate, periods = measured_rate(r, 0, awg)
+        r.update(awg_hz=awg, elapsed_s=elapsed, measured_rate_sa_per_s=rate)
+        print(
+            f"  {mode.name:10s} ticks {ticks}: cause {r['cause']}, {elapsed * 1e3:.0f} ms, "
+            f"measured {rate or 0:.0f} Sa/s over {periods} periods "
+            f"(nominal {clock_hz / ticks:.0f})"
+        )
+        log["freerun"].append(r)
+
+
+def cmd_idle(vm, args, log):
+    """Test the idle qualifier: L0 must be low this long before rising."""
+    plan = square(vm, 5_000.0, args)
+    log["awg_hz"] = plan.actual_frequency_hz
+    log["idle"] = []
+    print("\n  TriggerIntro  idle_us  TraceIntro  cause  edge  edge-TraceIntro")
+    for t_in in (75, 25):
+        for intro in (1000, 10):
+            r = logic_capture(
+                vm,
+                ticks=40,
+                nsamples=4000,
+                intro=intro,
+                trigger_logic=0x01,
+                trigger_mask=0xFE,
+                trigger_intro=t_in,
+                trigger_outro=2,
+                timeout_s=0.2,
+            )
+            col = bits_of(bytes.fromhex(r["data_hex"]))[:, 0]
+            edge = edge_near(col, intro) if r["cause"] == "Done" else None
+            offset = edge - intro if edge is not None else None
+            r.update(edge_index=edge)
+            print(
+                f"  {t_in:12d}  {2 * t_in:7d}  {intro:10d}  {r['cause']:5s}  {edge}  {offset}"
+            )
+            log["idle"].append(r)
+
+
 COMMANDS = {
     "state": cmd_state,
     "scan": cmd_scan,
     "trigger": cmd_trigger,
     "rates": cmd_rates,
     "l4": cmd_l4,
+    "edges": cmd_edges,
+    "freerun": cmd_freerun,
+    "idle": cmd_idle,
 }
 
 

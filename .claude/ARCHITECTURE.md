@@ -896,9 +896,33 @@ never sees a transition. **`TriggerLogic` gives the edge's direction**: 0x00
 fired on L0 falling, 0x01 on rising. `SpockOption` bit 0 (sampled versus
 comparator) made no difference in logic mode; bit 6 (invert) was not tried.
 
-**The edge sits `2 × TriggerOutro` samples before the trigger point**: 4
-samples at `TriggerOutro = 2`, confirming the vendor's "samples/2" unit. One
-filter value only. **`TriggerOutro = 0` never fires**: the vendor requires
+**The edge sits `2 × TriggerOutro` samples before `TraceIntro`**: 4
+samples at `TriggerOutro = 2`, confirming the vendor's "samples/2" unit.
+*Measured properly 2026-12-19* (`spike/probe_logic.py edges`, three runs,
+`bench/evidence/logic_probe_edges_2026-12-19T*.json`): with intro/outro of
+8/1 and 2/2 register units, the edge is at `TraceIntro − 2·TriggerOutro`
+within ±1 sample, in Logic at 1 and 5 MSa/s and in LogicShot at 20 MSa/s.
+**This is the reverse of analog**, where the edge follows `TraceIntro` by the
+intro filter (C-24). **`TriggerIntro = 1` is not repeatable:** with 1/8 the
+edge landed 0 to 27 samples further before `TraceIntro` than the rule says,
+varying run to run; never use an intro below 2.
+
+**In triggered LogicShot the clock switches at `TraceIntro`, not at the
+edge** (±1 sample, located from the generator's period across the switch).
+The `2·TriggerOutro` samples between edge and switch are taken at the
+pre-trigger rate. A time axis therefore needs two indices: zero at the edge,
+rate change at `TraceIntro`. Analog shot modes switch at the edge (C-30).
+
+**The idle qualifier (`TriggerIntro`) works as documented** (2026-12-19,
+`logic_probe_idle_*`): with L0's ~100 µs low half-period, 150 µs of required
+idle never fired and 50 µs fired, and the edge stayed at `TraceIntro −
+2·TriggerOutro` even with `TraceIntro` 10, shorter than the idle period.
+
+**Free-run cannot be had from the trigger.** `TriggerMask 0xFF` with
+`TriggerIntro 0` (a level trigger on a condition comparing nothing) never
+fired in Logic or LogicShot; both ended `Auto`. A free-running logic capture
+is a timeout capture, so LogicShot free-runs at its 10 MSa/s pre-trigger
+rate (`logic_probe_freerun_*`). **`TriggerOutro = 0` never fires**: the vendor requires
 "one or more", and every capture then ends on the timeout (JOURNAL C-45).
 
 **Rates.** Measured against the AWG on L0, which shares the device clock, so
