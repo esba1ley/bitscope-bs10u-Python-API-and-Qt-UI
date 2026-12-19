@@ -264,8 +264,28 @@ class CapturePlan:
 
         Reporting ``trace_intro`` as the trigger index put every trace's
         ``t = 0`` eight samples before the edge. See JOURNAL C-24.
+
+        **Logic modes are the reverse**, measured 2026-12-19: the edge lands
+        *before* ``trace_intro``, by the outro filter, at
+        ``trace_intro - trigger_outro``. See ARCHITECTURE, "Logic capture,
+        measured".
         """
+        if self.mode.logic_channels:
+            return self.trace_intro - self.trigger_outro
         return self.trace_intro + self.trigger_intro
+
+    @property
+    def rate_switch_sample(self) -> int:
+        """Index where a shot mode changes from its pre-trigger rate.
+
+        Analog shot modes switch at the edge (JOURNAL C-30). LogicShot switches
+        at ``trace_intro``, ``trigger_outro`` samples *after* the edge, so the
+        filter's samples are taken at the slow rate (measured 2026-12-19).
+        Meaningful only for a shot mode that triggered.
+        """
+        if self.mode.logic_channels:
+            return self.trace_intro
+        return self.trigger_sample
 
     def pre_trigger_sample_period_s(self, primary_clock_rate_hz: float) -> float | None:
         """Seconds per sample *before* the trigger, or ``None`` if it matches.
@@ -407,6 +427,7 @@ def plan_capture(
     hair_trigger: bool = False,
     edge_triggered: bool = True,
     logic: bool = False,
+    trigger_idle_s: float | None = None,
 ) -> CapturePlan:
     """Choose a capture mode and timebase for a requested window.
 
@@ -431,6 +452,10 @@ def plan_capture(
     logic : bool
         Capture the eight logic inputs. Only with ``analog_channels=0``: no
         mixed analog-and-logic mode is offered yet.
+    trigger_idle_s : float, optional
+        Logic only: how long the trigger pattern must have been absent before
+        it counts (``TriggerIntro``). Rounded up to whole sample pairs, at
+        least 4 samples; ``None`` gives 4. Ignored for analog plans.
 
     Returns
     -------
@@ -491,6 +516,12 @@ def plan_capture(
         if actual > buffer_width or actual <= 0:
             continue
 
+        if mode.logic_channels:
+            rate = 1.0 / (clock_period * ticks * clock_scale)
+            return _plan_logic_trigger(
+                mode, ticks, clock_scale, actual, rate, trigger_position, trigger_idle_s
+            )
+
         trigger_outro = 4 if hair_trigger else 8
         trigger_intro = trigger_outro if edge_triggered else 0
         trigger_samples = min(max(0, int(actual * trigger_position)), actual)
@@ -508,6 +539,55 @@ def plan_capture(
     raise ConfigurationError(
         f"no capture mode fits {nsamples} samples over {period_s} s "
         f"on {analog_channels} analog channel(s)"
+    )
+
+
+#: Logic trigger filter limits, in samples. ``TriggerIntro`` is 16 bits of
+#: sample pairs; below 2 pairs the edge placement is not repeatable (measured
+#: 2026-12-19, ARCHITECTURE "Logic capture, measured").
+LOGIC_TRIGGER_INTRO_MIN = 4
+LOGIC_TRIGGER_INTRO_MAX = 2 * 0xFFFF
+#: Logic's outro filter. Short, because logic edges are clean and an 8-sample
+#: filter would clip a 115200-baud start bit at 1 MSa/s.
+LOGIC_TRIGGER_OUTRO = 4
+
+
+def _plan_logic_trigger(
+    mode: CaptureMode,
+    ticks: int,
+    clock_scale: int,
+    actual: int,
+    rate_sa_per_s: float,
+    trigger_position: float,
+    trigger_idle_s: float | None,
+) -> CapturePlan:
+    """Place a logic trigger: the edge lands ``trigger_outro`` before ``trace_intro``."""
+    if trigger_idle_s is None:
+        trigger_intro = LOGIC_TRIGGER_INTRO_MIN
+    else:
+        if trigger_idle_s < 0:
+            raise ValueError(f"trigger_idle_s must not be negative; got {trigger_idle_s}")
+        trigger_intro = max(LOGIC_TRIGGER_INTRO_MIN, math.ceil(trigger_idle_s * rate_sa_per_s))
+        trigger_intro += trigger_intro % 2
+        if trigger_intro > LOGIC_TRIGGER_INTRO_MAX:
+            limit_ms = LOGIC_TRIGGER_INTRO_MAX / rate_sa_per_s * 1e3
+            raise ConfigurationError(
+                f"trigger_idle_s {trigger_idle_s} s exceeds the idle qualifier's range: "
+                f"{LOGIC_TRIGGER_INTRO_MAX} samples, {limit_ms:.5g} ms at "
+                f"{rate_sa_per_s:.6g} Sa/s. Use a shorter idle or a slower rate"
+            )
+    trigger_outro = LOGIC_TRIGGER_OUTRO
+    edge = min(max(0, int(actual * trigger_position)), actual)
+    trace_intro = min(edge + trigger_outro, actual)
+    return CapturePlan(
+        mode=mode,
+        clock_ticks=ticks,
+        clock_scale=clock_scale,
+        nsamples=actual,
+        trace_intro=trace_intro,
+        trace_outro=actual - trace_intro,
+        trigger_intro=trigger_intro,
+        trigger_outro=trigger_outro,
     )
 
 

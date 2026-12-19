@@ -475,3 +475,67 @@ def test_analog_capture_refuses_a_logic_plan(monkeypatch):
     with pytest.raises(ConfigurationError, match="capture_logic"):
         capture(vm, channels=("A",))
     assert link.exhausted
+
+
+# -- logic trigger placement and the idle qualifier ---------------------------
+#
+# Measured 2026-12-19 (ARCHITECTURE, "Logic capture, measured"): the edge lands
+# at TraceIntro - TriggerOutro samples, and LogicShot changes rate at
+# TraceIntro. The reverse of analog.
+
+
+def _logic_plan(position=0.25, ticks=40, n=1000, **kwargs):
+    clock_hz = MODEL.get("primary_clock_rate_hz")
+    return plan_capture(
+        MODEL,
+        period_s=n * ticks / clock_hz,
+        nsamples=n,
+        analog_channels=0,
+        logic=True,
+        trigger_position=position,
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize("position", [0.1, 0.25, 0.5])
+def test_a_logic_plan_places_its_edge_at_the_trigger_position(position):
+    plan = _logic_plan(position)
+    assert plan.trigger_sample == round(1000 * position)
+    assert plan.trace_intro == plan.trigger_sample + plan.trigger_outro
+
+
+def test_a_logic_plan_switches_rate_at_trace_intro():
+    shot = _logic_plan(ticks=2, n=4000)
+    assert shot.mode.trace_mode is TraceMode.LogicShot
+    assert shot.rate_switch_sample == shot.trace_intro == shot.trigger_sample + 4
+    analog = plan_capture(MODEL, period_s=0.4e-3, nsamples=4000)
+    assert analog.rate_switch_sample == analog.trigger_sample
+
+
+def test_the_idle_qualifier_is_written_in_whole_sample_pairs():
+    assert _logic_plan(trigger_idle_s=3e-6).trigger_intro == 4  # the minimum
+    assert _logic_plan(trigger_idle_s=51e-6).trigger_intro == 52
+
+
+def test_the_idle_qualifier_defaults_to_four_samples():
+    assert _logic_plan(trigger_idle_s=None).trigger_intro == 4
+
+
+def test_an_idle_qualifier_beyond_the_register_is_refused_naming_its_limit():
+    with pytest.raises(ConfigurationError, match=r"131\.07 ms"):
+        _logic_plan(trigger_idle_s=0.2)
+
+
+def test_an_idle_longer_than_the_pre_trigger_region_still_places_the_edge():
+    """Measured: placement held with TraceIntro shorter than the idle period."""
+    plan = _logic_plan(0.1, trigger_idle_s=500e-6)
+    assert plan.trigger_intro == 500
+    assert plan.trigger_sample == 100
+
+
+@pytest.mark.parametrize("position", [0.0, 1.0])
+def test_logic_trigger_positions_at_the_ends_report_where_the_edge_lands(position):
+    plan = _logic_plan(position)
+    assert 0 <= plan.trigger_sample <= plan.nsamples
+    assert plan.trigger_sample == plan.trace_intro - plan.trigger_outro
+    assert plan.trace_intro + plan.trace_outro == plan.nsamples
