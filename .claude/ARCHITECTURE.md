@@ -918,7 +918,9 @@ clock"). Resolution is a few hundred ppm (±1 sample over ~19 periods).
 The tick limits agree with the vendor's clock table (`ckLogic` 5--16384,
 `ckLogicFast` 4 only, `ckLogicShot` 1--3). The planner must refuse anything
 outside them; below the limit the device returns plausible-looking bytes, not
-an error. LogicShot rates are from mean half-periods, which averages out L0's
+an error. `CAPTURE_MODES` carries exactly these ranges, and `plan_capture`
+plans them with `analog_channels=0, logic=True`; analog `capture()` refuses
+a logic plan, since its registers are analog-only. LogicShot rates are from mean half-periods, which averages out L0's
 duty error.
 
 **LogicShot's pre-trigger region runs at `primary_clock / 4`**, not the

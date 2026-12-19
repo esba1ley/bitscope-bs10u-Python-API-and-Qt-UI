@@ -123,7 +123,10 @@ def test_shot_modes_declare_a_different_pre_trigger_clock():
     ]
     assert shot, "no shot modes in the table; this test proves nothing"
     assert all(m.pre_trigger_clock_ticks == 8 for m in shot)
-    rest = [m for m in CAPTURE_MODES if m not in shot]
+    # LogicShot's pre-trigger region runs at primary_clock / 4 (2026-12-18).
+    logic_shot = [m for m in CAPTURE_MODES if m.trace_mode is TraceMode.LogicShot]
+    assert [m.pre_trigger_clock_ticks for m in logic_shot] == [4]
+    rest = [m for m in CAPTURE_MODES if m not in shot + logic_shot]
     assert all(m.pre_trigger_clock_ticks is None for m in rest)
 
 
@@ -166,9 +169,12 @@ def test_hair_trigger_shortens_the_edge_filter():
     assert hair.trigger_outro < normal.trigger_outro
 
 
-def test_only_analog_modes_are_offered():
-    """Logic and mixed capture are v1.1; carrying untested modes would mislead."""
-    assert all(not mode.logic_channels for mode in CAPTURE_MODES)
+def test_no_mixed_analog_and_logic_mode_is_offered():
+    """Mixed modes are unmeasured; carrying untested modes would mislead.
+
+    Pure logic modes were admitted on 2026-12-18, once measured.
+    """
+    assert not [m for m in CAPTURE_MODES if m.logic_channels and m.analog_channels]
 
 
 def test_an_impossible_request_is_refused_rather_than_approximated():
@@ -367,3 +373,82 @@ def test_an_untriggered_shot_capture_is_uniform_at_the_pre_trigger_rate():
     assert result.uniformly_sampled
     assert result.pre_trigger_sample_rate_sa_per_s is None
     assert result.sample_rate_sa_per_s == pytest.approx(clock_hz / 8, rel=1e-12)
+
+
+# -- logic planning ---------------------------------------------------------
+#
+# Tick limits are the ones measured on 2026-12-18 (ARCHITECTURE, "Logic
+# capture, measured"); they agree with the vendor's clock table.
+
+LOGIC_N = 4000
+
+
+def _logic_period(ticks: float) -> float:
+    return LOGIC_N * ticks / MODEL.get("primary_clock_rate_hz")
+
+
+@pytest.mark.parametrize(
+    ("ticks", "mode"),
+    [
+        (16384, TraceMode.Logic),
+        (5, TraceMode.Logic),
+        (4, TraceMode.LogicFast),
+        (3, TraceMode.LogicShot),
+        (1, TraceMode.LogicShot),
+    ],
+)
+def test_a_logic_plan_picks_each_mode_at_its_tick_limits(ticks, mode):
+    plan = plan_capture(
+        MODEL, period_s=_logic_period(ticks), nsamples=LOGIC_N, analog_channels=0, logic=True
+    )
+    assert plan.mode.trace_mode is mode
+    assert plan.clock_ticks == ticks
+    assert plan.clock_scale == 1
+    assert plan.mode.sample_width == 1
+
+
+def test_logic_shot_samples_its_pre_trigger_region_at_four_ticks():
+    clock_hz = MODEL.get("primary_clock_rate_hz")
+    plan = plan_capture(
+        MODEL, period_s=_logic_period(2), nsamples=LOGIC_N, analog_channels=0, logic=True
+    )
+    assert plan.mode.trace_mode is TraceMode.LogicShot
+    assert plan.pre_trigger_sample_period_s(clock_hz) == pytest.approx(4 / clock_hz)
+
+
+def test_logic_faster_than_forty_megasamples_is_refused():
+    with pytest.raises(ConfigurationError):
+        plan_capture(
+            MODEL, period_s=LOGIC_N / 100e6, nsamples=LOGIC_N, analog_channels=0, logic=True
+        )
+
+
+def test_logic_with_analog_channels_has_no_mode_yet():
+    """Mixed analog-and-logic modes are not measured, so none is offered."""
+    with pytest.raises(ConfigurationError):
+        plan_capture(MODEL, period_s=1e-3, nsamples=1000, analog_channels=1, logic=True)
+
+
+def test_no_analog_channels_without_logic_is_refused():
+    with pytest.raises(ConfigurationError):
+        plan_capture(MODEL, period_s=1e-3, nsamples=1000, analog_channels=0)
+
+
+def test_analog_capture_refuses_a_logic_plan(monkeypatch):
+    """Analog capture writes comparator and converter registers.
+
+    Sent with a logic trace mode, they would capture garbage while reporting
+    success. Until ``capture_logic`` exists, a logic plan must stop here,
+    before anything beyond identification reaches the device.
+    """
+    from tests.conftest import vm_from_script
+
+    logic_plan = plan_capture(
+        MODEL, period_s=_logic_period(40), nsamples=LOGIC_N, analog_channels=0, logic=True
+    )
+    module = importlib.import_module("bitscope.capture")
+    monkeypatch.setattr(module, "plan_capture", lambda *_a, **_k: logic_plan)
+    vm, link = vm_from_script([(b"?", [b"?\rBS001003\r"])])
+    with pytest.raises(ConfigurationError, match="capture_logic"):
+        capture(vm, channels=("A",))
+    assert link.exhausted

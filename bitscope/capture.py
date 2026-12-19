@@ -165,9 +165,10 @@ class CaptureMode:
     pre_trigger_clock_ticks: int | None = None
 
 
-#: Capture modes in preference order. Analog-only entries are listed; logic and
-#: mixed modes are deferred to v1.1 per D-0009 and are omitted rather than
-#: carried untested.
+#: Capture modes in preference order. Analog and pure logic entries are
+#: listed, each with its tick range as measured on unit 1 (logic: ARCHITECTURE,
+#: "Logic capture, measured"). Mixed analog-and-logic modes are not measured
+#: and are omitted rather than carried untested.
 CAPTURE_MODES: tuple[CaptureMode, ...] = (
     CaptureMode(TraceMode.Macro, 40, 16384, 1, 1, 2, False, BufferMode.Macro),
     CaptureMode(TraceMode.MacroChop, 40, 16384, 1, 2, 2, False, BufferMode.MacroChop),
@@ -196,6 +197,22 @@ CAPTURE_MODES: tuple[CaptureMode, ...] = (
         False,
         BufferMode.Chop,
         pre_trigger_clock_ticks=8,
+    ),
+    # No ClockScale in any logic mode (vendor PreScale 1), so Logic's slowest
+    # rate is 40 MHz / 16384. One tick below a mode's floor the device
+    # returns plausible garbage, not an error: the limits are load-bearing.
+    CaptureMode(TraceMode.Logic, 5, 16384, 1, 0, 1, True, BufferMode.Single),
+    CaptureMode(TraceMode.LogicFast, 4, 4, 1, 0, 1, True, BufferMode.Single),
+    CaptureMode(
+        TraceMode.LogicShot,
+        1,
+        3,
+        1,
+        0,
+        1,
+        True,
+        BufferMode.Single,
+        pre_trigger_clock_ticks=4,
     ),
 )
 
@@ -255,7 +272,8 @@ class CapturePlan:
 
         Shot modes fill the circular pre-trigger buffer at a fixed rate the
         device can sustain --- measured as ``primary_clock / 8`` for every
-        AnalogShot tick value from 2 to 5 --- and only burst at the requested
+        AnalogShot tick value from 2 to 5, and ``/ 4`` for LogicShot at 1 to
+        3 --- and only burst at the requested
         rate once triggered; if they never trigger, the whole record is at
         this rate. Every other mode samples the whole record uniformly and
         returns ``None`` here.
@@ -388,6 +406,7 @@ def plan_capture(
     trigger_position: float = 0.25,
     hair_trigger: bool = False,
     edge_triggered: bool = True,
+    logic: bool = False,
 ) -> CapturePlan:
     """Choose a capture mode and timebase for a requested window.
 
@@ -402,13 +421,16 @@ def plan_capture(
         Requested sample count. The returned plan may hold fewer, bounded by
         the capture buffer.
     analog_channels : int
-        Number of analog channels, 1 or 2.
+        Number of analog channels: 1 or 2, or 0 for a pure logic capture.
     trigger_position : float
         Fraction of the window captured before the trigger, 0 to 1.
     hair_trigger : bool
         Use the shorter edge filter.
     edge_triggered : bool
         False for level triggering, which needs no pre-trigger filter.
+    logic : bool
+        Capture the eight logic inputs. Only with ``analog_channels=0``: no
+        mixed analog-and-logic mode is offered yet.
 
     Returns
     -------
@@ -431,7 +453,7 @@ def plan_capture(
         raise ConfigurationError(f"no capture buffer size known for {model.revision}")
 
     for mode in CAPTURE_MODES:
-        if mode.analog_channels != analog_channels:
+        if mode.analog_channels != analog_channels or mode.logic_channels != logic:
             continue
         ticks = round(period_s / clock_period / nsamples)
         clock_scale = 1
@@ -818,6 +840,14 @@ def _capture_once(
         analog_channels=len(requested),
         trigger_position=trigger_position,
     )
+    if plan.mode.logic_channels:
+        # The registers below are analog-only: comparator, converter window,
+        # channel trigger bits. With a logic trace mode they would capture
+        # garbage while reporting success.
+        raise ConfigurationError(
+            f"{plan.mode.trace_mode.name} is a logic mode; analog capture cannot "
+            "run it. Logic capture needs capture_logic, which is not built yet"
+        )
 
     registers = _configure_registers(
         model,
