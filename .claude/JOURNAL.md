@@ -1261,6 +1261,21 @@ edges; two reruns showed the scatter was `TriggerIntro = 1` itself. Repeating
 before interpreting is what separated "the rule is wrong" from "this setting
 is unreliable".
 
+**Review minors, fixed the same day.** The final review's eleven minors were
+all fixed, test-first where behaviour changed:
+- the hold-off now counts from the status reply, not the end of the dump;
+- `uniform_span()` returns the longer evenly sampled side, for analog too;
+- patterns refuse duplicate pins and non-integer levels;
+- the timeout error names the idle qualifier and `timeout_s=None`;
+- three hardware gaps are closed.
+
+One of those, pinning LogicShot's rate switch on hardware, first failed on a
+correct time axis. The generator, not the axis, was at fault: at 65 kHz and
+62.5 kHz its square-wave edges jitter period to period by up to ~1.8 µs
+(ARCHITECTURE). The test now uses 50 kHz and only the period straddling the
+switch. It also asserts that the wrong axis would fail, so it cannot pass
+vacuously.
+
 **Next:** the UART decoder (D-0028), then VCD export.
 
 ## Corrections log

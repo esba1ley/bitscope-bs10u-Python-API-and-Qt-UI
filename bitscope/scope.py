@@ -126,6 +126,18 @@ def time_axis(
     ) / sample_rate_hz
 
 
+def _longer_run(
+    data: np.ndarray, switch: int, pre_rate_hz: float, post_rate_hz: float
+) -> tuple[np.ndarray, float]:
+    """Return whichever side of a rate switch is longer, with its rate.
+
+    Ties go to the post-switch side, the one sampled at the requested rate.
+    """
+    if switch > len(data) - switch:
+        return data[:switch], pre_rate_hz
+    return data[switch:], post_rate_hz
+
+
 @dataclass(frozen=True)
 class Trace:
     """One channel's captured waveform, in volts and seconds.
@@ -179,8 +191,10 @@ class Trace:
 
         An FFT, a PSD or any frequency estimate assumes evenly spaced samples.
         A shot-mode record is not evenly spaced: its pre-trigger region is
-        acquired at a fixed rate whatever rate was asked for. The post-trigger
-        region *is* even on its own, so that is what such analysis must use.
+        acquired at a fixed rate whatever rate was asked for. Each side of the
+        trigger *is* even on its own, so this returns the longer side at its
+        own rate --- usually the post-trigger part, the pre-trigger part when
+        the trigger sits late in the record.
 
         Returns the whole record for a uniformly sampled trace, so callers need
         no special case.
@@ -188,11 +202,13 @@ class Trace:
         Returns
         -------
         tuple
-            ``(volts, sample_rate_hz)``.
+            ``(volts, rate_hz)``.
         """
         if self.uniformly_sampled or self.trigger_index is None:
             return self.volts, self.sample_rate_hz
-        return self.volts[self.trigger_index :], self.sample_rate_hz
+        return _longer_run(
+            self.volts, self.trigger_index, self.pre_trigger_sample_rate_hz, self.sample_rate_hz
+        )
 
     def __len__(self) -> int:
         """Return the number of samples."""
@@ -308,6 +324,8 @@ class LogicTrace:
         2026-12-19).
     seconds_are_absolute : bool
         Whether the time axis is traceable to a reference.
+    completed_monotonic_s : float or None
+        Host ``time.monotonic()`` when the device reported the trace complete.
     """
 
     samples: np.ndarray
@@ -318,6 +336,7 @@ class LogicTrace:
     pre_trigger_sample_rate_hz: float | None = None
     rate_switch_index: int | None = None
     seconds_are_absolute: bool = False
+    completed_monotonic_s: float | None = None
 
     #: The input names, in bit order.
     pins: ClassVar[tuple[str, ...]] = LOGIC_PINS
@@ -345,17 +364,23 @@ class LogicTrace:
     def uniform_span(self) -> tuple[np.ndarray, float]:
         """Return the longest evenly sampled run, with its rate.
 
-        For a triggered LogicShot capture that is everything from
-        :attr:`rate_switch_index`; otherwise the whole record.
+        For a triggered LogicShot capture that is the longer of the parts
+        before and after :attr:`rate_switch_index`, at its own rate; otherwise
+        the whole record.
 
         Returns
         -------
         tuple
-            ``(samples, sample_rate_hz)``.
+            ``(samples, rate_hz)``.
         """
         if self.uniformly_sampled or self.rate_switch_index is None:
             return self.samples, self.sample_rate_hz
-        return self.samples[self.rate_switch_index :], self.sample_rate_hz
+        return _longer_run(
+            self.samples,
+            self.rate_switch_index,
+            self.pre_trigger_sample_rate_hz,
+            self.sample_rate_hz,
+        )
 
     def __len__(self) -> int:
         """Return the number of samples."""
@@ -829,6 +854,7 @@ class Scope:
             pre_trigger_sample_rate_hz=raw.pre_trigger_sample_rate_sa_per_s,
             rate_switch_index=raw.rate_switch_index,
             seconds_are_absolute=self.seconds_are_absolute,
+            completed_monotonic_s=raw.completed_monotonic_s,
         )
 
     def capture_logic_repeatedly(
@@ -850,10 +876,11 @@ class Scope:
         ----------
         holdoff_s : float
             Minimum time from one trigger to the next. The previous trigger's
-            time is estimated on the host as when its capture returned, less
-            the record after the edge, so it is good to about the USB bridge's
-            16 ms latency. Anything below the ~50 ms it takes to re-arm is
-            already met.
+            time is estimated on the host as when the device reported the
+            trace complete, less the record after the edge. That report
+            arrives up to one USB latency period (16 ms) late, so the hold-off
+            can run up to about 16 ms long, never short. Anything below the
+            time a re-arm takes (about 50 ms) is already met.
         count : int, optional
             Captures to take; ``None`` runs until the caller stops iterating.
         **capture_logic_arguments
@@ -894,8 +921,12 @@ class Scope:
             trace = self.capture_logic(**arguments)
             if trace.triggered:
                 # seconds is zero at the edge, so its last value is the record
-                # after the trigger.
-                last_trigger = time.monotonic() - float(trace.seconds[-1])
+                # after the trigger. Count from the status reply, not from the
+                # end of the dump, which comes several exchanges later.
+                completed = trace.completed_monotonic_s
+                if completed is None:
+                    completed = time.monotonic()
+                last_trigger = completed - float(trace.seconds[-1])
             taken += 1
             yield trace
 

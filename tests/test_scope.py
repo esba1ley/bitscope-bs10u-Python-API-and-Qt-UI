@@ -986,7 +986,7 @@ class _FakeTime:
         self.now += seconds
 
 
-def _repeating_scope(monkeypatch, causes, capture_s=0.06):
+def _repeating_scope(monkeypatch, causes, capture_s=0.06, status_s=0.02):
     """Return a Scope whose capture_logic yields scripted traces, and its clock."""
     from bitscope.scope import LogicTrace
     from bitscope.transport import FakeLink, Transport
@@ -1002,6 +1002,8 @@ def _repeating_scope(monkeypatch, causes, capture_s=0.06):
         calls.append(kwargs)
         cause = queue.pop(0)
         index = 250 if cause is TraceStatus.Done else None
+        # The status reply arrives status_s in; the dump takes the rest.
+        completed = fake_time.now + status_s
         fake_time.now += capture_s
         return LogicTrace(
             samples=np.zeros(1000, dtype=np.uint8),
@@ -1009,6 +1011,7 @@ def _repeating_scope(monkeypatch, causes, capture_s=0.06):
             sample_rate_hz=1e6,
             trigger_index=index,
             cause=cause,
+            completed_monotonic_s=completed,
         )
 
     monkeypatch.setattr(scope, "capture_logic", fake_capture_logic)
@@ -1021,8 +1024,9 @@ def test_repeated_capture_waits_out_the_hold_off_after_a_trigger(monkeypatch):
     traces = list(scope.capture_logic_repeatedly(holdoff_s=0.5, count=2, trigger="L0"))
     assert len(traces) == 2
     assert all(call["trigger"] == "L0" for call in calls)
-    # The trigger was 749 us before the first capture returned.
-    assert fake_time.sleeps == [pytest.approx(0.5 - 749e-6, abs=1e-9)]
+    # The trigger was 749 us before the status reply, which came 40 ms before
+    # the dump finished; the hold-off counts from the trigger, not the dump.
+    assert fake_time.sleeps == [pytest.approx(0.5 - 0.04 - 749e-6, abs=1e-9)]
 
 
 def test_a_timed_out_capture_starts_no_hold_off_window(monkeypatch):
@@ -1030,7 +1034,7 @@ def test_a_timed_out_capture_starts_no_hold_off_window(monkeypatch):
     scope, fake_time, _calls = _repeating_scope(monkeypatch, [done, auto, done])
     list(scope.capture_logic_repeatedly(holdoff_s=0.5, count=3, trigger="L0"))
     # Only the window after the first trigger; the Auto capture opened none.
-    assert fake_time.sleeps == [pytest.approx(0.5 - 749e-6, abs=1e-9)]
+    assert fake_time.sleeps == [pytest.approx(0.5 - 0.04 - 749e-6, abs=1e-9)]
 
 
 def test_zero_hold_off_never_sleeps(monkeypatch):
@@ -1057,3 +1061,41 @@ def test_a_negative_hold_off_is_refused(monkeypatch):
     scope, _fake_time, _calls = _repeating_scope(monkeypatch, [])
     with pytest.raises(ValueError, match="holdoff_s"):
         scope.capture_logic_repeatedly(holdoff_s=-0.1, trigger="L0")
+
+
+# -- uniform_span returns the longer evenly sampled run -------------------------
+
+
+def test_a_split_trace_spans_its_pre_trigger_part_when_that_is_longer():
+    trace = make_trace(volts=[0.0, 1.0, 2.0, 3.0], pre_trigger_sample_rate_hz=500.0)
+    late = Trace(
+        channel=trace.channel,
+        volts=trace.volts,
+        seconds=trace.seconds,
+        counts=trace.counts,
+        sample_rate_hz=trace.sample_rate_hz,
+        trigger_index=3,
+        cause=trace.cause,
+        window_v=trace.window_v,
+        pre_trigger_sample_rate_hz=500.0,
+    )
+    volts, rate = late.uniform_span()
+    assert list(volts) == [0.0, 1.0, 2.0]
+    assert rate == 500.0
+
+
+def test_a_logic_shot_trace_spans_its_pre_switch_part_when_that_is_longer():
+    from bitscope.scope import LogicTrace
+
+    trace = LogicTrace(
+        samples=np.arange(10, dtype=np.uint8),
+        seconds=np.zeros(10),
+        sample_rate_hz=40e6,
+        trigger_index=6,
+        cause=TraceStatus.Done,
+        pre_trigger_sample_rate_hz=10e6,
+        rate_switch_index=10,  # trigger_position=1.0: nothing after the switch
+    )
+    span, rate = trace.uniform_span()
+    assert len(span) == 10
+    assert rate == 10e6

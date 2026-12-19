@@ -126,7 +126,9 @@ Scope.capture_logic_repeatedly(
 ```
 
 - **Pin names** are `"L0"`..`"L7"`, case-insensitive. Anything else raises
-  `KeyError` naming the valid pins, as `capture()` does for channels.
+  `KeyError` naming the valid pins. ~~as `capture()` does for channels~~
+  *Corrected after review:* `capture()` raises `ValueError` for a bad
+  channel; `KeyError` was kept here because `LogicTrace.pin()` is a lookup.
 - **`trigger`:**
   - `"L3"`: an edge on L3, rising by default, falling with
     `trigger_falling=True`. Same as `{"L3": 0 if trigger_falling else 1}`.

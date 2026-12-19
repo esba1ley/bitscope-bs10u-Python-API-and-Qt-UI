@@ -980,6 +980,19 @@ output held low, which reads the same as the pulldown; Phase 10.
 0.491 and 0.496 of the time in three runs with the same settings; its period
 was steady throughout. Use the AWG for frequency only.
 
+**Nor, at some frequencies, are its individual edges** (2026-12-19, square,
+8 table samples per cycle, read on L0). At 65 kHz the period ran 148, 148,
+166 samples at 10 MSa/s in a repeating pattern, and 119, 119, 132 at
+8 MSa/s: one period in three a whole DAC sample (~1.8 us) long. At 62.5 kHz
+it ran mostly 157--158 against 160, with an occasional 166--167. At 50 kHz
+and 5 kHz it was a steady 200 and 200 samples, with one isolated 1.1 us
+glitch in several captures. The mean frequency was right throughout, so
+frequency measurements over many periods stand; anything timing single
+edges to under ~2 us should use 50 kHz or 5 kHz, and confirm the period is
+steady first. A guess, not measured: the generator steps a phase
+accumulator and moves an edge by a whole sample when the DAC rate does not
+divide the primary clock.
+
 ### Capture mode appears to affect measured amplitude --- it does not
 
 **Superseded 2026-09-21.** This section previously reported a 2.3 dB amplitude

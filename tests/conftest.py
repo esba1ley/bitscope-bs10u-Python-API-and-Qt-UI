@@ -337,6 +337,7 @@ def script_logic_capture(
     trigger_idle_s: float | None = None,
     timeout_s: float | None = 0.1,
     awg_running: bool = False,
+    address: int | None = None,
 ) -> list[tuple[bytes, list[bytes]]]:
     """Build a :class:`FakeLink` script for one logic capture exchange.
 
@@ -345,7 +346,8 @@ def script_logic_capture(
     per sample. Registers come from the driver's own ``_logic_setup`` and
     ``_dump_registers``; the reply framing carries the same caveat as
     :func:`script_capture` --- consistent with the driver, not recorded from
-    the device.
+    the device. ``address`` is the buffer address the trace reports ending
+    at; the default, ``nsamples``, keeps the dump from wrapping.
     """
     from bitscope.capture import _logic_setup
 
@@ -353,7 +355,7 @@ def script_logic_capture(
         raise ValueError("the final status of a trace cannot be Wait")
     if model is None:
         model = identify(revision or "BS001003")
-    plan, registers = _logic_setup(
+    plan, registers, _ = _logic_setup(
         model,
         period_s=period_s,
         nsamples=nsamples,
@@ -368,7 +370,7 @@ def script_logic_capture(
     if revision is not None:
         script.append((b"?", [b"?\r" + revision.encode("ascii") + b"\r"]))
     configure = encode_writes(registers) + b">UD"
-    address = plan.nsamples
+    address = plan.nsamples if address is None else address
     status = f"{int(cause):x}\r{timestamp:x}\r{address:x}\r".encode("ascii")
     script.append((configure, [configure, status]))
     dump = (

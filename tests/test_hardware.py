@@ -1179,3 +1179,62 @@ def test_repeated_captures_honour_the_hold_off(scope, square_on_l0):
     gaps = [b - a for a, b in itertools.pairwise(triggers)]
     # -20 ms: the trigger time is estimated through the 16 ms latency timer.
     assert all(gap >= 0.3 - 0.02 for gap in gaps), gaps
+    # And not much more: the window, one late status reply, one re-arm, and at
+    # most one 200 us period of L0 waiting for the next edge.
+    assert all(gap <= 0.3 + 0.15 for gap in gaps), gaps
+
+
+def test_a_pattern_already_true_when_armed_never_fires(scope, logic_bench):
+    """An edge, not a level: L1 is tied high, so "L1 becomes 1" never happens."""
+    from bitscope.capture import TraceStatus
+
+    trace = scope.capture_logic(trigger={"L1": 1}, timeout_s=0.1)
+    assert trace.cause is TraceStatus.Auto
+    assert not trace.triggered
+
+
+def test_the_logic_shot_time_axis_switches_rate_where_the_device_does(scope, logic_bench):
+    """The generator period straddling the rate switch must come out right.
+
+    LogicShot samples the trigger filter at 10 MSa/s and changes rate after it
+    (measured 2026-12-19). With the switch put at the edge instead, that period
+    reads 4 x (100 - 25) ns = 0.3 us wrong. Only the straddling period is used:
+    the generator's edges jitter by ~1-2 us at some frequencies and glitch now
+    and then at 50 kHz (ARCHITECTURE, "Logic capture, measured"), so a whole-
+    record grid would test the generator, not the axis.
+    """
+    import numpy as np
+
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+    from bitscope.scope import time_axis
+
+    plan = scope.generate(50000.0, Waveform.SQUARE, 0.0, 3.3, min_samples=8)
+    try:
+        # 1 tick: 40 MSa/s after the switch, 10 MSa/s before it.
+        trace = scope.capture_logic(
+            trigger="L0",
+            duration_s=4000 / 40e6,
+            samples=4000,
+            trigger_position=0.5,
+            timeout_s=0.2,
+        )
+    finally:
+        scope.stop_generator()
+    assert trace.cause is TraceStatus.Done
+    switch = trace.rate_switch_index
+    assert switch == trace.trigger_index + 4
+    rising = _rising_edges(trace.pin("L0"))
+    before = rising[rising <= switch].max()
+    after = rising[rising > switch].min()
+    period_s = 1.0 / plan.actual_frequency_hz
+
+    def straddling_error_s(seconds):
+        return abs(float(seconds[after] - seconds[before]) - period_s)
+
+    assert straddling_error_s(trace.seconds) < 0.15e-6
+    wrong = time_axis(
+        len(trace), trace.trigger_index, trace.sample_rate_hz, trace.pre_trigger_sample_rate_hz
+    )
+    assert straddling_error_s(wrong) > 0.15e-6, "the check cannot see the switch"
+    assert np.all(np.diff(trace.seconds) > 0)

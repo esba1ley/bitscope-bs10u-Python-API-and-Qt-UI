@@ -548,7 +548,7 @@ def _logic_registers(**kwargs):
     module = importlib.import_module("bitscope.capture")
     args = dict(period_s=1e-3, nsamples=1000, trigger="L0", trigger_falling=False)
     args.update(kwargs)
-    _plan, registers = module._logic_setup(
+    _plan, registers, _ = module._logic_setup(
         MODEL,
         period_s=args.pop("period_s"),
         nsamples=args.pop("nsamples"),
@@ -726,3 +726,86 @@ def test_an_interrupted_logic_capture_still_resets_the_dual_channel_warm_up():
     with pytest.raises(Exception, match="unscripted"):
         capture_logic(vm, trigger="L0")
     assert vm.last_analog_channels is None
+
+
+# -- review minors, 2026-12-19 ------------------------------------------------
+
+
+def test_a_tail_beyond_the_timeout_counter_names_the_idle_and_no_wait():
+    """An idle qualifier lengthens the tail; the error must say so, not blame the position."""
+    clock_hz = MODEL.get("primary_clock_rate_hz")
+    with pytest.raises(ConfigurationError) as refused:
+        _logic_registers(period_s=1000 * 16384 / clock_hz, trigger_idle_s=10.0, timeout_s=0.1)
+    message = str(refused.value)
+    assert "trigger_idle_s" in message
+    assert "timeout_s=None" in message
+    assert "-" not in message.split("longest")[-1].split("s.")[0]  # never negative
+
+
+def test_a_pattern_naming_a_pin_twice_is_refused():
+    with pytest.raises(ValueError, match="L3"):
+        _pattern({"L3": 1, "l3": 0})
+
+
+@pytest.mark.parametrize("level", [1.0, "1", None])
+def test_a_pattern_level_must_be_the_integer_zero_or_one(level):
+    with pytest.raises(ValueError, match="0 or 1"):
+        _pattern({"L0": level})
+
+
+def test_trigger_falling_without_a_trigger_is_refused():
+    with pytest.raises(ValueError, match="trigger_falling"):
+        _pattern(None, trigger_falling=True)
+
+
+def test_logic_setup_returns_the_pattern_it_encoded():
+    module = importlib.import_module("bitscope.capture")
+    _plan, registers, pattern = module._logic_setup(
+        MODEL,
+        period_s=1e-3,
+        nsamples=1000,
+        trigger={"L0": 1, "L2": 0},
+        trigger_falling=False,
+        trigger_position=0.25,
+        trigger_idle_s=None,
+        timeout_s=0.1,
+        awg_running=False,
+    )
+    assert pattern == (registers["TriggerLogic"], registers["TriggerMask"]) == (0x01, 0xFA)
+
+
+def test_a_logic_dump_wraps_round_the_buffer():
+    """A trace ending near the start of the buffer dumps from its far end."""
+    from bitscope.capture import _dump_registers
+
+    plan = _logic_plan()
+    registers = _dump_registers(
+        plan, address=100, buffer_width=12288, dump_channel=0, per_channel=1000
+    )
+    assert registers["SampleAddress"] == 12288 - 900
+    _vm, result = _run_logic(dict(samples=[0x42], address=100), trigger="L0")
+    assert len(result.samples) == 1000
+
+
+def test_a_logic_capture_records_when_the_trace_completed(monkeypatch):
+    """The hold-off is timed from the status reply, not from after the dump."""
+    from types import SimpleNamespace
+
+    readings = iter([10.0, 99.0, 99.0, 99.0])
+    module = importlib.import_module("bitscope.capture")
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: next(readings)))
+    _vm, result = _run_logic(dict(samples=[0x42]), trigger="L0")
+    assert result.completed_monotonic_s == 10.0
+
+
+def test_the_analog_guard_against_a_logic_plan_names_the_logic_call(monkeypatch):
+    from tests.conftest import vm_from_script
+
+    module = importlib.import_module("bitscope.capture")
+    logic_plan = _logic_plan()
+    monkeypatch.setattr(module, "plan_capture", lambda *_a, **_k: logic_plan)
+    vm, _link = vm_from_script([(b"?", [b"?\rBS001003\r"])])
+    with pytest.raises(ConfigurationError) as refused:
+        capture(vm, channels=("A",))
+    assert "not built yet" not in str(refused.value)
+    assert "capture_logic" in str(refused.value)

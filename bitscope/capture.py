@@ -24,6 +24,7 @@ clock and cannot settle it.
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -353,6 +354,9 @@ class Capture:
         :attr:`sample_rate_sa_per_s`, for a shot capture that triggered;
         ``None`` when uniformly sampled. Analog switches at the edge, LogicShot
         ``trigger_outro`` samples after it (:attr:`CapturePlan.rate_switch_sample`).
+    completed_monotonic_s : float or None
+        Host ``time.monotonic()`` when the device reported the trace complete,
+        before the dump. Set by :func:`capture_logic`, for timing a hold-off.
     """
 
     samples: list[int]
@@ -367,6 +371,7 @@ class Capture:
     pre_trigger_sample_rate_sa_per_s: float | None = None
     notes: list[str] = field(default_factory=list)
     rate_switch_index: int | None = None
+    completed_monotonic_s: float | None = None
 
     def __len__(self) -> int:
         """Return the number of samples captured."""
@@ -819,10 +824,23 @@ def _timeout_ticks(model: DeviceModel, plan: CapturePlan, timeout_s: float | Non
     timeout_ticks = math.ceil((tail_s + timeout_s) / timeout_clock_period)
     if timeout_ticks > 0xFFFF:
         longest = 0xFFFF * timeout_clock_period - tail_s
+        idle_s = plan.trigger_intro * plan.clock_ticks * plan.clock_scale / clock_rate
+        if longest > 0:
+            reach = f"the longest supported for this capture is {longest:.4g} s"
+        else:
+            reach = (
+                f"the capture's own tail ({tail_s:.4g} s) already exceeds the "
+                f"counter's {0xFFFF * timeout_clock_period:.4g} s, so no finite timeout fits"
+            )
+        idle = (
+            f" The tail includes {idle_s:.4g} s of trigger_idle_s; a shorter idle shortens it."
+            if plan.mode.logic_channels and idle_s > 0
+            else ""
+        )
         raise ConfigurationError(
-            f"timeout {timeout_s} s exceeds the counter range; the longest "
-            f"supported for this capture is {longest:.4g} s. Use a shorter "
-            f"timeout, or trigger_position=0 to shorten the post-trigger tail"
+            f"timeout {timeout_s} s exceeds the counter range; {reach}.{idle} "
+            "Use a shorter timeout, timeout_s=None to wait indefinitely, or "
+            "trigger_position=0 to shorten the post-trigger tail"
         )
     return timeout_ticks
 
@@ -983,7 +1001,7 @@ def _capture_once(
         # garbage while reporting success.
         raise ConfigurationError(
             f"{plan.mode.trace_mode.name} is a logic mode; analog capture cannot "
-            "run it. Logic capture needs capture_logic, which is not built yet"
+            "run it. Use capture_logic"
         )
 
     registers = _configure_registers(
@@ -1098,6 +1116,10 @@ def _trigger_pattern(
         ``None`` for free-run (``trigger=None``).
     """
     if trigger is None:
+        if trigger_falling:
+            raise ValueError(
+                "trigger_falling applies to a single-pin trigger; trigger=None free-runs"
+            )
         return None
     if isinstance(trigger, str):
         pattern = {trigger: 0 if trigger_falling else 1}
@@ -1112,9 +1134,15 @@ def _trigger_pattern(
             raise ValueError("an empty trigger pattern compares nothing and never fires")
     logic = 0
     mask = 0xFF
+    seen: dict[int, str] = {}
     for name, level in pattern.items():
         bit = _pin_bit(name)
-        if level not in (0, 1):
+        if bit in seen:
+            raise ValueError(
+                f"the pattern names {LOGIC_PINS[bit]} twice: {seen[bit]!r}, {name!r}"
+            )
+        seen[bit] = name
+        if not isinstance(level, int) or level not in (0, 1):
             raise ValueError(f"trigger level for {name} must be 0 or 1; got {level!r}")
         logic |= level << bit
         mask &= ~(1 << bit) & 0xFF
@@ -1132,8 +1160,8 @@ def _logic_setup(
     trigger_idle_s: float | None,
     timeout_s: float | None,
     awg_running: bool,
-) -> tuple[CapturePlan, dict[str, float]]:
-    """Plan a logic capture and return it with its configuration registers.
+) -> tuple[CapturePlan, dict[str, float], tuple[int, int] | None]:
+    """Plan a logic capture; return the plan, its registers and the trigger pattern.
 
     Pure, and shared with the test suite's scripted-capture builder so the two
     cannot drift.
@@ -1157,9 +1185,10 @@ def _logic_setup(
         trigger_position=trigger_position,
         trigger_idle_s=trigger_idle_s,
     )
-    return plan, _configure_logic_registers(
+    registers = _configure_logic_registers(
         model, plan, pattern=pattern, timeout_s=timeout_s, awg_running=awg_running
     )
+    return plan, registers, pattern
 
 
 def _configure_logic_registers(
@@ -1251,8 +1280,7 @@ def capture_logic(
     capture disturbs the interleave phase is unmeasured.
     """
     model = vm.model()
-    pattern = _trigger_pattern(trigger, trigger_falling)
-    plan, registers = _logic_setup(
+    plan, registers, pattern = _logic_setup(
         model,
         period_s=period_s,
         nsamples=nsamples,
@@ -1273,6 +1301,7 @@ def capture_logic(
         code, _timestamp = vm.trace_status()
         if code != TraceStatus.Wait:
             break
+    completed = time.monotonic()
     cause = TraceStatus(code)
     address = vm.read_reply_int()
 
@@ -1307,4 +1336,5 @@ def capture_logic(
         notes=list(notes),
         # LogicShot changes rate at trace_intro, after the edge (2026-12-19).
         rate_switch_index=plan.rate_switch_sample if triggered and pre_trigger_rate else None,
+        completed_monotonic_s=completed,
     )

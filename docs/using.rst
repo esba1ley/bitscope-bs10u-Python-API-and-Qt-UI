@@ -173,11 +173,15 @@ above 10 MSa/s therefore runs at 10 MSa/s.
   pattern must have been absent at least this long before it counts, so the
   trigger locks onto the first edge after a quiet gap. From 4 samples up to
   131,070 samples at the chosen rate --- 131 ms at 1 MSa/s, 3.3 ms at
-  40 MSa/s --- to one sample.
+  40 MSa/s --- in steps of two samples. With a finite ``timeout_s`` the
+  idle also counts against the timeout's own range, so at slow rates a long
+  idle may need ``timeout_s=None``.
 - ``holdoff_s`` on :meth:`~bitscope.scope.Scope.capture_logic_repeatedly` is a
   bench oscilloscope's hold-off: no trigger within ``holdoff_s`` of the
-  previous one. It is kept on the host, between captures, so it is good to
-  about 16 ms, and anything under the ~50 ms a re-arm takes is met anyway.
+  previous one. It is kept on the host, between captures, and timed from
+  when the instrument reports the capture complete, which can be up to
+  about 16 ms late: the hold-off can run that much long, never short.
+  Anything under the ~50 ms a re-arm takes is met anyway.
 
 .. code-block:: python
 
