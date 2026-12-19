@@ -442,6 +442,20 @@ def plan_capture(
     ConfigurationError
         If no mode can satisfy the request.
     """
+    if logic and analog_channels:
+        # The device documents Mixed trace modes; none is measured here, so
+        # none is in CAPTURE_MODES. Say so, rather than blame the timebase.
+        raise ConfigurationError(
+            f"mixed analog-and-logic capture ({analog_channels} analog channel(s) "
+            "with logic) is not supported yet: the device has mixed trace modes, "
+            "but none has been measured on this hardware. Capture logic with "
+            "analog_channels=0, or analog without logic"
+        )
+    if not logic and not analog_channels:
+        raise ConfigurationError(
+            "nothing to capture: analog_channels=0 and logic=False. Ask for 1 or 2 "
+            "analog channels, or logic=True"
+        )
     clock_rate = model.get("primary_clock_rate_hz")
     if not clock_rate:
         raise ConfigurationError(

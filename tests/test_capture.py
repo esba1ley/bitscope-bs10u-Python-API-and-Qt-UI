@@ -416,22 +416,45 @@ def test_logic_shot_samples_its_pre_trigger_region_at_four_ticks():
     assert plan.pre_trigger_sample_period_s(clock_hz) == pytest.approx(4 / clock_hz)
 
 
-def test_logic_faster_than_forty_megasamples_is_refused():
+def test_logic_just_under_eighty_megasamples_rounds_to_logic_shot_at_forty():
+    """The planner picks the nearest rate, keeping the window, not the count.
+
+    79.9 MSa/s is 0.5006 ticks, which rounds to 1: LogicShot at 40 MSa/s, with
+    the 50 us window kept and the sample count roughly halved. Not refused.
+    """
+    clock_hz = MODEL.get("primary_clock_rate_hz")
+    period_s = LOGIC_N / 79.9e6
+    plan = plan_capture(
+        MODEL, period_s=period_s, nsamples=LOGIC_N, analog_channels=0, logic=True
+    )
+    assert plan.mode.trace_mode is TraceMode.LogicShot
+    assert plan.clock_ticks == 1
+    assert clock_hz / plan.clock_ticks == pytest.approx(40e6, rel=1e-3)
+    assert plan.nsamples == round(period_s * clock_hz)
+
+
+def test_logic_just_over_eighty_megasamples_is_refused():
+    """0.4994 ticks rounds to 0, which no logic mode accepts."""
     with pytest.raises(ConfigurationError):
         plan_capture(
-            MODEL, period_s=LOGIC_N / 100e6, nsamples=LOGIC_N, analog_channels=0, logic=True
+            MODEL, period_s=LOGIC_N / 80.1e6, nsamples=LOGIC_N, analog_channels=0, logic=True
         )
 
 
-def test_logic_with_analog_channels_has_no_mode_yet():
-    """Mixed analog-and-logic modes are not measured, so none is offered."""
-    with pytest.raises(ConfigurationError):
+def test_a_mixed_request_names_mixed_capture_as_the_reason():
+    """The device has Mixed trace modes; the driver has measured none of them.
+
+    The generic "no capture mode fits ..." blamed the timebase instead.
+    """
+    with pytest.raises(ConfigurationError, match="mixed analog-and-logic") as refused:
         plan_capture(MODEL, period_s=1e-3, nsamples=1000, analog_channels=1, logic=True)
+    assert "no capture mode fits" not in str(refused.value)
 
 
-def test_no_analog_channels_without_logic_is_refused():
-    with pytest.raises(ConfigurationError):
+def test_no_analog_channels_without_logic_names_the_empty_request():
+    with pytest.raises(ConfigurationError, match="nothing to capture") as refused:
         plan_capture(MODEL, period_s=1e-3, nsamples=1000, analog_channels=0)
+    assert "no capture mode fits" not in str(refused.value)
 
 
 def test_analog_capture_refuses_a_logic_plan(monkeypatch):

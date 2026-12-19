@@ -55,9 +55,13 @@ measured":
 | LogicShot | 1--3 | 4 | 13.3--40 MSa/s after the trigger, 10 before |
 
 The ranges are contiguous, so the existing walk picks Logic, then LogicFast,
-then LogicShot. A request above 40 MSa/s rounds to 0 ticks and raises
-`ConfigurationError`, as now. A `logic=True` request with `analog_channels`
-other than 0 has no mode and raises the same error.
+then LogicShot. ~~A request above 40 MSa/s rounds to 0 ticks and raises
+`ConfigurationError`, as now.~~ *Corrected after review:* the planner picks
+the nearest rate, so a request up to 80 MSa/s (0.5 ticks) rounds to 1 tick
+and gets LogicShot at 40 MSa/s with the window kept and fewer samples; only
+above 80 MSa/s does it round to 0 and raise `ConfigurationError`. A
+`logic=True` request with `analog_channels` other than 0 raises
+`ConfigurationError` naming mixed capture as unsupported, not the timebase.
 
 `capture()` raises `ConfigurationError` naming `capture_logic` if asked for a
 logic plan; it never receives one today, because it does not pass `logic`.
