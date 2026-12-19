@@ -38,7 +38,7 @@ other reports ``True``. See ``.claude/ARCHITECTURE.md``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 
@@ -48,14 +48,14 @@ from bitscope.calibrate import (
     calibration_for,
     corrections_for,
 )
-from bitscope.capture import TraceStatus, capture
+from bitscope.capture import LOGIC_PINS, TraceStatus, _pin_bit, capture, capture_logic
 from bitscope.errors import BitScopeError
 from bitscope.generator import Waveform, start_waveform, stop_waveform
 from bitscope.transport import SerialLink, Transport
 from bitscope.vm import VirtualMachine
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
     from bitscope.generator import WaveformPlan
     from bitscope.models import DeviceModel
@@ -78,6 +78,7 @@ def time_axis(
     trigger_index: int | None,
     sample_rate_hz: float,
     pre_trigger_sample_rate_hz: float | None = None,
+    rate_switch_index: int | None = None,
 ) -> np.ndarray:
     """Build a trace's time axis, zeroed at the trigger.
 
@@ -101,6 +102,11 @@ def time_axis(
         wrong time --- a quarter of the record at the default trigger position.
         See ARCHITECTURE, "Shot modes sample the pre-trigger region at a fixed
         rate", and JOURNAL C-30.
+    rate_switch_index : int, optional
+        Index where the rate changes from the pre-trigger rate, when that is
+        not the trigger. LogicShot switches ``trigger_outro`` samples after
+        the edge (measured 2026-12-19); analog shot modes switch at the edge,
+        which is the default.
 
     Returns
     -------
@@ -111,10 +117,12 @@ def time_axis(
     origin = trigger_index if trigger_index is not None else 0
     if pre_trigger_sample_rate_hz is None:
         return (index - origin) / sample_rate_hz
-    seconds = np.empty(samples, dtype=float)
-    seconds[:origin] = (index[:origin] - origin) / pre_trigger_sample_rate_hz
-    seconds[origin:] = (index[origin:] - origin) / sample_rate_hz
-    return seconds
+    switch = origin if rate_switch_index is None else rate_switch_index
+    # Before the switch, samples are at the pre-trigger rate; after it, at the
+    # requested one. Zero stays at the trigger, wherever the switch falls.
+    return (np.minimum(index, switch) - origin) / pre_trigger_sample_rate_hz + np.maximum(
+        index - switch, 0
+    ) / sample_rate_hz
 
 
 @dataclass(frozen=True)
@@ -270,6 +278,87 @@ class TraceSet:
     def channels(self) -> list[str]:
         """Channel names present, sorted."""
         return sorted(self.traces)
+
+
+@dataclass(frozen=True)
+class LogicTrace:
+    """The eight logic inputs, captured together, with a time axis.
+
+    Parameters
+    ----------
+    samples : numpy.ndarray
+        One ``uint8`` per sample; bit k is input Lk.
+    seconds : numpy.ndarray
+        Time axis with zero at the triggering edge.
+    sample_rate_hz : float
+        Samples per second after the rate switch; the whole record's rate if
+        uniformly sampled.
+    trigger_index : int or None
+        Index of the triggering edge; ``None`` if the capture did not trigger,
+        or was free-running.
+    cause : TraceStatus
+        Why the device ended the trace. A free-running capture ends ``Auto``.
+    pre_trigger_sample_rate_hz : float or None
+        Rate before :attr:`rate_switch_index`, for a triggered LogicShot
+        capture; ``None`` when uniformly sampled.
+    rate_switch_index : int or None
+        Where the rate changes. LogicShot switches ``trigger_outro`` samples
+        after the edge, so it is not :attr:`trigger_index` (measured
+        2026-12-19).
+    seconds_are_absolute : bool
+        Whether the time axis is traceable to a reference.
+    """
+
+    samples: np.ndarray
+    seconds: np.ndarray
+    sample_rate_hz: float
+    trigger_index: int | None
+    cause: TraceStatus
+    pre_trigger_sample_rate_hz: float | None = None
+    rate_switch_index: int | None = None
+    seconds_are_absolute: bool = False
+
+    #: The input names, in bit order.
+    pins: ClassVar[tuple[str, ...]] = LOGIC_PINS
+
+    def pin(self, name: str) -> np.ndarray:
+        """Return one input's levels, 0 or 1, as ``uint8``.
+
+        Raises
+        ------
+        KeyError
+            If ``name`` is not ``L0`` to ``L7`` (case-insensitive).
+        """
+        return (self.samples >> _pin_bit(name)) & 1
+
+    @property
+    def triggered(self) -> bool:
+        """Whether a trigger fired; never true for a free-running capture."""
+        return self.trigger_index is not None
+
+    @property
+    def uniformly_sampled(self) -> bool:
+        """Whether one sample rate describes the whole record."""
+        return self.pre_trigger_sample_rate_hz is None
+
+    def uniform_span(self) -> tuple[np.ndarray, float]:
+        """Return the longest evenly sampled run, with its rate.
+
+        For a triggered LogicShot capture that is everything from
+        :attr:`rate_switch_index`; otherwise the whole record.
+
+        Returns
+        -------
+        tuple
+            ``(samples, sample_rate_hz)``.
+        """
+        if self.uniformly_sampled or self.rate_switch_index is None:
+            return self.samples, self.sample_rate_hz
+        return self.samples[self.rate_switch_index :], self.sample_rate_hz
+
+    def __len__(self) -> int:
+        """Return the number of samples."""
+        return len(self.samples)
 
 
 class Scope:
@@ -661,6 +750,85 @@ class Scope:
         return TraceSet(traces=traces, cause=captured.cause)
 
     # -- generator ---------------------------------------------------------
+
+    def capture_logic(
+        self,
+        duration_s: float = 1e-3,
+        samples: int = 1000,
+        trigger: str | Mapping[str, int] | None = None,
+        trigger_falling: bool = False,
+        trigger_position: float = 0.25,
+        trigger_idle_s: float | None = None,
+        timeout_s: float | None = 0.1,
+    ) -> LogicTrace:
+        """Capture the eight logic inputs, L0 to L7.
+
+        Parameters
+        ----------
+        duration_s : float
+            Capture window in seconds.
+        samples : int
+            Requested sample count; the device may return fewer.
+        trigger : str or mapping or None
+            ``"L3"``: an edge on that pin, rising unless ``trigger_falling``.
+            ``{"L0": 1, "L2": 0}``: fires when that combination becomes true;
+            unnamed pins are ignored. ``None``: free-run, which captures on
+            the timeout --- above 10 MSa/s a free-running capture runs at
+            10 MSa/s, LogicShot's pre-trigger rate.
+        trigger_falling : bool
+            For a single-pin trigger, trigger on its falling edge.
+        trigger_position : float
+            Fraction of the window before the trigger. Ignored when
+            free-running.
+        trigger_idle_s : float, optional
+            How long the pattern must have been absent before it counts, from
+            4 samples to 131,070 samples at the chosen rate. Defaults to 4
+            samples.
+        timeout_s : float, optional
+            Capture anyway after this long. ``None`` waits indefinitely, and
+            is refused when free-running.
+
+        Returns
+        -------
+        LogicTrace
+            The samples, a time axis zeroed at the triggering edge, and how
+            the capture ended.
+
+        Raises
+        ------
+        KeyError
+            If a trigger names a pin other than ``L0`` to ``L7``.
+        ValueError
+            If the trigger or its arguments are inconsistent.
+        """
+        raw = capture_logic(
+            self._vm,
+            period_s=duration_s,
+            nsamples=samples,
+            trigger=trigger,
+            trigger_falling=trigger_falling,
+            trigger_position=trigger_position,
+            trigger_idle_s=trigger_idle_s,
+            timeout_s=timeout_s,
+            awg_running=self._generator_running,
+        )
+        data = np.asarray(raw.samples, dtype=np.uint8)
+        return LogicTrace(
+            samples=data,
+            seconds=time_axis(
+                len(data),
+                raw.trigger_index,
+                raw.sample_rate_sa_per_s,
+                raw.pre_trigger_sample_rate_sa_per_s,
+                raw.rate_switch_index,
+            ),
+            sample_rate_hz=raw.sample_rate_sa_per_s,
+            trigger_index=raw.trigger_index,
+            cause=raw.cause,
+            pre_trigger_sample_rate_hz=raw.pre_trigger_sample_rate_sa_per_s,
+            rate_switch_index=raw.rate_switch_index,
+            seconds_are_absolute=self.seconds_are_absolute,
+        )
 
     def generate(
         self,

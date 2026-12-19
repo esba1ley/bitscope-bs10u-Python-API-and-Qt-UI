@@ -866,3 +866,103 @@ def test_an_untriggered_shot_capture_has_a_uniform_time_axis_at_the_pre_trigger_
     assert np.diff(trace.seconds) == pytest.approx(8 / clock_hz, rel=1e-9)
     volts, rate = trace.uniform_span()
     assert len(volts) == len(trace) and rate == pytest.approx(clock_hz / 8, rel=1e-12)
+
+
+# -- logic capture ------------------------------------------------------------
+
+
+def test_a_time_axis_with_a_separate_rate_switch():
+    """LogicShot changes rate after the edge, not at it (measured 2026-12-19)."""
+    t = time_axis(
+        10,
+        trigger_index=4,
+        sample_rate_hz=1000.0,
+        pre_trigger_sample_rate_hz=500.0,
+        rate_switch_index=6,
+    )
+    assert t[4] == 0.0
+    assert t[6] == pytest.approx(4e-3)  # two samples at the pre-trigger rate
+    assert t[9] == pytest.approx(7e-3)
+    assert t[0] == pytest.approx(-8e-3)
+    same = time_axis(
+        8, trigger_index=4, sample_rate_hz=1000.0, pre_trigger_sample_rate_hz=500.0
+    )
+    switched_at_edge = time_axis(
+        8,
+        trigger_index=4,
+        sample_rate_hz=1000.0,
+        pre_trigger_sample_rate_hz=500.0,
+        rate_switch_index=4,
+    )
+    assert np.array_equal(same, switched_at_edge)  # analog is unchanged
+
+
+def _logic_scope(cause=TraceStatus.Done, data=(0x42, 0x43), **kwargs):
+    """Return a Scope over a fake link scripted for one capture_logic call."""
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+    from tests.conftest import script_logic_capture
+
+    low = {
+        "period_s": kwargs.get("duration_s", 1e-3),
+        "nsamples": kwargs.get("samples", 1000),
+    }
+    low.update({k: v for k, v in kwargs.items() if k not in ("duration_s", "samples")})
+    link = FakeLink(script_logic_capture(samples=list(data), cause=cause, **low))
+    return Scope(vm=VirtualMachine(Transport(link))), link
+
+
+def test_a_logic_trace_unpacks_each_pin():
+    scope, link = _logic_scope(trigger="L0")
+    trace = scope.capture_logic(trigger="L0")
+    assert link.exhausted
+    assert list(trace.pin("L0")[:2]) == [0, 1]
+    assert list(trace.pin("L1")[:2]) == [1, 1]
+    assert list(trace.pin("L6")[:2]) == [1, 1]
+    for name in ("L2", "L3", "L4", "L5", "L7"):
+        assert not trace.pin(name).any()
+    assert np.array_equal(trace.pin("l0"), trace.pin("L0"))
+    assert trace.pins == ("L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7")
+    assert len(trace) == 1000
+    with pytest.raises(KeyError, match="L7"):
+        trace.pin("L8")
+
+
+def test_a_logic_trace_seconds_are_zero_at_the_trigger():
+    scope, _link = _logic_scope(trigger="L0")
+    trace = scope.capture_logic(trigger="L0")
+    assert trace.triggered
+    assert trace.seconds[trace.trigger_index] == 0.0
+    after = np.diff(trace.seconds[trace.trigger_index :])
+    assert after == pytest.approx(1 / trace.sample_rate_hz, rel=1e-9)
+
+
+def test_an_untriggered_logic_trace_has_no_trigger_index():
+    scope, _link = _logic_scope(cause=TraceStatus.Auto, trigger="L0")
+    trace = scope.capture_logic(trigger="L0")
+    assert trace.trigger_index is None
+    assert not trace.triggered
+    assert trace.seconds[0] == 0.0
+
+
+def test_free_run_reports_no_trigger_whatever_the_device_says():
+    scope, _link = _logic_scope(cause=TraceStatus.Done)
+    trace = scope.capture_logic()
+    assert not trace.triggered
+    assert trace.trigger_index is None
+    assert trace.cause is TraceStatus.Done
+
+
+def test_a_triggered_logic_shot_trace_spans_only_the_post_switch_part():
+    clock_hz = 40_000_000
+    duration = 2 * 4000 / clock_hz
+    scope, _link = _logic_scope(trigger="L0", duration_s=duration, samples=4000)
+    trace = scope.capture_logic(trigger="L0", duration_s=duration, samples=4000)
+    assert not trace.uniformly_sampled
+    assert trace.rate_switch_index == trace.trigger_index + 4
+    span, rate = trace.uniform_span()
+    assert len(span) == len(trace) - trace.rate_switch_index
+    assert rate == trace.sample_rate_hz
+    # Samples between the edge and the switch are at the pre-trigger rate.
+    step = trace.seconds[trace.trigger_index + 1] - trace.seconds[trace.trigger_index]
+    assert step == pytest.approx(1 / trace.pre_trigger_sample_rate_hz, rel=1e-9)

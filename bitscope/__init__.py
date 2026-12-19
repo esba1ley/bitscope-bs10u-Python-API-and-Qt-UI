@@ -80,7 +80,14 @@ from bitscope.models import (
     identify,
 )
 from bitscope.registers import REGISTERS, Register, register
-from bitscope.scope import AmbiguousDeviceError, NoDeviceError, Scope, Trace, TraceSet
+from bitscope.scope import (
+    AmbiguousDeviceError,
+    LogicTrace,
+    NoDeviceError,
+    Scope,
+    Trace,
+    TraceSet,
+)
 from bitscope.transport import FakeLink, Link, RecordingLink, SerialLink, Transport
 from bitscope.units import (
     default_units_path,
@@ -119,6 +126,7 @@ __all__ = [
     "KitchenSinkA",
     "KitchenSinkB",
     "Link",
+    "LogicTrace",
     "NoDeviceError",
     "PersistenceAccumulator",
     "Provenance",
