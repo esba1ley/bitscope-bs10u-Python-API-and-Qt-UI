@@ -966,3 +966,94 @@ def test_a_triggered_logic_shot_trace_spans_only_the_post_switch_part():
     # Samples between the edge and the switch are at the pre-trigger rate.
     step = trace.seconds[trace.trigger_index + 1] - trace.seconds[trace.trigger_index]
     assert step == pytest.approx(1 / trace.pre_trigger_sample_rate_hz, rel=1e-9)
+
+
+# -- repeated logic capture and the host-side hold-off --------------------------
+
+
+class _FakeTime:
+    """A clock that moves only when told: by sleep() or by a capture."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def _repeating_scope(monkeypatch, causes, capture_s=0.06):
+    """Return a Scope whose capture_logic yields scripted traces, and its clock."""
+    from bitscope.scope import LogicTrace
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    fake_time = _FakeTime()
+    monkeypatch.setattr("bitscope.scope.time", fake_time)
+    scope = Scope(vm=VirtualMachine(Transport(FakeLink([(b"?", [b"?\rBS001003\r"])]))))
+    queue = list(causes)
+    calls: list[dict] = []
+
+    def fake_capture_logic(**kwargs):
+        calls.append(kwargs)
+        cause = queue.pop(0)
+        index = 250 if cause is TraceStatus.Done else None
+        fake_time.now += capture_s
+        return LogicTrace(
+            samples=np.zeros(1000, dtype=np.uint8),
+            seconds=time_axis(1000, index, 1e6),
+            sample_rate_hz=1e6,
+            trigger_index=index,
+            cause=cause,
+        )
+
+    monkeypatch.setattr(scope, "capture_logic", fake_capture_logic)
+    return scope, fake_time, calls
+
+
+def test_repeated_capture_waits_out_the_hold_off_after_a_trigger(monkeypatch):
+    done = TraceStatus.Done
+    scope, fake_time, calls = _repeating_scope(monkeypatch, [done, done])
+    traces = list(scope.capture_logic_repeatedly(holdoff_s=0.5, count=2, trigger="L0"))
+    assert len(traces) == 2
+    assert all(call["trigger"] == "L0" for call in calls)
+    # The trigger was 749 us before the first capture returned.
+    assert fake_time.sleeps == [pytest.approx(0.5 - 749e-6, abs=1e-9)]
+
+
+def test_a_timed_out_capture_starts_no_hold_off_window(monkeypatch):
+    done, auto = TraceStatus.Done, TraceStatus.Auto
+    scope, fake_time, _calls = _repeating_scope(monkeypatch, [done, auto, done])
+    list(scope.capture_logic_repeatedly(holdoff_s=0.5, count=3, trigger="L0"))
+    # Only the window after the first trigger; the Auto capture opened none.
+    assert fake_time.sleeps == [pytest.approx(0.5 - 749e-6, abs=1e-9)]
+
+
+def test_zero_hold_off_never_sleeps(monkeypatch):
+    done = TraceStatus.Done
+    scope, fake_time, _calls = _repeating_scope(monkeypatch, [done] * 3)
+    list(scope.capture_logic_repeatedly(count=3, trigger="L0"))
+    assert fake_time.sleeps == []
+
+
+def test_count_stops_the_iteration(monkeypatch):
+    scope, _fake_time, calls = _repeating_scope(monkeypatch, [TraceStatus.Done] * 5)
+    assert len(list(scope.capture_logic_repeatedly(count=3, trigger="L0"))) == 3
+    assert len(calls) == 3
+
+
+def test_hold_off_without_a_trigger_is_refused(monkeypatch):
+    scope, _fake_time, calls = _repeating_scope(monkeypatch, [])
+    with pytest.raises(ValueError, match="trigger"):
+        scope.capture_logic_repeatedly(holdoff_s=0.1)
+    assert calls == []
+
+
+def test_a_negative_hold_off_is_refused(monkeypatch):
+    scope, _fake_time, _calls = _repeating_scope(monkeypatch, [])
+    with pytest.raises(ValueError, match="holdoff_s"):
+        scope.capture_logic_repeatedly(holdoff_s=-0.1, trigger="L0")

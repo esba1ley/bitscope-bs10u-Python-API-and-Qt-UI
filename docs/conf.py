@@ -49,6 +49,7 @@ nitpick_ignore = [
     ("py:class", "bytes-like"),
     ("py:class", "callable"),
     ("py:class", "iterable"),
+    ("py:class", "iterator"),
     ("py:class", "mapping"),
     ("py:class", "sequence"),
     ("py:class", "array_like"),

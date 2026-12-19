@@ -37,6 +37,7 @@ other reports ``True``. See ``.claude/ARCHITECTURE.md``.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
@@ -829,6 +830,74 @@ class Scope:
             rate_switch_index=raw.rate_switch_index,
             seconds_are_absolute=self.seconds_are_absolute,
         )
+
+    def capture_logic_repeatedly(
+        self,
+        *,
+        holdoff_s: float = 0.0,
+        count: int | None = None,
+        **capture_logic_arguments,
+    ) -> Iterator[LogicTrace]:
+        """Capture logic again and again, holding off after each trigger.
+
+        A bench oscilloscope's hold-off: no trigger is accepted within
+        ``holdoff_s`` of the previous one. It is enforced on the host, by not
+        re-arming the device until the window has passed, so anything in the
+        window is missed. Contrast ``trigger_idle_s``, which the device
+        applies within one capture.
+
+        Parameters
+        ----------
+        holdoff_s : float
+            Minimum time from one trigger to the next. The previous trigger's
+            time is estimated on the host as when its capture returned, less
+            the record after the edge, so it is good to about the USB bridge's
+            16 ms latency. Anything below the ~50 ms it takes to re-arm is
+            already met.
+        count : int, optional
+            Captures to take; ``None`` runs until the caller stops iterating.
+        **capture_logic_arguments
+            Passed to :meth:`capture_logic` on every capture.
+
+        Returns
+        -------
+        iterator of LogicTrace
+            One trace per capture, triggered or not. Only a triggered capture
+            starts a hold-off window.
+
+        Raises
+        ------
+        ValueError
+            If ``holdoff_s`` is negative, or given without a trigger: a
+            free-running capture has no trigger to hold off from.
+        """
+        if holdoff_s < 0:
+            raise ValueError(f"holdoff_s must not be negative; got {holdoff_s}")
+        if holdoff_s and capture_logic_arguments.get("trigger") is None:
+            raise ValueError(
+                "holdoff_s needs a trigger: a free-running capture has no trigger to "
+                "hold off from"
+            )
+        return self._repeat_logic(holdoff_s, count, capture_logic_arguments)
+
+    def _repeat_logic(
+        self, holdoff_s: float, count: int | None, arguments: dict
+    ) -> Iterator[LogicTrace]:
+        """Yield logic captures; the generator behind :meth:`capture_logic_repeatedly`."""
+        last_trigger = None
+        taken = 0
+        while count is None or taken < count:
+            if last_trigger is not None and holdoff_s:
+                wait = last_trigger + holdoff_s - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+            trace = self.capture_logic(**arguments)
+            if trace.triggered:
+                # seconds is zero at the edge, so its last value is the record
+                # after the trigger.
+                last_trigger = time.monotonic() - float(trace.seconds[-1])
+            taken += 1
+            yield trace
 
     def generate(
         self,
