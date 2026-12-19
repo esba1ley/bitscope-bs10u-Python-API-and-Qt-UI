@@ -1,5 +1,8 @@
 # `Scope.capture_logic` --- design
 
+> **Implemented 2026-12-19.** ARCHITECTURE, "Logic capture, measured", now
+> carries what was built; kept until Phase 9 closes.
+
 Issue 2, Phase 9. Builds on the logic planner
 (`2026-12-18-logic-planner-design.md`) and on ARCHITECTURE, "Logic capture,
 measured (2026-12-18)", which holds every device fact cited here.

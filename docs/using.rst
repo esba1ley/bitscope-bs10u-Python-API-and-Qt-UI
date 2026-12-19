@@ -142,6 +142,53 @@ See :doc:`generator` for shapes, limits and measured behaviour.
    :attr:`~bitscope.scope.Scope.volts_are_absolute` is the conservative
    device-level answer over both. See :doc:`calibration`.
 
+Capturing logic
+---------------
+
+The eight logic inputs, L0 to L7, are captured together:
+
+.. code-block:: python
+
+   trace = scope.capture_logic(duration_s=4e-3, samples=4000, trigger="L0")
+   trace.pin("L0")        # numpy array of 0 and 1
+   trace.samples          # one byte per sample; bit k is Lk
+   trace.seconds          # zero at the triggering edge
+   trace.triggered        # False if it timed out, or was free-running
+
+**Triggering.** ``trigger="L3"`` waits for a rising edge on L3, or a falling
+one with ``trigger_falling=True``. A pattern waits for a combination of
+levels to *become* true; pins it does not name are ignored:
+
+.. code-block:: python
+
+   scope.capture_logic(trigger={"L0": 1, "L2": 0})
+
+``trigger=None`` free-runs, which on this instrument means capturing when the
+timeout expires: a trigger that compares nothing never fires. Free-running
+above 10 MSa/s therefore runs at 10 MSa/s.
+
+**Two kinds of hold-off**, for patterns that repeat inside a burst:
+
+- ``trigger_idle_s`` is applied by the instrument within one capture: the
+  pattern must have been absent at least this long before it counts, so the
+  trigger locks onto the first edge after a quiet gap. From 4 samples up to
+  131,070 samples at the chosen rate --- 131 ms at 1 MSa/s, 3.3 ms at
+  40 MSa/s --- to one sample.
+- ``holdoff_s`` on :meth:`~bitscope.scope.Scope.capture_logic_repeatedly` is a
+  bench oscilloscope's hold-off: no trigger within ``holdoff_s`` of the
+  previous one. It is kept on the host, between captures, so it is good to
+  about 16 ms, and anything under the ~50 ms a re-arm takes is met anyway.
+
+.. code-block:: python
+
+   for trace in scope.capture_logic_repeatedly(holdoff_s=0.5, count=10, trigger="L0"):
+       ...
+
+Logic rates run from 2441 Sa/s to 40 MSa/s. Above 10 MSa/s the instrument
+samples the stretch before the trigger at 10 MSa/s and the rest at the rate
+asked for; ``trace.seconds`` accounts for it, and for frequency analysis use
+``trace.uniform_span()``, which returns only the evenly sampled part.
+
 Going lower
 -----------
 

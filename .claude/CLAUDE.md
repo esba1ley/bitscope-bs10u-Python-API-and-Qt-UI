@@ -79,6 +79,8 @@ pytest -q tests/test_vm.py::test_reset  # one test
 pytest -q -m hardware                  # only HIL tests; requires a BS10U attached
 pytest -q -m hardware --loopback-channel=B   # ... with the generator jumpered to B
 pytest -q -m hardware --serial <serial>      # ... choosing one of several units
+pytest -q -m hardware --logic-bench          # ... with the Phase 9 logic wiring:
+                                             #     AWG->1k->L0, +3.3V->1k->L1 and L6
 
 # The hardware tier reads unit 1's calibration only with the units file selected
 # (relative path: run from the repo root). It checks the converter, clock and

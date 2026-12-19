@@ -1068,3 +1068,114 @@ def test_the_context_manager_closes(port, loopback_channel):
         ]
     assert len(trace) > 0
     assert not instrument.generator_running
+
+
+# -- logic capture (Phase 9) ---------------------------------------------------
+#
+# Needs --logic-bench: generator through 1 kohm to L0, +3.3 V through 1 kohm
+# each to L1 and L6, the other inputs open. Facts relied on are in
+# ARCHITECTURE, "Logic capture, measured".
+
+
+@pytest.fixture
+def square_on_l0(scope, logic_bench):
+    """Run a 5 kHz, 0 to 3.3 V square on the generator for one test."""
+    from bitscope.generator import Waveform
+
+    plan = scope.generate(5000.0, Waveform.SQUARE, 0.0, 3.3, min_samples=8)
+    try:
+        yield plan.actual_frequency_hz
+    finally:
+        scope.stop_generator()
+
+
+def _rising_edges(levels):
+    import numpy as np
+
+    return np.flatnonzero(np.diff(levels.astype(int)) == 1) + 1
+
+
+def _edge_near(levels, index, rising=True):
+    import numpy as np
+
+    hits = np.flatnonzero(np.diff(levels.astype(int)) == (1 if rising else -1)) + 1
+    return int(hits[np.argmin(np.abs(hits - index))])
+
+
+def test_the_static_logic_pins_read_as_wired(scope, logic_bench):
+    trace = scope.capture_logic(timeout_s=0.02)
+    for name in ("L1", "L6"):
+        assert trace.pin(name).all(), f"{name} is tied high but read low somewhere"
+    for name in ("L2", "L3", "L4", "L5", "L7"):
+        assert not trace.pin(name).any(), f"{name} is open but read high somewhere"
+
+
+@pytest.mark.parametrize("falling", [False, True])
+def test_an_l0_trigger_puts_the_edge_at_the_trigger_index(scope, square_on_l0, falling):
+    """The edge lands at trigger_index to within the +/-1 sample measured."""
+    from bitscope.capture import TraceStatus
+
+    trace = scope.capture_logic(trigger="L0", trigger_falling=falling, timeout_s=0.2)
+    assert trace.cause is TraceStatus.Done
+    edge = _edge_near(trace.pin("L0"), trace.trigger_index, rising=not falling)
+    assert abs(edge - trace.trigger_index) <= 1
+    assert trace.seconds[trace.trigger_index] == 0.0
+
+
+def test_a_pattern_with_the_static_pins_triggers_and_a_contrary_one_times_out(
+    scope, square_on_l0
+):
+    from bitscope.capture import TraceStatus
+
+    agrees = scope.capture_logic(trigger={"L0": 1, "L1": 1}, timeout_s=0.1)
+    assert agrees.cause is TraceStatus.Done
+    contrary = scope.capture_logic(trigger={"L0": 1, "L1": 0}, timeout_s=0.1)
+    assert contrary.cause is TraceStatus.Auto
+    assert not contrary.triggered
+
+
+@pytest.mark.parametrize(
+    ("duration_s", "samples", "awg_hz"),
+    [(4e-3, 4000, 5000.0), (2e-4, 4000, 50000.0)],  # Logic 1 MSa/s; LogicShot 20 MSa/s
+)
+def test_l0_frequency_is_right_in_logic_and_in_triggered_logic_shot(
+    scope, logic_bench, duration_s, samples, awg_hz
+):
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    plan = scope.generate(awg_hz, Waveform.SQUARE, 0.0, 3.3, min_samples=8)
+    try:
+        trace = scope.capture_logic(
+            trigger="L0", duration_s=duration_s, samples=samples, timeout_s=0.2
+        )
+    finally:
+        scope.stop_generator()
+    assert trace.cause is TraceStatus.Done
+    span, rate = trace.uniform_span()
+    rising = _rising_edges((span >> 0) & 1)
+    assert rising.size >= 3
+    measured = rate * (rising.size - 1) / (rising[-1] - rising[0])
+    assert measured == pytest.approx(plan.actual_frequency_hz, rel=0.02)
+
+
+@pytest.mark.parametrize(("idle_s", "fires"), [(150e-6, False), (50e-6, True)])
+def test_the_idle_qualifier_against_l0s_half_period(scope, square_on_l0, idle_s, fires):
+    """L0 is low for ~100 us per period: 150 us of idle never comes, 50 us does."""
+    trace = scope.capture_logic(trigger="L0", trigger_idle_s=idle_s, timeout_s=0.1)
+    assert trace.triggered is fires
+
+
+def test_repeated_captures_honour_the_hold_off(scope, square_on_l0):
+    import itertools
+    import time
+
+    triggers = []
+    for trace in scope.capture_logic_repeatedly(
+        holdoff_s=0.3, count=3, trigger="L0", timeout_s=0.2
+    ):
+        assert trace.triggered
+        triggers.append(time.monotonic() - float(trace.seconds[-1]))
+    gaps = [b - a for a, b in itertools.pairwise(triggers)]
+    # -20 ms: the trigger time is estimated through the 16 ms latency timer.
+    assert all(gap >= 0.3 - 0.02 for gap in gaps), gaps

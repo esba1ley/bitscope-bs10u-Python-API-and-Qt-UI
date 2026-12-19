@@ -922,7 +922,16 @@ idle never fired and 50 µs fired, and the edge stayed at `TraceIntro −
 `TriggerIntro 0` (a level trigger on a condition comparing nothing) never
 fired in Logic or LogicShot; both ended `Auto`. A free-running logic capture
 is a timeout capture, so LogicShot free-runs at its 10 MSa/s pre-trigger
-rate (`logic_probe_freerun_*`). **`TriggerOutro = 0` never fires**: the vendor requires
+rate (`logic_probe_freerun_*`).
+
+**As built** (`capture_logic`, 2026-12-19): `TriggerLogic` holds each named
+pin's level and `TriggerMask` has 0 for each named pin; the planner writes
+`TraceIntro = edge + TriggerOutro` samples, with the outro filter fixed at 4
+and the intro (the idle qualifier) at 4 to 131,070 samples, so
+`CapturePlan.trigger_sample` and `rate_switch_sample` give the edge and the
+switch. `SpockOption`, `KitchenSinkA` and `AnalogEnable` are 0;
+`DigitalEnable` 0xFF; `LogicControl` and `Map0..7` are never written. All of
+it passes the hardware tier with `--logic-bench` on unit 1. **`TriggerOutro = 0` never fires**: the vendor requires
 "one or more", and every capture then ends on the timeout (JOURNAL C-45).
 
 **Rates.** Measured against the AWG on L0, which shares the device clock, so

@@ -71,6 +71,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="analog channel the generator output is jumpered to",
     )
     parser.addoption(
+        "--logic-bench",
+        action="store_true",
+        default=False,
+        help=(
+            "the Phase 9 logic bench is wired: generator through 1 kohm to L0, "
+            "+3.3 V through 1 kohm each to L1 and L6, every other L input open"
+        ),
+    )
+    parser.addoption(
         "--both-grounded",
         action="store_true",
         default=False,
@@ -425,6 +434,18 @@ def port(request: pytest.FixtureRequest) -> str:
     return resolve_hardware_port(
         request.config.getoption("--port"), request.config.getoption("--serial")
     )
+
+
+@pytest.fixture
+def logic_bench(request: pytest.FixtureRequest) -> None:
+    """Skip unless the Phase 9 logic wiring is declared present.
+
+    Declared rather than detected, like :func:`both_grounded`: a static-high
+    pin and an open one look alike to a probe that does not know which is
+    which. The wiring is in ARCHITECTURE, "Logic capture, measured".
+    """
+    if not request.config.getoption("--logic-bench"):
+        pytest.skip("needs --logic-bench: AWG to L0, +3.3 V to L1 and L6, via 1 kohm")
 
 
 @pytest.fixture

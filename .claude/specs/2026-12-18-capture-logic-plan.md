@@ -1,5 +1,8 @@
 # `Scope.capture_logic` --- implementation plan
 
+> **Implemented 2026-12-19.** ARCHITECTURE, "Logic capture, measured", now
+> carries what was built; kept until Phase 9 closes.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Triggered and free-running capture of L0..L7 as a `LogicTrace`, with a pin-pattern trigger, an idle qualifier, and a host-side hold-off across repeated captures.

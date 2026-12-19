@@ -62,9 +62,10 @@ is in ``.claude/PLAN.md``.
      - Logic capture, UART decode and VCD export
      - **In progress.** The first bench session answered what the vendor's
        documentation left open: how a logic sample is packed, how the logic
-       trigger is encoded, and each logic mode's real sample rate. The driver
-       API, a UART decoder and export for PulseView come next, tested against
-       an Arduino sending known bytes.
+       trigger is encoded, and each logic mode's real sample rate. Logic
+       capture now works against the instrument, with pattern triggers and
+       two kinds of hold-off (see :doc:`using`). A UART decoder and export for
+       PulseView come next, tested against an Arduino sending known bytes.
    * - 10
      - GPI/GPO and pin-map investigation
      - **Planned.** Find what drives the GPI and GPO pins, and which internal

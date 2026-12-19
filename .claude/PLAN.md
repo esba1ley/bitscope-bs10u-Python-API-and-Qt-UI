@@ -719,8 +719,13 @@ Raised: whether a timed-out *analog* shot capture also stays at its
 pre-trigger rate --- it does, and the driver mislabelled such captures; fixed
 the same day (JOURNAL C-46) --- and whether `stop_waveform` should park the
 output at 0 V (DECISIONS, open questions). The three logic modes are in the
-planner, within their measured limits; mixed modes are not. Next:
-`Scope.capture_logic`.
+planner, within their measured limits; mixed modes are not.
+`Scope.capture_logic` landed 2026-12-19, with pin-pattern triggers, an idle
+qualifier in the device and a host-side hold-off across repeated captures
+(`capture_logic_repeatedly`); its bench checks found the edge lands *before*
+`TraceIntro` and LogicShot switches rate after the edge, not at it
+(ARCHITECTURE). Hardware tests run with `--logic-bench`. Next: the UART
+decoder.
 
 ---
 
