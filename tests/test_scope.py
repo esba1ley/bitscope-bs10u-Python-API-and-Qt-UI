@@ -827,3 +827,42 @@ def test_a_failed_open_leaves_an_injected_vm_to_its_owner(tmp_path):
     with pytest.raises(UnitsFileError):
         Scope(vm=vm)
     assert not link.closed
+
+
+def test_an_untriggered_shot_capture_has_a_uniform_time_axis_at_the_pre_trigger_rate(
+    monkeypatch,
+):
+    """The axis of a timed-out shot capture is spaced at the rate it really had.
+
+    It was spaced at the requested rate, compressing it 2x at 10 MSa/s and 4x
+    at 20 (measured 2026-12-18; JOURNAL C-46).
+    """
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+    from tests.conftest import script_capture
+
+    request = dict(duration_s=0.4e-3, samples=4000, timeout_s=0.05)
+    probe = Scope(vm=VirtualMachine(Transport(FakeLink([(b"?", [b"?\rBS001003\r"])]))))
+    seen: dict = {}
+
+    def spy(_vm, **kwargs):
+        seen.update(kwargs)
+        raise _CaptureReachedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr("bitscope.scope.capture", spy)
+        with pytest.raises(_CaptureReachedError):
+            probe.capture(**request)
+
+    link = FakeLink(
+        script_capture(samples=[128], model=probe.model, cause=TraceStatus.Auto, **seen)
+    )
+    trace = Scope(vm=VirtualMachine(Transport(link))).capture(**request)["A"]
+    assert link.exhausted
+
+    clock_hz = probe.model.get("primary_clock_rate_hz")
+    assert trace.cause is TraceStatus.Auto
+    assert trace.uniformly_sampled
+    assert np.diff(trace.seconds) == pytest.approx(8 / clock_hz, rel=1e-9)
+    volts, rate = trace.uniform_span()
+    assert len(volts) == len(trace) and rate == pytest.approx(clock_hz / 8, rel=1e-12)

@@ -256,8 +256,9 @@ class CapturePlan:
         Shot modes fill the circular pre-trigger buffer at a fixed rate the
         device can sustain --- measured as ``primary_clock / 8`` for every
         AnalogShot tick value from 2 to 5 --- and only burst at the requested
-        rate once triggered. Every other mode samples the whole record
-        uniformly and returns ``None`` here.
+        rate once triggered; if they never trigger, the whole record is at
+        this rate. Every other mode samples the whole record uniformly and
+        returns ``None`` here.
 
         Like :meth:`sample_period_s` this is the device-level period; the
         caller multiplies by the channel count for chopped captures.
@@ -305,7 +306,9 @@ class Capture:
     pre_trigger_sample_rate_sa_per_s : float or None
         Rate the samples *before* the trigger were acquired at, when it differs
         from :attr:`sample_rate_sa_per_s`. ``None`` means the record is
-        uniformly sampled. Only the shot modes set it. See
+        uniformly sampled. Only the shot modes set it, and only when they
+        trigger: a shot capture that times out is uniform at the pre-trigger
+        rate, which :attr:`sample_rate_sa_per_s` then reports. See
         :meth:`CapturePlan.pre_trigger_sample_period_s`.
     """
 
@@ -874,6 +877,13 @@ def _capture_once(
     # CapturePlan.pre_trigger_sample_period_s and JOURNAL C-30.
     pre_period = plan.pre_trigger_sample_period_s(clock_rate) if clock_rate else None
     pre_trigger_rate = 1.0 / (pre_period * len(requested)) if pre_period else None
+    # A shot capture that times out never leaves its pre-trigger clock: the
+    # whole record is uniform at that rate, and the requested rate describes
+    # none of it. Measured 2026-12-18 on AnalogShot and LogicShot alike;
+    # JOURNAL C-46.
+    if pre_period and cause is TraceStatus.Auto:
+        sample_period = pre_period * len(requested)
+        pre_trigger_rate = None
 
     traces: dict[str, Capture] = {}
     for dump_channel, name in enumerate(requested):

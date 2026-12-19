@@ -845,6 +845,28 @@ trigger: the rate changes at 436, 1035, 2036 and 3037 for trigger positions
 computable rather than a fudge: pre-trigger at `primary_clock / 8`, or `/16`
 chopped, post-trigger at the reported rate, boundary at `trigger_sample`.
 
+**A shot capture that never triggers stays at the pre-trigger rate
+throughout** (2026-12-18, `spike/probe_shot_timeout.py`, generator at 50 kHz
+on channel A, rate from sine crossings over 39 periods; evidence
+`bench/evidence/shot_timeout_2026-12-18T180916.json`):
+
+| Requested | Triggered: pre / post | Untriggered: whole record |
+|---|---|---|
+| 8 MSa/s | 5.00 / 7.98 MSa/s | 5.00 MSa/s |
+| 10 MSa/s | 5.00 / 9.97 MSa/s | 5.00 MSa/s |
+| 20 MSa/s | 5.00 / 19.78 MSa/s | 5.00 MSa/s |
+
+The untriggered record's two halves, split where the trigger would have sat,
+agree within 5 ppm. `capture` therefore reports an `Auto` shot capture as
+uniform at the pre-trigger rate (`pre_trigger_sample_rate_sa_per_s` is
+`None`), and `time_axis` and `uniform_span` follow without a special case.
+Before, it was labelled with the requested rate, so its axis was 1.6--4x too
+short and every frequency estimate 1.6--4x too high (JOURNAL C-46). LogicShot
+does the same at its own pre-trigger rate ("Logic capture, measured").
+`Stop` is unmeasured and still reported piecewise. The post-trigger figures
+reading 0.2--1.1% low are not explained; the earlier table above found them
+exact, with more periods in the region.
+
 ### Logic capture, measured (2026-12-18)
 
 Phase 9.0, on unit 1 (`BSVXIUHK`), with `spike/probe_logic.py`. Sources were
@@ -907,9 +929,12 @@ rate"). The post-trigger region runs at the requested rate.
 The first `rates` run never triggered (`TriggerMask 0x00`): every LogicShot
 capture ended `Auto` and was a uniform ~10 MSa/s, pre- and post-split alike.
 So a logic timebase depends on the cause: piecewise at the trigger for
-`Done`, uniform at the pre-trigger rate for `Auto`. **Whether analog shot modes
-do the same is unmeasured**; `Scope` builds a piecewise axis for them
-regardless of cause (`scope.py`, `time_axis`).
+`Done`, uniform at the pre-trigger rate for `Auto`. ~~Whether analog shot modes
+do the same is unmeasured; `Scope` builds a piecewise axis for them
+regardless of cause.~~ *Corrected the same day:* `Scope` built a *uniform*
+axis at the requested rate for an untriggered capture, not a piecewise one;
+and AnalogShot does behave the same --- see "Shot modes sample the
+pre-trigger region at a fixed rate".
 
 **A running AWG does not appear on L4.** With L4 open, L4 read 0 with no edges,
 generator stopped and running, in two runs. This retires the assertion that

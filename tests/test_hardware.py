@@ -909,6 +909,42 @@ def test_a_shot_mode_post_trigger_span_measures_the_right_frequency(scope, loopb
     assert measured == pytest.approx(plan.actual_frequency_hz, rel=0.02)
 
 
+def test_an_untriggered_shot_mode_capture_measures_the_right_frequency(scope, loopback_channel):
+    """A timed-out shot capture is uniform at the pre-trigger rate, and says so.
+
+    Measured 2026-12-18 at 8, 10 and 20 MSa/s: an AnalogShot capture that
+    never triggers stays at primary_clock / 8 throughout. Reported at the
+    requested rate, a 50 kHz tone read 100 kHz at 10 MSa/s. JOURNAL C-46.
+    """
+    from bitscope.analysis import estimate_frequency_crossings
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    plan = scope.generate(50000.0, waveform=Waveform.SINE, min_samples=20)
+    try:
+        # 4000 samples over 0.4 ms selects AnalogShot at ticks 4. A level far
+        # above the 0..3.3 V signal clamps to full scale and never fires.
+        trace = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=0.4e-3,
+            samples=4000,
+            volts=(-1.0, 4.5),
+            trigger_level_v=50.0,
+            timeout_s=0.05,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert trace.cause is TraceStatus.Auto
+    assert trace.uniformly_sampled
+    clock = scope.model["primary_clock_rate_hz"]
+    assert trace.sample_rate_hz == pytest.approx(clock / 8, rel=1e-6)
+    volts, rate = trace.uniform_span()
+    assert len(volts) == len(trace.volts)
+    measured = estimate_frequency_crossings(volts, rate)
+    assert measured == pytest.approx(plan.actual_frequency_hz, rel=0.02)
+
+
 def test_both_channels_report_the_same_voltage_for_one_source(scope, both_grounded):
     """One source must read the same on both channels.
 

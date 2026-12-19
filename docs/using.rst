@@ -56,7 +56,13 @@ along with enough metadata to know what you are looking at.
    trace.clipped()        # signal reached the edges of the window
 
 The time axis is zeroed at the trigger, so pre-trigger samples are negative --
-the convention a bench oscilloscope uses.
+the convention a bench oscilloscope uses. A capture that times out has no
+trigger point, and its axis starts at zero instead.
+
+At the fastest rates, a capture that times out is sampled more slowly than
+asked: the instrument never leaves the rate it uses while waiting for the
+trigger. ``trace.sample_rate_hz`` and ``trace.seconds`` report the rate the
+samples really had, so trust them rather than the rate you requested.
 
 How fast can it capture?
 ------------------------

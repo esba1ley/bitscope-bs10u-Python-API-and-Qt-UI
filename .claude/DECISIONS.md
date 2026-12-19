@@ -1051,6 +1051,11 @@ and no aarch64 build was ever produced.
 - **`TraceOption`'s power-on value?** *70* (0x46), not zero (2026-09-12).
   Captured in the full power-on snapshot,
   `tests/fixtures/power_on_registers.txt`.
+- **Does a timed-out analog shot capture keep its pre-trigger rate?** *Yes*
+  (raised and settled 2026-12-18). Uniform at `primary_clock / 8` across the
+  whole record at 8, 10 and 20 MSa/s. The driver had labelled such captures
+  with the requested rate; it now reports the rate they had. ARCHITECTURE,
+  "Shot modes sample the pre-trigger region at a fixed rate"; JOURNAL C-46.
 
 ## Open questions
 
@@ -1081,11 +1086,6 @@ and no aarch64 build was ever produced.
   `[13]` and serial cell/baud registers `[3d]`--`[3f]`, and the distributor's
   spec lists "Serial I/O" on the control interface. Working hypothesis: GPO and
   GPI are that serial port's TX and RX. Scheduled as Phase 10.
-- **Does a timed-out analog shot capture keep its pre-trigger rate?** An
-  untriggered LogicShot capture is uniform at its pre-trigger rate (ARCHITECTURE,
-  "Logic capture, measured"). If AnalogShot behaves the same, `Scope` gives every
-  such capture ending `Auto` a wrong piecewise time axis. One untriggered
-  AnalogShot capture of the generator settles it. Raised 2026-12-18.
 - **Should `stop_waveform` park the output at 0 V?** It halts the clock, which
   freezes the pin at its last sample --- 3.3 V about half the time (ARCHITECTURE,
   "Stopping the waveform generator"). Driving it low changes driver behaviour,

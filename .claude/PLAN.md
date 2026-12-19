@@ -715,9 +715,10 @@ own sources rather than the Uno: the questions the vendor documentation left
 open are answered, one of them against its prose (`TriggerMask` is
 active-low). Each logic mode's rate and tick limits are measured; L4 is not
 taken by the generator. Details: ARCHITECTURE, "Logic capture, measured".
-Raised for later: whether a timed-out *analog* shot capture also stays at its
-pre-trigger rate, and whether `stop_waveform` should park the output at 0 V
-(DECISIONS, open questions). Next: logic modes in the planner, then
+Raised: whether a timed-out *analog* shot capture also stays at its
+pre-trigger rate --- it does, and the driver mislabelled such captures; fixed
+the same day (JOURNAL C-46) --- and whether `stop_waveform` should park the
+output at 0 V (DECISIONS, open questions). Next: logic modes in the planner, then
 `Scope.capture_logic`.
 
 ---

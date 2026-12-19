@@ -338,3 +338,32 @@ class TestDualChannelWarmUp:
         )
         vm = SimpleNamespace(last_analog_channels=None)
         assert capture(vm, channels=("A", "B")).cause is TraceStatus.Done
+
+
+def test_an_untriggered_shot_capture_is_uniform_at_the_pre_trigger_rate():
+    """A shot-mode capture that times out never leaves its pre-trigger clock.
+
+    Measured 2026-12-18: AnalogShot at 8, 10 and 20 MSa/s, ending ``Auto``,
+    was uniformly sampled at ``primary_clock / 8`` across the whole record.
+    Reporting the requested rate made the time axis and every frequency
+    estimate 1.6--4x wrong. See ARCHITECTURE, "Logic capture, measured", and
+    JOURNAL C-46.
+    """
+    from tests.conftest import script_capture, vm_from_script
+
+    model = identify("BS001003")
+    request = dict(period_s=0.4e-3, nsamples=4000, timeout_s=0.05)
+    plan = plan_capture(model, period_s=request["period_s"], nsamples=request["nsamples"])
+    assert plan.mode.trace_mode is TraceMode.AnalogShot  # 10 MSa/s, ticks 4
+
+    vm, link = vm_from_script(
+        script_capture(samples=[128], model=model, cause=TraceStatus.Auto, **request)
+    )
+    result = capture(vm, **request)["A"]
+    assert link.exhausted
+
+    clock_hz = model.get("primary_clock_rate_hz")
+    assert result.cause is TraceStatus.Auto
+    assert result.uniformly_sampled
+    assert result.pre_trigger_sample_rate_sa_per_s is None
+    assert result.sample_rate_sa_per_s == pytest.approx(clock_hz / 8, rel=1e-12)
