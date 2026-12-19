@@ -106,6 +106,10 @@ and ``SQUARE``.
    :class:`~bitscope.scope.Scope` reports ``generator_running`` as ``False``
    because it has not been told otherwise, not because it has checked.
 
+   **A stopped generator is not at 0 V.** Stopping it freezes the output at
+   whatever sample it had reached, which may be the top of the waveform, so
+   its pin can sit at 3.3 V until the generator is next started.
+
    If your program displays or depends on the generator's state, **write that
    state on startup** rather than inferring it. This is the same rule that
    applies to registers generally: ``!`` resynchronises framing and clears

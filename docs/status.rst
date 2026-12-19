@@ -60,8 +60,11 @@ is in ``.claude/PLAN.md``.
        :doc:`clock`). See :ref:`units-file`.
    * - 9
      - Logic capture, UART decode and VCD export
-     - **Planned.** The eight logic inputs, a UART decoder, and export for
-       PulseView. Tested against an Arduino sending known bytes.
+     - **In progress.** The first bench session answered what the vendor's
+       documentation left open: how a logic sample is packed, how the logic
+       trigger is encoded, and each logic mode's real sample rate. The driver
+       API, a UART decoder and export for PulseView come next, tested against
+       an Arduino sending known bytes.
    * - 10
      - GPI/GPO and pin-map investigation
      - **Planned.** Find what drives the GPI and GPO pins, and which internal

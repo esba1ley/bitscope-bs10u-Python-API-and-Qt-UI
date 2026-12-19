@@ -366,7 +366,9 @@ bench owner's call, not a criterion this plan can mark met on its own.
 
 While the gear is out, this is also the session that unblocks all eight logic
 channels (Phase 6), since the external source removes the constraint that L4 is
-lost to the generator.
+lost to the generator. *Corrected 2026-12-18:* there was no such constraint. A
+running generator does not appear on L4 (ARCHITECTURE, "Logic capture,
+measured"); the claim was never measured.
 
 ---
 
@@ -681,7 +683,7 @@ Also waiting on that bench session, beyond the criteria:
 
 ---
 
-## Phase 9 — Logic capture, UART decode and VCD export
+## Phase 9 — Logic capture, UART decode and VCD export  ◑ IN PROGRESS (2026-12-18)
 
 **Entry:** Phase 8. The Arduino Uno on the bench. Issue 2.
 
@@ -708,7 +710,15 @@ pin map's `ANALG` (D0..D3 only) suggests those reach analog-capable pins.
 
 ### Outcome
 
-Not started.
+In progress. **9.0, the first bench session, done 2026-12-18** with the unit's
+own sources rather than the Uno: the questions the vendor documentation left
+open are answered, one of them against its prose (`TriggerMask` is
+active-low). Each logic mode's rate and tick limits are measured; L4 is not
+taken by the generator. Details: ARCHITECTURE, "Logic capture, measured".
+Raised for later: whether a timed-out *analog* shot capture also stays at its
+pre-trigger rate, and whether `stop_waveform` should park the output at 0 V
+(DECISIONS, open questions). Next: logic modes in the planner, then
+`Scope.capture_logic`.
 
 ---
 

@@ -1081,6 +1081,15 @@ and no aarch64 build was ever produced.
   `[13]` and serial cell/baud registers `[3d]`--`[3f]`, and the distributor's
   spec lists "Serial I/O" on the control interface. Working hypothesis: GPO and
   GPI are that serial port's TX and RX. Scheduled as Phase 10.
+- **Does a timed-out analog shot capture keep its pre-trigger rate?** An
+  untriggered LogicShot capture is uniform at its pre-trigger rate (ARCHITECTURE,
+  "Logic capture, measured"). If AnalogShot behaves the same, `Scope` gives every
+  such capture ending `Auto` a wrong piecewise time axis. One untriggered
+  AnalogShot capture of the generator settles it. Raised 2026-12-18.
+- **Should `stop_waveform` park the output at 0 V?** It halts the clock, which
+  freezes the pin at its last sample --- 3.3 V about half the time (ARCHITECTURE,
+  "Stopping the waveform generator"). Driving it low changes driver behaviour,
+  so it needs a decision. Raised 2026-12-18.
 - **`STREAM` mode throughput ceiling in Python.** Unmeasured. May force a native
   inner loop for continuous capture; does not affect triggered capture, so it
   cannot block v1.0.

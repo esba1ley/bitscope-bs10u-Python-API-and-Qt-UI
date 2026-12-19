@@ -845,6 +845,81 @@ trigger: the rate changes at 436, 1035, 2036 and 3037 for trigger positions
 computable rather than a fudge: pre-trigger at `primary_clock / 8`, or `/16`
 chopped, post-trigger at the reported rate, boundary at `trigger_sample`.
 
+### Logic capture, measured (2026-12-18)
+
+Phase 9.0, on unit 1 (`BSVXIUHK`), with `spike/probe_logic.py`. Sources were
+the unit's own: the AWG (0 to 3.3 V square) through 1 kΩ to L0, and +3.3 V
+through a separate 1 kΩ each to L1 and L6; every other L input open. No Uno,
+no dividers. Every capture's raw bytes are in
+`bench/evidence/logic_probe_*_2026-12-18T*.json`, with byte transcripts beside
+them.
+
+**Packing.** A logic dump is **one byte per sample, bit k = Lk** (L0 in the
+LSB). All eleven `scan` captures held only `0x42` and `0x43`, exactly the
+wired pattern. Open inputs read a steady 0, consistent with the 100 kΩ
+pulldown inferred under "The board".
+
+**`DumpChan` and `DigitalEnable` do not change a Raw logic dump.** `DumpChan`
+0, 1, 128, 129, 130, 134 and 135 returned identical data, each exactly the
+bytes requested. `DigitalEnable` 0x00, 0x01, 0x0F and 0xF0 all captured all
+eight inputs. What `DigitalEnable` *does* gate is unknown; it is not capture.
+
+**`TriggerMask` is active-low: 0 = compared, 1 = don't care.** The vendor's
+register table says "1 ⇒ Active"; its own worked example (`TriggerMask 0x7f`
+with `TriggerLogic 0x80`) and `capture.py`'s `0xFF ^ trigger_logic` are right,
+the table's prose is wrong. With L0 toggling and L1, L6 high, only `0xFE`
+triggered; `0x01` and `0x00` never matched (L1, L6 compared against 0), and
+`0xFF` compares nothing, so the condition is never false and the edge filter
+never sees a transition. **`TriggerLogic` gives the edge's direction**: 0x00
+fired on L0 falling, 0x01 on rising. `SpockOption` bit 0 (sampled versus
+comparator) made no difference in logic mode; bit 6 (invert) was not tried.
+
+**The edge sits `2 × TriggerOutro` samples before the trigger point**: 4
+samples at `TriggerOutro = 2`, confirming the vendor's "samples/2" unit. One
+filter value only. **`TriggerOutro = 0` never fires**: the vendor requires
+"one or more", and every capture then ends on the timeout (JOURNAL C-45).
+
+**Rates.** Measured against the AWG on L0, which shares the device clock, so
+this checks divisors and mode limits, not the clock's accuracy (see "Primary
+clock"). Resolution is a few hundred ppm (±1 sample over ~19 periods).
+
+| Mode | ticks | Requested | Measured |
+|---|---|---|---|
+| Logic | 16384 ... 5 | 40 MHz / ticks | 40 MHz / ticks |
+| Logic | 4 | 10 MSa/s | **garbage** (1181 "periods" for 19) |
+| LogicFast | 4 | 10 MSa/s | 10 MSa/s |
+| LogicFast | 5 | 8 MSa/s | **10 MSa/s** --- `ClockTicks` ignored |
+| LogicShot | 3 | 13.33 MSa/s | pre 10.06, post 13.36 MSa/s |
+| LogicShot | 2 | 20 MSa/s | pre 10.08, post 20.07 MSa/s |
+| LogicShot | 1 | 40 MSa/s | pre 9.98, post 39.9 MSa/s |
+
+The tick limits agree with the vendor's clock table (`ckLogic` 5--16384,
+`ckLogicFast` 4 only, `ckLogicShot` 1--3). The planner must refuse anything
+outside them; below the limit the device returns plausible-looking bytes, not
+an error. LogicShot rates are from mean half-periods, which averages out L0's
+duty error.
+
+**LogicShot's pre-trigger region runs at `primary_clock / 4`**, not the
+analog shot modes' `/8` ("Shot modes sample the pre-trigger region at a fixed
+rate"). The post-trigger region runs at the requested rate.
+
+**An untriggered LogicShot capture stays at the pre-trigger rate throughout.**
+The first `rates` run never triggered (`TriggerMask 0x00`): every LogicShot
+capture ended `Auto` and was a uniform ~10 MSa/s, pre- and post-split alike.
+So a logic timebase depends on the cause: piecewise at the trigger for
+`Done`, uniform at the pre-trigger rate for `Auto`. **Whether analog shot modes
+do the same is unmeasured**; `Scope` builds a piecewise axis for them
+regardless of cause (`scope.py`, `time_axis`).
+
+**A running AWG does not appear on L4.** With L4 open, L4 read 0 with no edges,
+generator stopped and running, in two runs. This retires the assertion that
+the generator takes L4 (PLAN, Phase 5). It cannot exclude L4 being made an
+output held low, which reads the same as the pulldown; Phase 10.
+
+**The AWG square's duty cycle is not a reference.** L0 read high for 0.465,
+0.491 and 0.496 of the time in three runs with the same settings; its period
+was steady throughout. Use the AWG for frequency only.
+
 ### Capture mode appears to affect measured amplitude --- it does not
 
 **Superseded 2026-09-21.** This section previously reported a 2.3 dB amplitude
@@ -979,6 +1054,14 @@ disconnect**. A generator left running keeps running into the next session,
 where a fresh `Scope` reports `generator_running == False` and a GUI shows its
 own defaults. Anything that displays generator state must write that state on
 open rather than assume it. See `JOURNAL.md` C-17.
+
+**A stopped generator holds its pin at the last sample, which may be 3.3 V**
+(2026-12-18, observed on L0 through 1 kΩ). Halting the clock freezes the
+output; it does not return it to 0 V. Two consecutive `l4` runs found L0 high
+after one `stop_waveform` and low after the next. Restarting from the high
+level gave a ragged start: L0 stayed low ~370 µs and dropped a pulse before
+settling. Whether `stop_waveform` should also drive the output to 0 V is an
+open question in `DECISIONS.md`.
 
 ### The converter window (Phase 4)
 
