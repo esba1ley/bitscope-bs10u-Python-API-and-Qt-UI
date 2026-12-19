@@ -24,7 +24,7 @@ clock and cannot settle it.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import TYPE_CHECKING
@@ -348,6 +348,11 @@ class Capture:
         trigger: a shot capture that times out is uniform at the pre-trigger
         rate, which :attr:`sample_rate_sa_per_s` then reports. See
         :meth:`CapturePlan.pre_trigger_sample_period_s`.
+    rate_switch_index : int or None
+        Index where the record changes from the pre-trigger rate to
+        :attr:`sample_rate_sa_per_s`, for a shot capture that triggered;
+        ``None`` when uniformly sampled. Analog switches at the edge, LogicShot
+        ``trigger_outro`` samples after it (:attr:`CapturePlan.rate_switch_sample`).
     """
 
     samples: list[int]
@@ -361,6 +366,7 @@ class Capture:
     sample_rate_is_verified: bool = False
     pre_trigger_sample_rate_sa_per_s: float | None = None
     notes: list[str] = field(default_factory=list)
+    rate_switch_index: int | None = None
 
     def __len__(self) -> int:
         """Return the number of samples captured."""
@@ -769,23 +775,7 @@ def _configure_registers(
     if awg_running:
         kitchen_b |= KitchenSinkB.WaveformGeneratorEnable
 
-    timeout_ticks = 0
-    if timeout_s is not None:
-        # The auto-trigger counter runs at the primary clock divided by 256, and
-        # must cover the post-trigger capture as well as the requested wait --
-        # otherwise it expires while the buffer is still filling.
-        clock_rate = model.get("primary_clock_rate_hz")
-        timeout_clock_period = 256 / clock_rate
-        tail_samples = plan.trigger_intro + plan.trigger_outro + plan.trace_outro + 2
-        tail_s = tail_samples * plan.clock_ticks * plan.clock_scale / clock_rate
-        timeout_ticks = math.ceil((tail_s + timeout_s) / timeout_clock_period)
-        if timeout_ticks > 0xFFFF:
-            longest = 0xFFFF * timeout_clock_period - tail_s
-            raise ConfigurationError(
-                f"timeout {timeout_s} s exceeds the counter range; the longest "
-                f"supported for this capture is {longest:.4g} s. Use a shorter "
-                f"timeout, or trigger_position=0 to shorten the post-trigger tail"
-            )
+    timeout_ticks = _timeout_ticks(model, plan, timeout_s)
 
     return {
         "TraceMode": plan.mode.trace_mode,
@@ -811,6 +801,59 @@ def _configure_registers(
         "AnalogEnable": analog_enable,
         "DigitalEnable": 0x00,
     }
+
+
+def _timeout_ticks(model: DeviceModel, plan: CapturePlan, timeout_s: float | None) -> int:
+    """Return the ``Timeout`` register value; 0 waits forever.
+
+    The auto-trigger counter runs at the primary clock divided by 256, and
+    must cover the post-trigger capture as well as the requested wait ---
+    otherwise it expires while the buffer is still filling.
+    """
+    if timeout_s is None:
+        return 0
+    clock_rate = model.get("primary_clock_rate_hz")
+    timeout_clock_period = 256 / clock_rate
+    tail_samples = plan.trigger_intro + plan.trigger_outro + plan.trace_outro + 2
+    tail_s = tail_samples * plan.clock_ticks * plan.clock_scale / clock_rate
+    timeout_ticks = math.ceil((tail_s + timeout_s) / timeout_clock_period)
+    if timeout_ticks > 0xFFFF:
+        longest = 0xFFFF * timeout_clock_period - tail_s
+        raise ConfigurationError(
+            f"timeout {timeout_s} s exceeds the counter range; the longest "
+            f"supported for this capture is {longest:.4g} s. Use a shorter "
+            f"timeout, or trigger_position=0 to shorten the post-trigger tail"
+        )
+    return timeout_ticks
+
+
+def _timebase(
+    model: DeviceModel, plan: CapturePlan, cause: TraceStatus, channels: int
+) -> tuple[float | None, float | None, bool, list[str]]:
+    """Return ``(sample_rate, pre_trigger_rate, verified, notes)`` for a capture.
+
+    With two channels each gets half the rate. Shot modes fill the pre-trigger
+    buffer at a fixed rate whatever is asked for (JOURNAL C-30), and a shot
+    capture that times out never leaves that clock: the whole record is
+    uniform at it (JOURNAL C-46).
+    """
+    clock_rate = model.get("primary_clock_rate_hz")
+    clock = model.constants["primary_clock_rate_hz"]
+    verified = clock.trusted
+    notes = []
+    if not verified:
+        notes.append(
+            f"sample rate derived from a {clock.provenance.value} primary clock rate, "
+            "not established on this unit; clock_ticks and clock_scale are exact"
+        )
+    sample_period = plan.sample_period_s(clock_rate) * channels if clock_rate else None
+    pre_period = plan.pre_trigger_sample_period_s(clock_rate) if clock_rate else None
+    pre_trigger_rate = 1.0 / (pre_period * channels) if pre_period else None
+    if pre_period and cause is TraceStatus.Auto:
+        sample_period = pre_period * channels
+        pre_trigger_rate = None
+    sample_rate = 1.0 / sample_period if sample_period else None
+    return sample_rate, pre_trigger_rate, verified, notes
 
 
 def _dump_registers(
@@ -974,15 +1017,9 @@ def _capture_once(
     if len(requested) == 2:
         address -= address % 2
 
-    clock_rate = model.get("primary_clock_rate_hz")
-    clock = model.constants["primary_clock_rate_hz"]
-    verified = clock.trusted
-    notes = []
-    if not verified:
-        notes.append(
-            f"sample rate derived from a {clock.provenance.value} primary clock rate, "
-            "not established on this unit; clock_ticks and clock_scale are exact"
-        )
+    sample_rate, pre_trigger_rate, verified, notes = _timebase(
+        model, plan, cause, len(requested)
+    )
 
     # With two channels the buffer is shared, so each gets half the samples and
     # half the effective rate. DumpChan indexes the *enabled* set, not the
@@ -994,20 +1031,7 @@ def _capture_once(
     # capture() discards one capture on entry to dual-channel mode instead.
     # See capture()'s notes and JOURNAL C-13.
     per_channel = plan.nsamples // len(requested)
-    sample_period = plan.sample_period_s(clock_rate) * len(requested) if clock_rate else None
-
-    # Shot modes fill the pre-trigger buffer at a fixed rate whatever is asked
-    # for, so a single rate does not describe the record. See
-    # CapturePlan.pre_trigger_sample_period_s and JOURNAL C-30.
-    pre_period = plan.pre_trigger_sample_period_s(clock_rate) if clock_rate else None
-    pre_trigger_rate = 1.0 / (pre_period * len(requested)) if pre_period else None
-    # A shot capture that times out never leaves its pre-trigger clock: the
-    # whole record is uniform at that rate, and the requested rate describes
-    # none of it. Measured 2026-12-18 on AnalogShot and LogicShot alike;
-    # JOURNAL C-46.
-    if pre_period and cause is TraceStatus.Auto:
-        sample_period = pre_period * len(requested)
-        pre_trigger_rate = None
+    trigger_index = plan.trigger_sample // len(requested) if cause is TraceStatus.Done else None
 
     traces: dict[str, Capture] = {}
     for dump_channel, name in enumerate(requested):
@@ -1031,15 +1055,253 @@ def _capture_once(
             cause=cause,
             plan=plan,
             sample_width=plan.mode.sample_width,
-            trigger_index=(
-                plan.trigger_sample // len(requested) if cause is TraceStatus.Done else None
-            ),
+            trigger_index=trigger_index,
             clock_ticks=plan.clock_ticks,
             clock_scale=plan.clock_scale,
-            sample_rate_sa_per_s=1.0 / sample_period if sample_period else None,
+            sample_rate_sa_per_s=sample_rate,
             sample_rate_is_verified=verified,
             pre_trigger_sample_rate_sa_per_s=pre_trigger_rate,
             notes=list(notes),
+            # Analog shot modes change rate at the edge (JOURNAL C-30).
+            rate_switch_index=trigger_index if pre_trigger_rate else None,
         )
 
     return CaptureSet(traces=traces, cause=cause, plan=plan)
+
+
+# -- logic capture ------------------------------------------------------------
+
+#: The logic inputs in bit order; bit k of a logic sample is ``LOGIC_PINS[k]``.
+LOGIC_PINS: tuple[str, ...] = tuple(f"L{k}" for k in range(8))
+
+
+def _pin_bit(name: str) -> int:
+    """Return the bit for a pin name, case-insensitively; ``KeyError`` otherwise."""
+    if not isinstance(name, str) or name.upper() not in LOGIC_PINS:
+        raise KeyError(f"no logic pin {name!r}; the pins are {', '.join(LOGIC_PINS)}")
+    return LOGIC_PINS.index(name.upper())
+
+
+def _trigger_pattern(
+    trigger: str | Mapping[str, int] | None, trigger_falling: bool = False
+) -> tuple[int, int] | None:
+    """Encode a logic trigger as ``(TriggerLogic, TriggerMask)``.
+
+    ``TriggerMask`` is **active-low**: 0 compares the pin, 1 ignores it ---
+    measured 2026-12-18, against the vendor's register table and with its
+    worked example. A single pin is shorthand for a one-entry pattern; the
+    trigger fires when the pattern *becomes* true.
+
+    Returns
+    -------
+    tuple of int or None
+        ``None`` for free-run (``trigger=None``).
+    """
+    if trigger is None:
+        return None
+    if isinstance(trigger, str):
+        pattern = {trigger: 0 if trigger_falling else 1}
+    else:
+        if trigger_falling:
+            raise ValueError(
+                "trigger_falling applies to a single-pin trigger; a pattern already "
+                "gives each pin's level"
+            )
+        pattern = dict(trigger)
+        if not pattern:
+            raise ValueError("an empty trigger pattern compares nothing and never fires")
+    logic = 0
+    mask = 0xFF
+    for name, level in pattern.items():
+        bit = _pin_bit(name)
+        if level not in (0, 1):
+            raise ValueError(f"trigger level for {name} must be 0 or 1; got {level!r}")
+        logic |= level << bit
+        mask &= ~(1 << bit) & 0xFF
+    return logic, mask
+
+
+def _logic_setup(
+    model: DeviceModel,
+    *,
+    period_s: float,
+    nsamples: int,
+    trigger: str | Mapping[str, int] | None,
+    trigger_falling: bool,
+    trigger_position: float,
+    trigger_idle_s: float | None,
+    timeout_s: float | None,
+    awg_running: bool,
+) -> tuple[CapturePlan, dict[str, float]]:
+    """Plan a logic capture and return it with its configuration registers.
+
+    Pure, and shared with the test suite's scripted-capture builder so the two
+    cannot drift.
+    """
+    pattern = _trigger_pattern(trigger, trigger_falling)
+    if pattern is None:
+        # A trigger comparing no pins never fires (measured 2026-12-19): a
+        # free-running capture is a timeout capture.
+        if timeout_s is None:
+            raise ValueError(
+                "trigger=None captures on the timeout, so timeout_s=None would wait "
+                "forever; give a timeout_s"
+            )
+        trigger_position = 0.0
+    plan = plan_capture(
+        model,
+        period_s=period_s,
+        nsamples=nsamples,
+        analog_channels=0,
+        logic=True,
+        trigger_position=trigger_position,
+        trigger_idle_s=trigger_idle_s,
+    )
+    return plan, _configure_logic_registers(
+        model, plan, pattern=pattern, timeout_s=timeout_s, awg_running=awg_running
+    )
+
+
+def _configure_logic_registers(
+    model: DeviceModel,
+    plan: CapturePlan,
+    *,
+    pattern: tuple[int, int] | None,
+    timeout_s: float | None,
+    awg_running: bool,
+) -> dict[str, float]:
+    """Return the register values that configure a logic capture.
+
+    The analog front end is off. ``DigitalEnable`` made no difference to a
+    logic dump on the bench and is written 0xFF to be safe. ``LogicControl``
+    and the ``Map`` registers are never written: a pin turned into an output
+    could fight whatever is wired to it.
+    """
+    trigger_logic, trigger_mask = pattern if pattern is not None else (0x00, 0xFF)
+    return {
+        "TraceMode": plan.mode.trace_mode,
+        "BufferMode": plan.mode.buffer_mode,
+        "SampleAddress": 0,
+        "ClockTicks": plan.clock_ticks,
+        "ClockScale": plan.clock_scale,
+        "TriggerLogic": trigger_logic,
+        "TriggerMask": trigger_mask,
+        "TraceIntro": plan.trace_intro,
+        "TraceOutro": plan.trace_outro,
+        "TraceDelay": 0,
+        "Timeout": _timeout_ticks(model, plan, timeout_s),
+        # Registers count sample pairs; the planner keeps both even and >= 4.
+        "TriggerIntro": plan.trigger_intro // 2,
+        "TriggerOutro": plan.trigger_outro // 2,
+        "Prelude": 0,
+        "SpockOption": 0,
+        "KitchenSinkA": 0,
+        "KitchenSinkB": KitchenSinkB.WaveformGeneratorEnable if awg_running else 0,
+        "AnalogEnable": 0,
+        "DigitalEnable": 0xFF,
+    }
+
+
+def capture_logic(
+    vm: VirtualMachine,
+    period_s: float = 1e-3,
+    nsamples: int = 1000,
+    trigger: str | Mapping[str, int] | None = None,
+    trigger_falling: bool = False,
+    trigger_position: float = 0.25,
+    trigger_idle_s: float | None = None,
+    timeout_s: float | None = 0.1,
+    awg_running: bool = False,
+) -> Capture:
+    """Capture the eight logic inputs and return raw bytes.
+
+    Parameters
+    ----------
+    vm : VirtualMachine
+        A connected virtual machine.
+    period_s : float
+        Requested capture window in seconds.
+    nsamples : int
+        Requested sample count.
+    trigger : str or mapping or None
+        ``"L3"``: an edge on that pin, rising unless ``trigger_falling``.
+        ``{"L0": 1, "L2": 0}``: fires when that combination becomes true;
+        unnamed pins are ignored. ``None``: free-run, which is a timeout
+        capture --- a trigger comparing nothing never fires.
+    trigger_falling : bool
+        For a single-pin trigger, trigger on its falling edge.
+    trigger_position : float
+        Fraction of the window before the trigger. Ignored when free-running.
+    trigger_idle_s : float, optional
+        How long the pattern must have been absent before it counts.
+    timeout_s : float, optional
+        Capture anyway after this long. Required when free-running.
+    awg_running : bool
+        Keep the waveform generator enabled during the capture.
+
+    Returns
+    -------
+    Capture
+        One byte per sample in :attr:`Capture.samples`; bit k is Lk.
+
+    Notes
+    -----
+    Resets ``vm.last_analog_channels``, so the next dual-channel analog
+    capture takes its discarded warm-up (JOURNAL C-13): whether a logic
+    capture disturbs the interleave phase is unmeasured.
+    """
+    model = vm.model()
+    pattern = _trigger_pattern(trigger, trigger_falling)
+    plan, registers = _logic_setup(
+        model,
+        period_s=period_s,
+        nsamples=nsamples,
+        trigger=trigger,
+        trigger_falling=trigger_falling,
+        trigger_position=trigger_position,
+        trigger_idle_s=trigger_idle_s,
+        timeout_s=timeout_s,
+        awg_running=awg_running,
+    )
+    with vm.transaction(then=b">UD"):
+        vm.set_registers(**registers)
+    while True:
+        code, _timestamp = vm.trace_status()
+        if code != TraceStatus.Wait:
+            break
+    cause = TraceStatus(code)
+    address = vm.read_reply_int()
+    vm.last_analog_channels = None
+
+    buffer_width = model.get("capture_buffer_bytes") // plan.mode.sample_width
+    with vm.transaction(then=b">"):
+        vm.set_registers(
+            **_dump_registers(
+                plan,
+                address=address,
+                buffer_width=buffer_width,
+                dump_channel=0,
+                per_channel=plan.nsamples,
+            )
+        )
+    vm.analog_dump_binary()
+    data = vm.read_bytes(plan.nsamples)
+
+    sample_rate, pre_trigger_rate, verified, notes = _timebase(model, plan, cause, 1)
+    triggered = cause is TraceStatus.Done and pattern is not None
+    trigger_index = plan.trigger_sample if triggered else None
+    return Capture(
+        samples=decode_samples(data, 1),
+        cause=cause,
+        plan=plan,
+        sample_width=1,
+        trigger_index=trigger_index,
+        clock_ticks=plan.clock_ticks,
+        clock_scale=plan.clock_scale,
+        sample_rate_sa_per_s=sample_rate,
+        sample_rate_is_verified=verified,
+        pre_trigger_sample_rate_sa_per_s=pre_trigger_rate if triggered else None,
+        notes=list(notes),
+        # LogicShot changes rate at trace_intro, after the edge (2026-12-19).
+        rate_switch_index=plan.rate_switch_sample if triggered and pre_trigger_rate else None,
+    )

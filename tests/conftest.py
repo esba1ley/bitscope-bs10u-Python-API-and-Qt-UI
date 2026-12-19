@@ -313,6 +313,73 @@ def script_capture(
     return script
 
 
+def script_logic_capture(
+    *,
+    revision: str | None = "BS001003",
+    samples: Sequence[int],
+    model: DeviceModel | None = None,
+    cause: TraceStatus = TraceStatus.Done,
+    timestamp: int = 0,
+    period_s: float = 1e-3,
+    nsamples: int = 1000,
+    trigger=None,
+    trigger_falling: bool = False,
+    trigger_position: float = 0.25,
+    trigger_idle_s: float | None = None,
+    timeout_s: float | None = 0.1,
+    awg_running: bool = False,
+) -> list[tuple[bytes, list[bytes]]]:
+    """Build a :class:`FakeLink` script for one logic capture exchange.
+
+    The logic counterpart of :func:`script_capture`: the configuration batch
+    with ``>UD``, the trace status and address, then the Raw dump of one byte
+    per sample. Registers come from the driver's own ``_logic_setup`` and
+    ``_dump_registers``; the reply framing carries the same caveat as
+    :func:`script_capture` --- consistent with the driver, not recorded from
+    the device.
+    """
+    from bitscope.capture import _logic_setup
+
+    if cause is TraceStatus.Wait:
+        raise ValueError("the final status of a trace cannot be Wait")
+    if model is None:
+        model = identify(revision or "BS001003")
+    plan, registers = _logic_setup(
+        model,
+        period_s=period_s,
+        nsamples=nsamples,
+        trigger=trigger,
+        trigger_falling=trigger_falling,
+        trigger_position=trigger_position,
+        trigger_idle_s=trigger_idle_s,
+        timeout_s=timeout_s,
+        awg_running=awg_running,
+    )
+    script: list[tuple[bytes, list[bytes]]] = []
+    if revision is not None:
+        script.append((b"?", [b"?\r" + revision.encode("ascii") + b"\r"]))
+    configure = encode_writes(registers) + b">UD"
+    address = plan.nsamples
+    status = f"{int(cause):x}\r{timestamp:x}\r{address:x}\r".encode("ascii")
+    script.append((configure, [configure, status]))
+    dump = (
+        encode_writes(
+            _dump_registers(
+                plan,
+                address=address,
+                buffer_width=model.get("capture_buffer_bytes"),
+                dump_channel=0,
+                per_channel=plan.nsamples,
+            )
+        )
+        + b">"
+    )
+    counts = list(itertools.islice(itertools.cycle(samples), plan.nsamples))
+    script.append((dump, [dump]))
+    script.append((b"A", [b"A", bytes(c & 0xFF for c in counts)]))
+    return script
+
+
 def resolve_hardware_port(explicit: str | None, serial: str | None) -> str:
     """Resolve the hardware tier's device node: port, else serial, else discovery.
 

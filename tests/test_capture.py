@@ -539,3 +539,173 @@ def test_logic_trigger_positions_at_the_ends_report_where_the_edge_lands(positio
     assert 0 <= plan.trigger_sample <= plan.nsamples
     assert plan.trigger_sample == plan.trace_intro - plan.trigger_outro
     assert plan.trace_intro + plan.trace_outro == plan.nsamples
+
+
+# -- low-level logic capture ----------------------------------------------------
+
+
+def _logic_registers(**kwargs):
+    module = importlib.import_module("bitscope.capture")
+    args = dict(period_s=1e-3, nsamples=1000, trigger="L0", trigger_falling=False)
+    args.update(kwargs)
+    _plan, registers = module._logic_setup(
+        MODEL,
+        period_s=args.pop("period_s"),
+        nsamples=args.pop("nsamples"),
+        trigger=args.pop("trigger"),
+        trigger_falling=args.pop("trigger_falling"),
+        trigger_position=args.pop("trigger_position", 0.25),
+        trigger_idle_s=args.pop("trigger_idle_s", None),
+        timeout_s=args.pop("timeout_s", 0.1),
+        awg_running=args.pop("awg_running", False),
+    )
+    assert not args
+    return registers
+
+
+def _pattern(trigger, trigger_falling=False):
+    return importlib.import_module("bitscope.capture")._trigger_pattern(
+        trigger, trigger_falling
+    )
+
+
+def test_a_rising_pin_trigger_compares_only_that_pin():
+    assert _pattern("L3") == (0x08, 0xF7)
+    assert _pattern("L3", trigger_falling=True) == (0x00, 0xF7)
+
+
+def test_a_pattern_trigger_compares_each_named_pin():
+    assert _pattern({"L0": 1, "L2": 0}) == (0x01, 0xFA)
+
+
+def test_pin_names_are_case_insensitive():
+    assert _pattern("l3") == _pattern("L3")
+    assert _pattern({"l0": 1}) == _pattern({"L0": 1})
+
+
+@pytest.mark.parametrize("name", ["L8", "A", " L3", "L", "3"])
+def test_an_unknown_pin_is_a_key_error_naming_the_valid_pins(name):
+    with pytest.raises(KeyError, match="L0") as refused:
+        _pattern(name)
+    assert "L7" in str(refused.value)
+
+
+def test_a_pattern_level_other_than_zero_or_one_is_refused():
+    with pytest.raises(ValueError, match="0 or 1"):
+        _pattern({"L0": 2})
+
+
+def test_an_empty_pattern_is_refused():
+    with pytest.raises(ValueError, match="empty"):
+        _pattern({})
+
+
+def test_trigger_falling_with_a_pattern_is_refused():
+    with pytest.raises(ValueError, match="trigger_falling"):
+        _pattern({"L0": 1}, trigger_falling=True)
+
+
+def test_logic_registers_disable_the_analog_front_end():
+    registers = _logic_registers()
+    assert registers["KitchenSinkA"] == 0
+    assert registers["AnalogEnable"] == 0
+    assert registers["DigitalEnable"] == 0xFF
+    assert registers["SpockOption"] == 0
+    assert registers["TriggerLogic"] == 0x01
+    assert registers["TriggerMask"] == 0xFE
+    assert registers["TriggerIntro"] == 2  # 4 samples, in sample pairs
+    assert registers["TriggerOutro"] == 2
+    assert registers["TraceMode"] == TraceMode.Logic
+
+
+def test_logic_registers_keep_a_running_generator():
+    registers = _logic_registers(awg_running=True)
+    assert registers["KitchenSinkB"] & KitchenSinkB.WaveformGeneratorEnable
+    assert not _logic_registers()["KitchenSinkB"] & KitchenSinkB.WaveformGeneratorEnable
+
+
+def test_free_run_registers():
+    """Measured 2026-12-19: comparing no pins never fires; it is a timeout capture."""
+    registers = _logic_registers(trigger=None, trigger_position=0.5)
+    assert registers["TriggerMask"] == 0xFF
+    assert registers["Timeout"] > 0
+    position_zero = _logic_plan(0.0)
+    assert registers["TraceIntro"] == position_zero.trace_intro  # position ignored
+
+
+def test_free_run_without_a_timeout_is_refused():
+    with pytest.raises(ValueError, match="timeout"):
+        _logic_registers(trigger=None, timeout_s=None)
+
+
+def _run_logic(script_kwargs, **kwargs):
+    from bitscope.capture import capture_logic
+    from tests.conftest import script_logic_capture, vm_from_script
+
+    vm, link = vm_from_script(script_logic_capture(**script_kwargs, **kwargs))
+    result = capture_logic(vm, **kwargs)
+    assert link.exhausted
+    return vm, result
+
+
+def test_a_logic_capture_dumps_raw_bytes():
+    _vm, result = _run_logic(dict(samples=[0x42, 0x43]), trigger="L0", nsamples=1000)
+    assert result.sample_width == 1
+    assert result.samples[:4] == [0x42, 0x43, 0x42, 0x43]
+    assert len(result.samples) == 1000
+    assert result.trigger_index == result.plan.trigger_sample
+
+
+def test_a_timed_out_logic_shot_capture_is_uniform_at_the_pre_trigger_rate():
+    clock_hz = MODEL.get("primary_clock_rate_hz")
+    _vm, result = _run_logic(
+        dict(samples=[0x42], cause=TraceStatus.Auto),
+        trigger="L0",
+        period_s=4000 / clock_hz,
+        nsamples=4000,
+    )
+    assert result.plan.mode.trace_mode is TraceMode.LogicShot
+    assert result.trigger_index is None
+    assert result.pre_trigger_sample_rate_sa_per_s is None
+    assert result.rate_switch_index is None
+    assert result.sample_rate_sa_per_s == pytest.approx(clock_hz / 4, rel=1e-12)
+
+
+def test_a_triggered_logic_shot_capture_reports_its_rate_switch():
+    clock_hz = MODEL.get("primary_clock_rate_hz")
+    _vm, result = _run_logic(
+        dict(samples=[0x42]), trigger="L0", period_s=2 * 4000 / clock_hz, nsamples=4000
+    )
+    assert result.plan.mode.trace_mode is TraceMode.LogicShot
+    assert result.trigger_index == result.plan.trigger_sample
+    assert result.rate_switch_index == result.plan.rate_switch_sample
+    assert result.pre_trigger_sample_rate_sa_per_s == pytest.approx(clock_hz / 4, rel=1e-12)
+    assert result.sample_rate_sa_per_s == pytest.approx(clock_hz / 2, rel=1e-12)
+
+
+def test_free_run_reports_no_trigger_index_even_if_the_device_says_done():
+    _vm, result = _run_logic(dict(samples=[0x42]), trigger=None)
+    assert result.trigger_index is None
+
+
+def test_a_logic_capture_resets_the_dual_channel_warm_up():
+    """C-13: the next dual-channel analog capture must take its warm-up."""
+    from bitscope.capture import capture_logic
+    from tests.conftest import script_logic_capture, vm_from_script
+
+    vm, _link = vm_from_script(script_logic_capture(samples=[0], trigger="L0"))
+    vm.last_analog_channels = 2
+    capture_logic(vm, trigger="L0")
+    assert vm.last_analog_channels is None
+
+
+def test_an_analog_shot_capture_reports_its_rate_switch_at_the_edge():
+    """Analog shot modes switch rate at the edge (C-30); uniform modes have none."""
+    from tests.conftest import script_capture, vm_from_script
+
+    request = dict(period_s=0.4e-3, nsamples=4000)
+    vm, _link = vm_from_script(script_capture(samples=[128], model=MODEL, **request))
+    result = capture(vm, **request)["A"]
+    assert result.rate_switch_index == result.trigger_index
+    vm, _link = vm_from_script(script_capture(samples=[128], model=MODEL))
+    assert capture(vm)["A"].rate_switch_index is None

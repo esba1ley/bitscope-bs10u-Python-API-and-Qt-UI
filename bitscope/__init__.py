@@ -43,6 +43,7 @@ from bitscope.capture import (
     TraceMode,
     TraceStatus,
     capture,
+    capture_logic,
     decode_samples,
     plan_capture,
 )
@@ -143,6 +144,7 @@ __all__ = [
     "WaveformPlan",
     "calibration_for",
     "capture",
+    "capture_logic",
     "corrections_for",
     "decode_samples",
     "default_units_path",
