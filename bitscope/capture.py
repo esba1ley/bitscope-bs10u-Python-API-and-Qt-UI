@@ -1263,6 +1263,10 @@ def capture_logic(
         timeout_s=timeout_s,
         awg_running=awg_running,
     )
+    # Before the first write: from here the device may be in a logic mode, and
+    # an interrupted capture (Ctrl-C, a link error) must not leave the flag
+    # saying the next dual capture can skip its warm-up.
+    vm.last_analog_channels = None
     with vm.transaction(then=b">UD"):
         vm.set_registers(**registers)
     while True:
@@ -1271,7 +1275,6 @@ def capture_logic(
             break
     cause = TraceStatus(code)
     address = vm.read_reply_int()
-    vm.last_analog_channels = None
 
     buffer_width = model.get("capture_buffer_bytes") // plan.mode.sample_width
     with vm.transaction(then=b">"):

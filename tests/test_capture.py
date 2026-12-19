@@ -709,3 +709,20 @@ def test_an_analog_shot_capture_reports_its_rate_switch_at_the_edge():
     assert result.rate_switch_index == result.trigger_index
     vm, _link = vm_from_script(script_capture(samples=[128], model=MODEL))
     assert capture(vm)["A"].rate_switch_index is None
+
+
+def test_an_interrupted_logic_capture_still_resets_the_dual_channel_warm_up():
+    """Once the device may be in a logic mode, the warm-up flag must be clear.
+
+    Ctrl-C during a capture that never triggers, or a link error, used to
+    leave ``last_analog_channels`` at 2, so the next dual capture skipped its
+    warm-up and came back transposed about a quarter of the time (C-13).
+    """
+    from bitscope.capture import capture_logic
+    from tests.conftest import vm_from_script
+
+    vm, _link = vm_from_script([(b"?", [b"?\rBS001003\r"])])  # nothing after identify
+    vm.last_analog_channels = 2
+    with pytest.raises(Exception, match="unscripted"):
+        capture_logic(vm, trigger="L0")
+    assert vm.last_analog_channels is None
