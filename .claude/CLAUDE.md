@@ -106,6 +106,10 @@ make -C docs/uml                       # render the UML 2.0 diagrams to SVG
 make -C docs/uml check                 # verify the Graphviz PlantUML will use
 
 python3 spike/shoot_gui_figures.py     # re-shoot docs/_static/gui_*.png (needs hardware)
+python3 spike/plot_logic_figures.py --serial <serial> --uno <port>
+                                       # re-shoot logic_*.png and uart_decode.png
+                                       # (logic + UART benches wired; docs/bench.rst)
+make -C docs/wiring && make -C docs/wiring check   # redraw / verify wiring diagrams
 
 # Calibrate and record in the units file (every mode; see docs/calibration.rst):
 python3 spike/calibrate_absolute.py channel --zero --channel A --serial <serial> \
@@ -119,6 +123,13 @@ spent a week showing `(uncalibrated)` axes retired on 2026-09-20 and a window
 default removed in D-0024, illustrating the defect while the prose beside them
 described the fix. The script drives the real window against the instrument with
 the style and palette pinned, so a re-shoot differs only where the GUI does.
+The same holds for the logic and UART figures (`spike/plot_logic_figures.py`):
+re-shoot them when capture or decoding output changes.
+
+**Wiring diagrams follow `docs/wiring/benches.py`.** It is the one table of how
+every bench is wired. Change a bench there, never in a diagram or in prose
+alone; `make -C docs/wiring check` fails on a stale SVG, and the docs
+consistency tests fail if a wiring-dependent pytest option has no diagram.
 
 Diagrams are PlantUML in `docs/uml/`. **Pin Graphviz; do not trust `PATH`** --
 a miniforge `dot` can shadow the MacPorts one, PlantUML rejects it, and the

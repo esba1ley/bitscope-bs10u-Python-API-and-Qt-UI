@@ -155,6 +155,20 @@ The eight logic inputs, L0 to L7, are captured together:
    trace.seconds          # zero at the triggering edge
    trace.triggered        # False if it timed out, or was free-running
 
+.. figure:: _static/logic_timing.png
+   :alt: Eight logic lanes against time. L0 carries a 50 kilohertz square
+         wave, L1, L4 and L6 are high, the rest low. A red line marks the
+         trigger at t equals zero; the record before it is shaded and marked
+         10 megasamples per second, after it 40. A zoom below shows each
+         sample of L0 around the trigger, spaced 100 nanoseconds until the
+         rate switch and 25 after.
+   :width: 100%
+
+   A LogicShot capture at 40 MSa/s on the logic and UART benches
+   (:doc:`bench`). Before the trigger the instrument samples at 10 MSa/s,
+   and ``trace.seconds`` accounts for it. The zoom shows where the rate
+   changes: four samples after the triggering edge, not at it.
+
 **Triggering.** ``trigger="L3"`` waits for a rising edge on L3, or a falling
 one with ``trigger_falling=True``. A pattern waits for a combination of
 levels to *become* true; pins it does not name are ignored:
@@ -188,6 +202,17 @@ above 10 MSa/s therefore runs at 10 MSa/s.
    for trace in scope.capture_logic_repeatedly(holdoff_s=0.5, count=10, trigger="L0"):
        ...
 
+.. figure:: _static/logic_idle.png
+   :alt: Two captures of a 5 kilohertz square wave on L0. With a 50
+         microsecond idle qualifier the capture triggers on a rising edge
+         after a low stretch; with 150 microseconds no edge qualifies and the
+         capture times out.
+   :width: 100%
+
+   ``trigger_idle_s`` on a square wave low for about 100 µs each period: 50 µs
+   of required idle locks onto a rising edge, 150 µs never comes, and the
+   capture ends on its timeout.
+
 Logic rates run from 2441 Sa/s to 40 MSa/s. Above 10 MSa/s the instrument
 samples the stretch before the trigger at 10 MSa/s and the rest at the rate
 asked for; ``trace.seconds`` accounts for it, and for frequency analysis use
@@ -216,6 +241,17 @@ burst: trigger on the line falling, after it has been idle for two frames.
    frames = decode_uart(trace, "L4", baud)            # 8N1 by default
    frames_to_bytes(frames)                            # b"Hello\r\n..."
    frames[0].start_s, frames[0].framing_error         # time, and checks
+
+.. figure:: _static/uart_decode.png
+   :alt: An Arduino Uno's serial line on L4 carrying the bytes A to E at
+         115200 baud, each frame shaded and labelled with its character, hex
+         value and start time; below, the first frame's ten bit cells with a
+         red dot at the centre of each, where it is read.
+   :width: 100%
+
+   An Uno sending ``ABCDE`` at 115200 baud on the UART bench
+   (:doc:`bench`), decoded. Each bit is read at its centre, data bits least
+   significant first.
 
 Pass ``parity="even"`` or ``"odd"``, ``stop_bits=2`` and ``data_bits`` (5 to
 8) for other framings. Each frame carries its value, its start and end time
