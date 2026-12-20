@@ -1,5 +1,8 @@
 # UART decoder --- design
 
+> **Implemented 2026-12-19.** ARCHITECTURE, "UART decoding", now carries
+> what was built; kept until Phase 9 closes.
+
 Issue 2, Phase 9. Decided by D-0028 (native UART, from the protocol
 definition; never sigrok's GPL decoders). Builds on `Scope.capture_logic`
 (`2026-12-18-capture-logic-design.md`, implemented).

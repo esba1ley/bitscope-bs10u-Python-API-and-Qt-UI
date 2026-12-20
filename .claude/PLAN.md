@@ -724,8 +724,15 @@ planner, within their measured limits; mixed modes are not.
 qualifier in the device and a host-side hold-off across repeated captures
 (`capture_logic_repeatedly`); its bench checks found the edge lands *before*
 `TraceIntro` and LogicShot switches rate after the edge, not at it
-(ARCHITECTURE). Hardware tests run with `--logic-bench`. Next: the UART
-decoder.
+(ARCHITECTURE). Hardware tests run with `--logic-bench`.
+
+The UART decoder (`bitscope/uart.py`, D-0028) landed 2026-12-19, with the Uno
+as an automated fixture (`bench/arduino/uart_burst`, `--uart-bench`). **Exit
+criterion 1 is met:** known bytes decode exactly from the Uno at 9600,
+19200, 38400, 57600 and 115200 in 8N1, and at 9600 and 115200 in 8E1 and
+8N2. Not done: L0..L3 were never exercised at 5 V, because the fixture uses
+L4 and needs no divider, so whether 5 V on L0..L3 is safe is still open.
+Next: VCD export, then PulseView decoding it (criterion 2).
 
 ---
 

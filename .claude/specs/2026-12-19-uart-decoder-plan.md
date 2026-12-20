@@ -1,5 +1,8 @@
 # UART decoder --- implementation plan
 
+> **Implemented 2026-12-19.** ARCHITECTURE, "UART decoding", now carries
+> what was built; kept until Phase 9 closes.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Decode Arduino serial bursts captured on one logic pin into bytes with timestamps, proven against an Uno at 9600--115200 baud in 8N1, 8E1 and 8N2.

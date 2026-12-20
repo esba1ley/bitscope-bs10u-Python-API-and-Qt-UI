@@ -89,7 +89,7 @@ def decode_uart(
 
     Parameters
     ----------
-    trace : LogicTrace
+    trace : bitscope.scope.LogicTrace
         A logic capture.
     pin : str
         The input carrying the serial line, ``"L0"`` to ``"L7"``.

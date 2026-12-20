@@ -64,8 +64,9 @@ is in ``.claude/PLAN.md``.
        documentation left open: how a logic sample is packed, how the logic
        trigger is encoded, and each logic mode's real sample rate. Logic
        capture now works against the instrument, with pattern triggers and
-       two kinds of hold-off (see :doc:`using`). A UART decoder and export for
-       PulseView come next, tested against an Arduino sending known bytes.
+       two kinds of hold-off, and serial (UART) lines decode to bytes with
+       timestamps --- proven against an Arduino sending known bytes at 9600
+       to 115200 baud (see :doc:`using`). Export for PulseView comes next.
    * - 10
      - GPI/GPO and pin-map investigation
      - **Planned.** Find what drives the GPI and GPO pins, and which internal

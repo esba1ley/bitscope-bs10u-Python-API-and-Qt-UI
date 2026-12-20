@@ -193,6 +193,55 @@ samples the stretch before the trigger at 10 MSa/s and the rest at the rate
 asked for; ``trace.seconds`` accounts for it, and for frequency analysis use
 ``trace.uniform_span()``, which returns only the evenly sampled part.
 
+Decoding serial (UART)
+----------------------
+
+:func:`~bitscope.uart.decode_uart` turns a logic capture of a serial line into
+bytes with timestamps. Capture so the record starts in the quiet before a
+burst: trigger on the line falling, after it has been idle for two frames.
+
+.. code-block:: python
+
+   from bitscope import decode_uart, frames_to_bytes
+
+   baud = 115200
+   trace = scope.capture_logic(
+       trigger="L4", trigger_falling=True,
+       trigger_idle_s=2 * 10 / baud,       # two 8N1 frames of quiet first
+       trigger_position=0.02,
+       duration_s=12000 / (10 * baud),     # ten samples per bit, ~100 bytes
+       samples=12000,
+       timeout_s=0.25,
+   )
+   frames = decode_uart(trace, "L4", baud)            # 8N1 by default
+   frames_to_bytes(frames)                            # b"Hello\r\n..."
+   frames[0].start_s, frames[0].framing_error         # time, and checks
+
+Pass ``parity="even"`` or ``"odd"``, ``stop_bits=2`` and ``data_bits`` (5 to
+8) for other framings. Each frame carries its value, its start and end time
+on ``trace.seconds``, its start sample, and parity and framing flags; a
+framing error with value 0 is a break.
+
+**Timeout.** The instrument's timeout counter has to cover both the wait for
+the burst and the record after the trigger, about 0.41 s in all. At 9600
+baud the record is 125 ms, which is why the recipe waits 0.25 s.
+
+**Tolerance.** Every frame re-locks on its own start bit, and each bit is
+read at its centre. At ten samples per bit a transmitter may run up to 5.25%
+slow or 4.0% fast; at four samples per bit, the fewest accepted, 2.5% fast.
+An Arduino Uno at a nominal 115200 actually runs about 2.1% fast.
+
+**What it will not return.** A glitch shorter than half a bit, and a frame
+cut off by either end of the record. The first byte is trusted only after a
+frame's worth of idle line, so a record that starts inside a run of
+back-to-back bytes loses that run up to its first gap; the recipe above never
+starts there.
+
+Not supported: continuous streams (the instrument re-arms between captures,
+losing at least 50 ms), automatic baud detection, idle-low lines, 9 data
+bits, mark and space parity. Other protocols go through VCD export to
+PulseView rather than a native decoder (D-0028).
+
 Going lower
 -----------
 
