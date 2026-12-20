@@ -1,5 +1,8 @@
 # Bench tools
 
+Wiring diagrams for every bench, on the header as it really is, are in
+`docs/bench.rst` (built from `docs/wiring/benches.py`).
+
 Reconstructed 2026-11-14 from ARCHITECTURE "Primary clock, measured"; the
 originals were never committed.
 

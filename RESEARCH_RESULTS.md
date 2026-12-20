@@ -289,6 +289,13 @@ curl -s 'http://web.archive.org/cdx/search/cdx?url=bitscope.com/download/files/&
   Its "Specifications" sub-page (`?p=specs`) could not be retrieved on
   2026-11-14 (archive offline); retry before relying on the distributor's
   figures.
+- **BitScope Pocket Analyzer pinout card** --- the printed card shipped with
+  the unit (photographed by the bench owner 2026-12-19; © BitScope, kept
+  locally and not reproduced). A vendor source. It gives the header's
+  physical pin order, analog inputs "1M / 10pF, 50V max", logic inputs
+  "100K / 20pF", "Do not exceed 12V on any logic pin", and "+3V3 50mA". Its
+  20 pF disagrees with the distributor's 10 pF. Redrawn as
+  `docs/wiring/header.svg`.
 - **BitScope, "BitScope Circuit Design"**,
   <https://web.archive.org/web/20250113122132/http://bitscope.com/design/hardware/>
   --- schematics (`Bs11-1..5.PDF`) and walkthrough of **the original BitScope**

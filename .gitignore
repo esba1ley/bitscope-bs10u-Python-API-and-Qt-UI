@@ -31,3 +31,7 @@ captures/
 \#*\#
 .DS_Store
 docs/uml/*.png
+
+# The vendor's pinout card (their artwork): kept locally, never published;
+# docs/wiring/benches.py redraws the header and cites it.
+docs/_static/BitScope_Pinout_Card.png

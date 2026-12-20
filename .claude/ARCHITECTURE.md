@@ -60,6 +60,19 @@ BNC-terminated probes. Confirmed by direct inspection of the unit:
 | 1 | +3.3 V | regulated source, rated 50 mA |
 | 2 | GPI, GPO | general-purpose in / out |
 
+**Physical order** (the pinout card shipped with the unit, 2026-12-19;
+redrawn in `docs/wiring/header.svg`). Top row, from the left: `+5V USB`,
+`CHA`, `CHB`, `GPI`, `D7` … `D0`, `GND`. Bottom row: `+3V3 50mA`, `AGND`,
+`AGND`, `GPO`, eight `GND`, `GEN` (the generator). Each signal's ground is
+directly below it. **The card's `D`*k* is the driver's `L`*k*** (bit *k* of a
+logic sample); consistent with the 2026-12-18 scan.
+
+**Ratings on the card:** analog 1 MΩ / 10 pF, 50 V max; logic 100 kΩ / **20
+pF**, "do not exceed 12 V on any logic pin". The distributor's sheet below
+gives the logic inputs **10 pF**; the two disagree and the card is the
+vendor's. Whether the 12 V rating settles PLAN Phase 9's question about 5 V
+on L0..L3 is the bench owner's ruling, not yet made.
+
 Vendor specification: 100 MHz analog bandwidth, 40 MSa/s, 12 kB buffer,
 5.0 Mb/s link. The bandwidth figure exceeds the sample rate because repetitive
 signals are captured by equivalent-time sampling.

@@ -25,7 +25,7 @@ classifiers = [
 dependencies = ["pyserial>=3.5", "numpy>=1.24", "ruamel.yaml>=0.18"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5", "sphinx>=7", "sphinx-rtd-theme>=3"]
+dev = ["pytest>=8", "ruff>=0.5", "sphinx>=7", "sphinx-rtd-theme>=3", "schemdraw>=0.19"]
 gui = ["PySide6>=6.6", "pyqtgraph>=0.13"]
 
 [project.scripts]
