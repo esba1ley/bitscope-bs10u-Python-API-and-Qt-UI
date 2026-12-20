@@ -60,7 +60,7 @@ is in ``.claude/PLAN.md``.
        :doc:`clock`). See :ref:`units-file`.
    * - 9
      - Logic capture, UART decode and VCD export
-     - **In progress.** The first bench session answered what the vendor's
+     - **Complete.** The first bench session answered what the vendor's
        documentation left open: how a logic sample is packed, how the logic
        trigger is encoded, and each logic mode's real sample rate. Logic
        capture now works against the instrument, with pattern triggers and
@@ -69,7 +69,8 @@ is in ``.claude/PLAN.md``.
        to 115200 baud. Captures export as VCD files that PulseView and
        sigrok-cli decode. Both analog channels and all eight logic inputs
        can be captured together, on one time axis, triggered on either
-       (see :doc:`using`). What remains is the phase's closing review.
+       (see :doc:`using`). With an analog trigger, L6 and L7 are not
+       captured; their trigger bits are the comparators.
    * - 10
      - GPI/GPO and pin-map investigation
      - **Planned.** Find what drives the GPI and GPO pins, and which internal
@@ -179,6 +180,15 @@ registers; two more (the EEPROM address and data registers) are not in the
 vendor's table and stay marked unconfirmed. The check runs as part of the test
 suite, so the archive and the driver cannot drift apart. The archive is
 **CC BY-NC-ND 4.0**, not MIT --- see ``THIRD_PARTY_NOTICES.md``.
+
+**Can analog and logic be captured together?** Yes, in six mixed modes, all
+measured on the bench before the driver offered them. Both analog channels
+and all eight logic inputs share one time axis. The device delivers the analog
+record three logic samples late, and the driver corrects for it. A capture can
+trigger on either analog channel or on L0 to L5. L6 and L7 cannot trigger it:
+in mixed modes their trigger bits are the analog comparators. With an analog
+trigger they are not captured either, because those bits then hold the
+comparator outputs. See :doc:`using`.
 
 Still open
 ----------

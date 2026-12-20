@@ -683,7 +683,7 @@ Also waiting on that bench session, beyond the criteria:
 
 ---
 
-## Phase 9 — Logic capture, UART decode and VCD export  ◑ IN PROGRESS (2026-12-18)
+## Phase 9 — Logic capture, UART decode and VCD export  ✅ COMPLETE (2026-12-20)
 
 **Entry:** Phase 8. The Arduino Uno on the bench. Issue 2.
 
@@ -712,7 +712,28 @@ pin map's `ANALG` (D0..D3 only) suggests those reach analog-capable pins.~~
 
 ### Outcome
 
-In progress. **9.0, the first bench session, done 2026-12-18** with the unit's
+**Complete 2026-12-20. All four exit criteria are met:**
+- UART decodes exactly at 9600–115200 baud in 8N1, 8E1 and 8N2.
+- PulseView decodes an exported VCD.
+- Every logic and mixed mode in the planner has its rate measured.
+- Matrix, lint and docs are green; the hardware tier passes with every
+  bench wired.
+
+**Shipped as recorded limits** (D-0035):
+- L6 and L7 cannot trigger a mixed capture, and an analog trigger leaves
+  them uncaptured.
+- Only the ClockScale values 2, 10 and 100 were measured in mixed modes.
+
+**Not done, and handed on:**
+- `capture()`'s own dual-channel warm-up arms with the caller's trigger and
+  dumps the whole record. It can miss a one-shot event, as the mixed one
+  did (JOURNAL C-47). It needs its own bench check.
+- Switching between two-channel mixed modes skips the warm-up, unmeasured.
+- A GUI logic view stays a later milestone (D-0027).
+
+The history follows.
+
+**9.0, the first bench session, done 2026-12-18** with the unit's
 own sources rather than the Uno: the questions the vendor documentation left
 open are answered, one of them against its prose (`TriggerMask` is
 active-low). Each logic mode's rate and tick limits are measured; L4 is not

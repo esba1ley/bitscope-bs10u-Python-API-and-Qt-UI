@@ -1453,6 +1453,24 @@ Hardware tier: 102 passed, 2 skipped with every bench wired.
   `capture()`'s warm-up could shrink to one short capture and a 2-sample
   dump.
 
+## 2026-12-20 — Phase 9 closed
+
+All four exit criteria are met, and the bench owner agreed to close the phase
+with mixed capture built and its limits recorded (D-0035). The final full
+hardware tier, with every bench wired (loopback, logic, UART, mixed), passed
+104 with 2 skipped. The sigrok-cli cross-check and the wiring check also
+passed.
+
+The phase's specs and plans in `.claude/specs/` were deleted on closing, as
+that directory's rule asks. ARCHITECTURE, DECISIONS and this journal carry
+what they held, and git history keeps the documents themselves.
+
+**Carried forward:**
+- `capture()`'s dual-channel warm-up: C-47's flaw, and whether a dump alone
+  settles the analog phase too.
+- Untested warm-up skipping when switching between two-channel mixed modes.
+- The deferred minors from the last two reviews.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.

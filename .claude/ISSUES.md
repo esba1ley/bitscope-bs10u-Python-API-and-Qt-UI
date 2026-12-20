@@ -8,7 +8,7 @@ and naming the merge commit.
 | # | Title | Phase | State |
 |---|---|---|---|
 | 1 | Per-unit calibration keyed by FTDI serial | 8 | closed 2026-11-22 |
-| 2 | Logic capture, UART decode and VCD export | 9 | open |
+| 2 | Logic capture, UART decode and VCD export | 9 | closed 2026-12-20 |
 | 3 | GPI/GPO and pin-map investigation | 10 | open |
 | 4 | Two-unit shared-trigger capture | 11 | open |
 
