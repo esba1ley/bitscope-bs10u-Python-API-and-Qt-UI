@@ -770,11 +770,31 @@ position, the 1st dual capture after a single-channel one was wrong 8/30, the
 phase settles to the correct value rather than latching to whatever the first
 capture found. The reverse transition is unaffected, 0/30 on each channel.
 
-`capture()` accordingly discards one capture on entry to dual-channel mode and
+~~`capture()` accordingly discards one capture on entry to dual-channel mode and
 returns the next, tracking the previous channel count in
 `VirtualMachine.last_analog_channels`. Cost is one extra capture (~105 ms) on
 the transition only. A minimal warm-up capture is *slower* than a full one
-(291 ms against 105 ms), so shrinking it gains nothing.
+(291 ms against 105 ms), so shrinking it gains nothing.~~
+
+*Corrected 2026-12-20* (`spike/probe_dual_warm_up.py`, 30 entries per case;
+mixed modes first, ARCHITECTURE "Mixed capture, measured"):
+- **It is the dump that settles the order, not the capture.** In MacroChop:
+  - no warm-up: 16 of 30 swapped;
+  - a short free-running capture alone: 15 of 30 swapped;
+  - the same plus a 2-sample dump: 0 of 30;
+  - the old full warm-up: 0 of 30, because it dumped everything.
+- **AnalogChop never swapped**, even with no warm-up (0 of 30). The quirk
+  is MacroChop's here.
+- **"Minimal is slower" was `TraceIntro = 0`.** That alone makes a MacroChop
+  capture take ~177 ms, against 20 ms with 32 pre-trigger samples.
+- **The old warm-up was harmful.** It repeated the caller's capture, which
+  armed the caller's trigger and consumed a one-shot event (C-47). It also
+  cost a slow capture's whole length again.
+- **`capture()` now warms up with a 32 + 32 sample, unprescaled,
+  free-running capture in the planned mode, plus a 2-sample dump**, the same
+  shape as the mixed warm-up. Bench: 20 entries each into AnalogChop and
+  MacroChop, none swapped. A dual capture entered fresh and triggered on CHB
+  catches an Uno's one burst; the old driver missed it.
 
 The underlying cause --- why the first capture after the mode change lands on
 the wrong interleave phase --- remains unexplained, and no register reporting

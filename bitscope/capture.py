@@ -745,10 +745,16 @@ def capture(
 
     Nothing the host reads predicts the phase, and no reset settles it: ``!``,
     ``K``, ``U`` and rewriting the dump registers all leave the rate unchanged.
-    What does settle it is performing the capture itself, so this function
-    **discards one capture** when entering dual-channel mode and returns the
-    next. The cost is one extra capture --- about 105 ms --- paid only on the
-    transition, never on a run of dual captures.
+    What settles it is a **dump**, not a capture (measured 2026-12-20,
+    ``spike/probe_dual_warm_up.py``): in MacroChop, a short capture alone left
+    15 of 30 entries swapped, a short capture and a 2-sample dump none.
+    AnalogChop never swapped in 30. So on entering dual-channel mode this
+    function runs a short **free-running** warm-up --- 64 samples, unprescaled,
+    in the planned mode --- dumps two samples of it, and discards them. It costs
+    about 80 ms in AnalogChop and 50 ms in MacroChop, paid only on the
+    transition. Repeating the caller's own capture, as it once did, armed the
+    caller's trigger --- consuming a one-shot event (C-47) --- and cost a slow
+    capture's whole length again.
 
     The reverse transition is unaffected: a single-channel capture following a
     dual one was correct in 30 of 30 trials on each channel.
@@ -768,14 +774,139 @@ def capture(
         "awg_running": awg_running,
         "analog_filter": analog_filter,
     }
-    requested = [c.upper() for c in channels]
+    requested, _trigger_channel = _requested_channels(channels, trigger)
     if len(requested) == 2 and vm.last_analog_channels != 2:
-        # Settle the interleave phase, then take the capture that counts.
-        _capture_once(vm, channels=channels, **settings)
+        # Settle the channel order, then take the capture that counts.
+        _dual_warm_up(vm, channels=channels, **settings)
         vm.last_analog_channels = 2
     result = _capture_once(vm, channels=channels, **settings)
     vm.last_analog_channels = len(requested)
     return result
+
+
+def _requested_channels(channels: Sequence[str], trigger: str | None) -> tuple[list[str], str]:
+    """Validate an analog capture's channels; return them sorted, and the trigger channel."""
+    requested = [c.upper() for c in channels]
+    if not requested or any(c not in ("A", "B") for c in requested):
+        raise ValueError(f"channels must be from 'A', 'B'; got {list(channels)!r}")
+    if len(set(requested)) != len(requested):
+        raise ValueError(f"duplicate channel in {list(channels)!r}")
+    requested.sort()
+    trigger_channel = (trigger or requested[0]).upper()
+    if trigger_channel not in requested:
+        raise ValueError(
+            f"trigger channel {trigger_channel!r} is not among captured channels {requested!r}"
+        )
+    return requested, trigger_channel
+
+
+#: Samples the channel-order warm-up dumps. Any dump settles the order; the
+#: data is discarded (2026-12-20).
+WARM_UP_DUMP_SAMPLES = 2
+
+
+def _warm_up_registers(
+    model: DeviceModel, plan: CapturePlan, registers: dict[str, float]
+) -> dict[str, float]:
+    """Return the registers for the discarded capture that settles channel order.
+
+    The caller's mode, but free-running and short: 32 + 32 samples,
+    unprescaled, ending on a short timeout. Armed with the caller's trigger, a
+    warm-up consumed a one-shot event (C-47); at the caller's timebase it
+    cost a slow capture's whole length, and overflowed the timeout counter
+    past ~0.56 s. ``TraceIntro`` 0 would make a MacroChop capture take 177 ms
+    against 20 ms (measured 2026-12-20).
+    """
+    short = dataclasses.replace(
+        plan, clock_scale=1, nsamples=64, trace_intro=32, trace_outro=32
+    )
+    warm = dict(registers)
+    warm.update(
+        ClockScale=1,
+        TraceIntro=32,
+        TraceOutro=32,
+        SpockOption=0,
+        TriggerLogic=0x00,
+        TriggerMask=0xFF,
+        KitchenSinkA=0,
+        Timeout=_timeout_ticks(model, short, 0.001),
+    )
+    return warm
+
+
+def _settle_channel_order(vm: VirtualMachine, plan: CapturePlan, registers: dict) -> None:
+    """Run the warm-up capture, then dump two samples of it and discard them.
+
+    **It is the dump that settles the channel order, not the capture**
+    (2026-12-20): with no dump 20 of 20 mixed entries and 15 of 30 MacroChop
+    entries came back swapped; with any dump, none. A whole-record dump cost
+    about 150 ms, enough to arm the real capture after a one-shot event had
+    passed.
+    """
+    with vm.transaction(then=b">UD"):
+        vm.set_registers(**registers)
+    while True:
+        code, _timestamp = vm.trace_status()
+        if code != TraceStatus.Wait:
+            break
+    address = vm.read_reply_int()
+    address -= address % 2
+    width = plan.mode.sample_width
+    ring = plan.mode.slot_samples or vm.model().get("capture_buffer_bytes") // width
+    with vm.transaction(then=b">"):
+        vm.set_registers(
+            **_dump_registers(
+                plan,
+                address=address,
+                buffer_width=ring,
+                dump_channel=0,
+                per_channel=WARM_UP_DUMP_SAMPLES,
+            )
+        )
+    vm.analog_dump_binary()
+    vm.read_bytes(WARM_UP_DUMP_SAMPLES * width)
+
+
+def _dual_warm_up(
+    vm: VirtualMachine,
+    *,
+    channels: Sequence[str],
+    period_s: float,
+    nsamples: int,
+    trigger: str | None,
+    trigger_level: float,
+    trigger_falling: bool,
+    trigger_position: float,
+    timeout_s: float | None,
+    converter_lo: float | None,
+    converter_hi: float | None,
+    awg_running: bool,
+    analog_filter: bool,
+) -> None:
+    """Settle the channel order on entering dual-channel analog mode (C-13)."""
+    requested, trigger_channel = _requested_channels(channels, trigger)
+    model = vm.model()
+    plan = plan_capture(
+        model,
+        period_s=period_s,
+        nsamples=nsamples,
+        analog_channels=len(requested),
+        trigger_position=trigger_position,
+    )
+    registers = _configure_registers(
+        model,
+        plan,
+        requested=requested,
+        trigger_channel=trigger_channel,
+        trigger_level=trigger_level,
+        trigger_falling=trigger_falling,
+        timeout_s=None,  # replaced: the warm-up has its own
+        converter_lo=converter_lo,
+        converter_hi=converter_hi,
+        awg_running=awg_running,
+        analog_filter=analog_filter,
+    )
+    _settle_channel_order(vm, plan, _warm_up_registers(model, plan, registers))
 
 
 def _configure_registers(
@@ -1048,18 +1179,7 @@ def _capture_once(
     CaptureSet
         Raw counts per channel, plus the configuration that produced them.
     """
-    requested = [c.upper() for c in channels]
-    if not requested or any(c not in ("A", "B") for c in requested):
-        raise ValueError(f"channels must be from 'A', 'B'; got {list(channels)!r}")
-    if len(set(requested)) != len(requested):
-        raise ValueError(f"duplicate channel in {list(channels)!r}")
-    requested.sort()
-
-    trigger_channel = (trigger or requested[0]).upper()
-    if trigger_channel not in requested:
-        raise ValueError(
-            f"trigger channel {trigger_channel!r} is not among captured channels {requested!r}"
-        )
+    requested, trigger_channel = _requested_channels(channels, trigger)
 
     model = vm.model()
     plan = plan_capture(
@@ -1422,10 +1542,6 @@ def capture_logic(
 #: offset (measured 2026-12-20; ARCHITECTURE, "Mixed capture, measured").
 MIXED_ANALOG_LAG_SAMPLES = 3
 
-#: Samples the entry warm-up dumps. Any dump settles the channel order; the
-#: data is discarded (2026-12-20).
-WARM_UP_DUMP_SAMPLES = 2
-
 #: ``vm.last_analog_channels`` after a two-channel mixed capture. Not an int,
 #: so :func:`capture` still takes its dual-channel warm-up after one.
 MIXED_TWO_CHANNEL_STATE = "mixed:2"
@@ -1569,30 +1685,8 @@ def _mixed_setup(
 def _mixed_warm_up_registers(
     model: DeviceModel, plan: CapturePlan, registers: dict[str, float]
 ) -> dict[str, float]:
-    """Return the registers for the discarded capture that settles the channel phase.
-
-    The same mode and timebase as the capture that counts, but comparing
-    nothing and ending on a short timeout. Armed with the caller's trigger,
-    the warm-up caught a one-shot event --- an Uno's single burst --- and left
-    the capture that counted waiting for one that never came (2026-12-20).
-    Any capture in the mode settles the phase, so it is also short: 64
-    samples, unprescaled. Inheriting a slow caller's timebase overflowed the
-    timeout counter for any window past about 0.56 s (final review,
-    2026-12-20).
-    """
-    short = dataclasses.replace(plan, clock_scale=1, nsamples=64, trace_intro=0, trace_outro=64)
-    warm = dict(registers)
-    warm.update(
-        ClockScale=1,
-        TraceIntro=0,
-        TraceOutro=64,
-        SpockOption=0,
-        TriggerLogic=0x00,
-        TriggerMask=0xFF,
-        KitchenSinkA=0,
-        Timeout=_timeout_ticks(model, short, 0.001),
-    )
-    return warm
+    """Return the mixed entry warm-up's registers: :func:`_warm_up_registers`."""
+    return _warm_up_registers(model, plan, registers)
 
 
 @dataclass(frozen=True)
@@ -1717,42 +1811,10 @@ def capture_mixed(
     # not leave a state that lets the next capture skip its warm-up.
     vm.last_analog_channels = None
     if entering:
-        _mixed_warm_up(vm, plan, _mixed_warm_up_registers(model, plan, registers))
+        _settle_channel_order(vm, plan, _mixed_warm_up_registers(model, plan, registers))
     result = _mixed_once(vm, model, plan, registers, kind, requested)
     vm.last_analog_channels = MIXED_TWO_CHANNEL_STATE if len(requested) == 2 else None
     return result
-
-
-def _mixed_warm_up(vm: VirtualMachine, plan: CapturePlan, registers: dict[str, float]) -> None:
-    """Run the settling capture and dump two samples of it, then discard them.
-
-    **It is the dump that settles the channel order, not the capture**
-    (2026-12-20, ``spike/mixed_checks/warmup_dump.py``): with no dump, 20 of
-    20 entries came back swapped; with any dump --- two samples of one
-    channel, or of the logic slot --- none of 20. Dumping the whole record,
-    as the first warm-up did, cost about 150 ms, enough to arm the real
-    capture after a one-shot event had come and gone.
-    """
-    with vm.transaction(then=b">UD"):
-        vm.set_registers(**registers)
-    while True:
-        code, _timestamp = vm.trace_status()
-        if code != TraceStatus.Wait:
-            break
-    address = vm.read_reply_int()
-    address -= address % 2
-    with vm.transaction(then=b">"):
-        vm.set_registers(
-            **_dump_registers(
-                plan,
-                address=address,
-                buffer_width=plan.mode.slot_samples,
-                dump_channel=0,
-                per_channel=WARM_UP_DUMP_SAMPLES,
-            )
-        )
-    vm.analog_dump_binary()
-    vm.read_bytes(WARM_UP_DUMP_SAMPLES)
 
 
 def _mixed_once(

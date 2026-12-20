@@ -1525,3 +1525,44 @@ def test_l6_and_l7_are_pins_under_a_logic_trigger_and_withheld_under_an_analog_o
         scope, uart_burst, ("A", "B"), 15, "B", trigger_falling=True, trigger_level_v=2.5
     )
     assert trace.logic.unavailable_pins == ("L6", "L7")
+
+
+# -- dual-channel analog entry (C-13, C-47) ------------------------------------
+# On the mixed bench: CHA carries the generator's square, CHB the Uno's TX,
+# which idles high --- so swapped channels show at once.
+
+
+@pytest.mark.parametrize(
+    ("duration_s", "mode"),
+    [(2000 * 20 / 40e6, "AnalogChop"), (2000 * 100 / 40e6, "MacroChop")],
+)
+def test_dual_analog_entry_never_transposes(
+    scope, mixed_bench, uart_burst, square_on_l0, duration_s, mode
+):
+    """MacroChop swapped 16 of 30 entries with no warm-up (2026-12-20)."""
+    for trial in range(20):
+        scope.capture(("A",), duration_s=1e-3, samples=1000, timeout_s=0.02)
+        traces = scope.capture(("A", "B"), duration_s=duration_s, samples=2000, timeout_s=0.05)
+        a, b = traces["A"].volts, traces["B"].volts
+        assert a.max() - a.min() > 2.5 and b.min() > 4.0, f"{mode} swapped on trial {trial}"
+
+
+def test_a_dual_entry_catches_a_one_shot_burst(scope, mixed_bench, uart_burst):
+    """The warm-up runs free, so it cannot consume the caller's one event (C-47)."""
+    from bitscope.capture import TraceStatus
+
+    scope.capture(("A",), duration_s=1e-3, samples=1000, timeout_s=0.02)
+    uart_burst.send(115200, "8N1", 0x20, 64, delay_ms=150)
+    traces = scope.capture(
+        ("A", "B"),
+        duration_s=2000 * 100 / 40e6,
+        samples=2000,
+        trigger="B",
+        trigger_falling=True,
+        trigger_level_v=2.5,
+        trigger_position=0.1,
+        timeout_s=0.25,
+    )
+    uart_burst.wait_done()
+    assert traces.cause is TraceStatus.Done
+    assert traces["B"].volts.min() < 1.0, "CHB should show the burst's low bits"

@@ -725,9 +725,11 @@ pin map's `ANALG` (D0..D3 only) suggests those reach analog-capable pins.~~
 - Only the ClockScale values 2, 10 and 100 were measured in mixed modes.
 
 **Not done, and handed on:**
-- `capture()`'s own dual-channel warm-up arms with the caller's trigger and
+- ~~`capture()`'s own dual-channel warm-up arms with the caller's trigger and
   dumps the whole record. It can miss a one-shot event, as the mixed one
-  did (JOURNAL C-47). It needs its own bench check.
+  did (JOURNAL C-47). It needs its own bench check.~~ *Done 2026-12-20:* the
+  bench check showed it, and `capture()` now uses the mixed warm-up's shape
+  (ARCHITECTURE, "Dual-channel capture").
 - Switching between two-channel mixed modes skips the warm-up, unmeasured.
 - A GUI logic view stays a later milestone (D-0027).
 

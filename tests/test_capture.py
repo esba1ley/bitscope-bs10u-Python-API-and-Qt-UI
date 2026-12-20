@@ -354,41 +354,45 @@ class TestDualChannelWarmUp:
 
     @staticmethod
     def _counting_vm(monkeypatch):
-        """Return a stand-in VM and a list recording each single-shot capture."""
+        """Return a stand-in VM and a list of each capture, warm-ups marked."""
         calls = []
 
         def fake_once(vm, channels=("A",), **kwargs):
             calls.append(tuple(c.upper() for c in channels))
             return CaptureSet(traces={}, cause=TraceStatus.Done, plan=None)
 
+        def fake_warm_up(vm, **kwargs):
+            calls.append("warm-up")
+
         monkeypatch.setattr(TestDualChannelWarmUp.MODULE, "_capture_once", fake_once)
-        return SimpleNamespace(last_analog_channels=None), calls
+        monkeypatch.setattr(TestDualChannelWarmUp.MODULE, "_dual_warm_up", fake_warm_up)
+        return SimpleNamespace(last_analog_channels=None, model=lambda: MODEL), calls
 
     def test_a_single_channel_capture_is_taken_once(self, monkeypatch):
         vm, calls = self._counting_vm(monkeypatch)
         capture(vm, channels=("A",))
         assert calls == [("A",)]
 
-    def test_entering_dual_channel_mode_discards_one_capture(self, monkeypatch):
+    def test_entering_dual_channel_mode_runs_one_warm_up(self, monkeypatch):
         vm, calls = self._counting_vm(monkeypatch)
         capture(vm, channels=("A", "B"))
-        assert calls == [("A", "B"), ("A", "B")], (
+        assert calls == ["warm-up", ("A", "B")], (
             "the first dual capture after single-channel use lands on the wrong "
-            "interleave phase about a quarter of the time and must be discarded"
+            "channel order about half the time in MacroChop and must be settled"
         )
 
     def test_a_run_of_dual_captures_pays_the_cost_only_once(self, monkeypatch):
         vm, calls = self._counting_vm(monkeypatch)
         for _ in range(4):
             capture(vm, channels=("A", "B"))
-        assert len(calls) == 5, f"expected 1 warm-up plus 4 captures, got {len(calls)}"
+        assert calls == ["warm-up"] + [("A", "B")] * 4
 
     def test_returning_to_dual_after_a_single_warms_up_again(self, monkeypatch):
         vm, calls = self._counting_vm(monkeypatch)
         capture(vm, channels=("A", "B"))
         capture(vm, channels=("B",))
         capture(vm, channels=("A", "B"))
-        assert calls == [("A", "B"), ("A", "B"), ("B",), ("A", "B"), ("A", "B")]
+        assert calls == ["warm-up", ("A", "B"), ("B",), "warm-up", ("A", "B")]
 
     def test_the_reverse_transition_costs_nothing(self, monkeypatch):
         """Dual to single is unaffected on hardware, so it must not warm up."""
@@ -397,6 +401,13 @@ class TestDualChannelWarmUp:
         calls.clear()
         capture(vm, channels=("A",))
         assert calls == [("A",)]
+
+    def test_bad_channels_are_refused_before_any_warm_up(self, monkeypatch):
+        vm, calls = self._counting_vm(monkeypatch)
+        for bad in (("A", "A"), ("A", "C")):
+            with pytest.raises(ValueError):
+                capture(vm, channels=bad)
+        assert calls == []
 
     def test_the_wrapper_and_the_implementation_agree_on_their_signature(self):
         """The wrapper restates the parameter list, so it can drift from it.
@@ -413,19 +424,63 @@ class TestDualChannelWarmUp:
         assert [p.default for p in wrapper.values()] == [p.default for p in impl.values()]
         assert [p.annotation for p in wrapper.values()] == [p.annotation for p in impl.values()]
 
-    def test_the_result_returned_is_the_second_capture(self, monkeypatch):
-        """The discarded one must not be what the caller receives."""
-        produced = [
-            CaptureSet(traces={}, cause=TraceStatus.Auto, plan=None),
-            CaptureSet(traces={}, cause=TraceStatus.Done, plan=None),
-        ]
-        monkeypatch.setattr(
-            self.MODULE,
-            "_capture_once",
-            lambda vm, channels=("A",), **kw: produced.pop(0),
-        )
-        vm = SimpleNamespace(last_analog_channels=None)
-        assert capture(vm, channels=("A", "B")).cause is TraceStatus.Done
+
+def test_the_dual_warm_up_free_runs_a_short_record():
+    """The dual warm-up is short, free-running, and dumps two samples.
+
+    A warm-up armed with the caller's trigger can consume a one-shot event
+    (C-47), and at the caller's timebase costs a slow capture's whole length.
+    Measured 2026-12-20 (``spike/probe_dual_warm_up.py``): in MacroChop a short
+    free-running capture alone left 15 of 30 entries swapped; with a 2-sample
+    dump, none. ``TraceIntro`` 0 made the short capture take 177 ms against
+    20 ms with 32 pre-trigger samples.
+    """
+    from bitscope.capture import _configure_registers, _warm_up_registers
+
+    plan = plan_capture(MODEL, period_s=2000 * 100 / 40e6, nsamples=2000, analog_channels=2)
+    assert plan.mode.trace_mode is TraceMode.MacroChop
+    registers = _configure_registers(
+        MODEL,
+        plan,
+        requested=["A", "B"],
+        trigger_channel="A",
+        trigger_level=0.5,
+        trigger_falling=False,
+        timeout_s=None,
+        converter_lo=None,
+        converter_hi=None,
+        awg_running=False,
+        analog_filter=True,
+    )
+    warm = _warm_up_registers(MODEL, plan, registers)
+    assert list(warm) == list(registers)
+    assert (warm["TriggerMask"], warm["KitchenSinkA"], warm["SpockOption"]) == (0xFF, 0, 0)
+    assert (warm["TraceIntro"], warm["TraceOutro"], warm["ClockScale"]) == (32, 32, 1)
+    for same in ("TraceMode", "BufferMode", "ClockTicks", "AnalogEnable"):
+        assert warm[same] == registers[same], same
+    assert 0 < warm["Timeout"] * 256 / 40e6 < 0.01
+
+
+def test_a_dual_entry_over_the_link_runs_the_warm_up_then_the_capture():
+    """End to end: the warm-up's capture and 2-sample dump, then the capture."""
+    from tests.conftest import script_capture, vm_from_script
+
+    request = dict(channels=("A", "B"), period_s=2000 * 100 / 40e6, nsamples=2000)
+    vm, link = vm_from_script(script_capture(samples=[100], warm_up=True, **request))
+    result = capture(vm, **request)
+    assert link.exhausted
+    assert result.plan.mode.trace_mode is TraceMode.MacroChop
+    assert vm.last_analog_channels == 2
+
+
+def test_a_slow_dual_capture_warms_up_without_its_timeout_overflowing():
+    """The old warm-up repeated the caller's capture, timeout and all."""
+    from tests.conftest import script_capture, vm_from_script
+
+    request = dict(channels=("A", "B"), period_s=5.0, nsamples=2000, timeout_s=None)
+    vm, link = vm_from_script(script_capture(samples=[100], warm_up=True, **request))
+    capture(vm, **request)
+    assert link.exhausted
 
 
 def test_an_untriggered_shot_capture_is_uniform_at_the_pre_trigger_rate():
