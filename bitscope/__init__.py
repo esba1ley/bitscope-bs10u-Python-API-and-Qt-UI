@@ -96,6 +96,7 @@ from bitscope.units import (
     resolve_model,
     write_unit_constants,
 )
+from bitscope.vcd import to_vcd, write_vcd
 from bitscope.vm import VirtualMachine, encode_read, encode_writes
 
 __version__ = "0.1.0"
@@ -180,8 +181,10 @@ __all__ = [
     "square_table",
     "start_waveform",
     "stop_waveform",
+    "to_vcd",
     "tone_sum_table",
     "triangle_table",
     "window_of",
     "write_unit_constants",
+    "write_vcd",
 ]
