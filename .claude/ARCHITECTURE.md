@@ -70,8 +70,8 @@ logic sample); consistent with the 2026-12-18 scan.
 **Ratings on the card:** analog 1 MΩ / 10 pF, 50 V max; logic 100 kΩ / **20
 pF**, "do not exceed 12 V on any logic pin". The distributor's sheet below
 gives the logic inputs **10 pF**; the two disagree and the card is the
-vendor's. Whether the 12 V rating settles PLAN Phase 9's question about 5 V
-on L0..L3 is the bench owner's ruling, not yet made.
+vendor's. The bench owner ruled that the 12 V rating settles 5 V on L0..L3:
+no divider, 1 kΩ series kept (D-0034).
 
 Vendor specification: 100 MHz analog bandwidth, 40 MSa/s, 12 kB buffer,
 5.0 Mb/s link. The bandwidth figure exceeds the sample rate because repetitive
@@ -1240,6 +1240,10 @@ external regulated rail. `ConverterCalibration.is_absolute` reports `True`.
 `counts_per_volt` is a reciprocal and scales as `1/k` where the volts-valued
 constants scale as `k`. Scaling it the same way would have doubled the error
 instead of removing it.
+
+**The rail went through 1 kΩ** into CHB's 1 MΩ, grounded to the AGND below
+it (the bench owner, 2026-12-19), so the anchor read the rail 0.1 % low: a
+bias, but twenty times smaller than the rail's own tolerance, and inside it.
 
 **Uncertainty ~2 %, and it is entirely the reference's.** The rail is an
 Arduino's 3.3 V regulator output: nominal, not calibrated. The correction came

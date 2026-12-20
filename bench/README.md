@@ -22,7 +22,8 @@ Compile and upload (`arduino-cli`):
     arduino-cli upload -p <port> -b arduino:avr:uno bench/arduino/reference_clock
 
 Wiring: D9 through 1 kohm (brown-black-red) to BitScope CHA; Uno GND to
-BitScope GND; Uno USB to the host. Close anything else holding either port.
+the BitScope AGND below CHA (the bench owner, 2026-12-19); Uno USB to the
+host. Diagram: `docs/bench.rst`. Close anything else holding either port.
 
 Run both halves together, from the repo root, for 30 minutes:
 
@@ -74,7 +75,7 @@ Upload, and put the reference clock back afterwards:
     arduino-cli upload -p <port> -b arduino:avr:uno bench/arduino/reference_clock
 
 Wiring: Uno D1 (TX) through 1 kohm to BitScope L4; Uno GND to BitScope GND.
-L4 needs no divider (only L0..L3 might reach analog pins; PLAN Phase 9). The
+No divider is needed on any logic pin: the card rates them to 12 V (D-0034). The
 logic-bench wiring on L0, L1 and L6 can stay.
 
 Protocol, on USB at 115200 8N1: the sketch prints `BITSCOPE-UART v1` at

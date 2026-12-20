@@ -5,6 +5,28 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0034 — 5 V logic on D0..D3 (L0..L3) needs no divider
+
+**Status:** Accepted · 2026-12-19
+
+**Context:** PLAN Phase 9 required a divider on L0..L3 for any 5 V source
+"until 5 V on them is confirmed". The pin map's `ANALG` option (D0..D3 only)
+suggested those inputs reach analog-capable pins on the dsPIC. Nothing had
+exercised them at 5 V: the UART fixture uses L4.
+
+**Decision:** The pinout card shipped with the unit (a vendor source,
+RESEARCH_RESULTS §7) rates every logic pin "Do not exceed 12V". The bench
+owner ruled on 2026-12-19 that this settles it. 5 V sources go to any of
+D0..D7 directly, keeping the 1 kΩ series resistor, which protects against a
+pin that is accidentally an output and is not a level shifter.
+
+**Consequences:** The divider requirement is retired; PLAN is amended in place.
+5 V on L0..L3 is now permitted, not measured. The first bench that puts 5 V
+there is still worth one glance at the readings. The `ANALG` path on D0..D3
+(Phase 6's unexplored 12-bit input) is untouched by this ruling.
+
+---
+
 ## D-0033 — Reference clock transfers to `time.monotonic()`, its rate measured by an NTP bracket
 
 **Status:** Accepted · 2026-11-21

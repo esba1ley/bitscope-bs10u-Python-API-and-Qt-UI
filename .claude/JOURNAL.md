@@ -1347,8 +1347,15 @@ The absolute-volts diagram is drawn direct because the records don't say
 whether unit 1's 3.3 V rail had a series resistor. It's flagged on the
 diagram and to the owner.
 
-**Next:** VCD export (design awaiting approval), and how to install PulseView
-for exit criterion 2.
+**The bench owner answered the open points the same day:**
+- The clock and absolute-volts benches were grounded to AGND, and the 3.3 V
+  rail went through 1 kΩ. The diagrams and README are now exact, and the
+  1 kΩ biased unit 1's voltage anchor 0.1 % low, inside its 2 %.
+- The card's 12 V rating settles 5 V on L0..L3, recorded as D-0034.
+- PulseView will be built from source as a separate project, because sigrok's
+  macOS downloads crash here. Phase 9 criterion 2 waits on that.
+
+**Next:** VCD export (design awaiting approval).
 
 ## Corrections log
 

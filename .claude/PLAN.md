@@ -697,8 +697,10 @@ returning a `LogicTrace`; a UART decoder written from the protocol definition
 (D-0028); VCD export; the Uno as an automated fixture, its sketch committed and
 uploaded with `arduino-cli`. Mixed analog-and-logic capture last, after its
 trigger-bit overlap is understood. Every Uno line passes a 1 kΩ series
-resistor; L0..L3 also get a divider until 5 V on them is confirmed, since the
-pin map's `ANALG` (D0..D3 only) suggests those reach analog-capable pins.
+resistor; ~~L0..L3 also get a divider until 5 V on them is confirmed, since the
+pin map's `ANALG` (D0..D3 only) suggests those reach analog-capable pins.~~
+*Ruled 2026-12-19 (D-0034):* the vendor's pinout card rates every logic pin to
+12 V, so no divider; the 1 kΩ stays.
 
 ### Exit criteria
 
@@ -730,9 +732,12 @@ The UART decoder (`bitscope/uart.py`, D-0028) landed 2026-12-19, with the Uno
 as an automated fixture (`bench/arduino/uart_burst`, `--uart-bench`). **Exit
 criterion 1 is met:** known bytes decode exactly from the Uno at 9600,
 19200, 38400, 57600 and 115200 in 8N1, and at 9600 and 115200 in 8E1 and
-8N2. Not done: L0..L3 were never exercised at 5 V, because the fixture uses
-L4 and needs no divider, so whether 5 V on L0..L3 is safe is still open.
-Next: VCD export, then PulseView decoding it (criterion 2).
+8N2. L0..L3 were never exercised at 5 V, because the fixture uses L4.
+~~Whether 5 V on them is safe is still open.~~ Settled by the bench owner
+from the card's 12 V rating (D-0034). Next: VCD export. **Criterion 2
+(PulseView decodes an exported VCD) waits on PulseView:** sigrok's macOS
+downloads crash on the bench host, and the bench owner will build it from
+source as a separate project.
 
 ---
 
