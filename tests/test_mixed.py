@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
 
 from bitscope.capture import (
@@ -264,3 +265,161 @@ def test_an_interrupted_mixed_capture_still_clears_the_warm_up_state():
     with pytest.raises(Exception, match="unscripted"):
         capture_mixed(vm, **SLOW, trigger="A")
     assert vm.last_analog_channels is None
+
+
+# -- Scope.capture_mixed ------------------------------------------------------
+
+
+class _SentError(Exception):
+    """Raised by the spy once it has the low-level arguments."""
+
+
+def _low_level_arguments(monkeypatch, method, **kwargs):
+    """Return the keyword arguments ``Scope.<method>`` hands the capture layer."""
+    import bitscope.scope as scope_module
+    from bitscope.scope import Scope
+    from tests.conftest import vm_from_script
+
+    target = {"capture_mixed": "capture_mixed", "capture": "capture"}[method]
+    seen = {}
+
+    def spy(vm, **sent):
+        seen.update(sent)
+        raise _SentError
+
+    monkeypatch.setattr(scope_module, target, spy)
+    vm, _link = vm_from_script([(b"?", [b"?\rBS001003\r"])])
+    with pytest.raises(_SentError):
+        getattr(Scope(vm=vm), method)(**kwargs)
+    monkeypatch.undo()
+    return seen
+
+
+def _mixed_trace(monkeypatch, script_kwargs=None, **kwargs):
+    """Run Scope.capture_mixed end to end over a fake link."""
+    from bitscope.scope import Scope
+    from tests.conftest import script_mixed_capture, vm_from_script
+
+    sent = _low_level_arguments(monkeypatch, "capture_mixed", **kwargs)
+    script_kwargs = dict(script_kwargs or {})
+    script_kwargs.setdefault("analog_samples", {"A": [0x10], "B": [0x20]})
+    script_kwargs.setdefault("logic_samples", [0x55])
+    if len(sent["channels"]) == 2:
+        script_kwargs.setdefault("captures", 2)
+    vm, link = vm_from_script(script_mixed_capture(**script_kwargs, **sent))
+    trace = Scope(vm=vm).capture_mixed(**kwargs)
+    assert link.exhausted
+    return trace
+
+
+SCOPE_SLOW = dict(duration_s=4000 * 24 / 40e6, samples=4000)
+
+
+def test_mixed_trace_parts_are_the_existing_types(monkeypatch):
+    from bitscope.scope import LogicTrace, MixedTrace, Trace, TraceSet
+
+    trace = _mixed_trace(monkeypatch, trigger="A", **SCOPE_SLOW)
+    assert isinstance(trace, MixedTrace)
+    assert isinstance(trace.analog, TraceSet)
+    assert isinstance(trace.analog["A"], Trace)
+    assert isinstance(trace.logic, LogicTrace)
+    assert trace.cause is TraceStatus.Done
+
+
+def test_samples_counts_logic_samples_like_capture(monkeypatch):
+    """As Scope.capture with two channels: each analog channel gets half."""
+    trace = _mixed_trace(monkeypatch, trigger="L0", **SCOPE_SLOW)
+    assert len(trace.logic) == 4000
+    assert len(trace.analog["A"]) == len(trace.analog["B"]) == 2000
+
+
+@pytest.mark.parametrize("level", [None, 1.0])
+def test_the_window_and_trigger_level_match_capture(monkeypatch, level):
+    request = dict(channels=("A", "B"), volts=(-1.0, 3.0), trigger="B", trigger_level_v=level)
+    mixed = _low_level_arguments(monkeypatch, "capture_mixed", **request, **SCOPE_SLOW)
+    analog = _low_level_arguments(monkeypatch, "capture", **request, **SCOPE_SLOW)
+    for key in ("converter_lo", "converter_hi", "trigger_level"):
+        assert mixed[key] == analog[key], key
+
+
+def test_a_logic_trigger_sends_no_analog_level_dependency(monkeypatch):
+    sent = _low_level_arguments(monkeypatch, "capture_mixed", trigger="L3", **SCOPE_SLOW)
+    assert sent["trigger"] == "L3"
+    assert sent["trigger_idle_s"] is None
+
+
+def test_mixed_volts_use_the_channel_corrections(monkeypatch):
+    from bitscope.scope import Scope
+    from tests.conftest import vm_from_script
+
+    sent = _low_level_arguments(monkeypatch, "capture_mixed", trigger="A", **SCOPE_SLOW)
+    trace = _mixed_trace(monkeypatch, trigger="A", **SCOPE_SLOW)
+    scope = Scope(vm=vm_from_script([(b"?", [b"?\rBS001003\r"])])[0])
+    for name, count in (("A", 0x10), ("B", 0x20)):
+        expected = scope.correction(name).apply(
+            scope.calibration.counts_to_volts(
+                np.array([count]), sent["converter_lo"], sent["converter_hi"], full_scale=255
+            )
+        )[0]
+        assert trace.analog[name].volts[0] == pytest.approx(expected)
+
+
+def test_mixed_axes_share_t0_at_the_trigger(monkeypatch):
+    trace = _mixed_trace(monkeypatch, trigger="L0", trigger_position=0.5, **SCOPE_SLOW)
+    logic = trace.logic
+    rate = logic.sample_rate_hz
+    assert logic.seconds[logic.trigger_index] == 0.0
+    j = np.arange(len(trace.analog["A"]))
+    expected = (j * 2 - 3 - logic.trigger_index) / rate
+    assert np.allclose(trace.analog["A"].seconds, expected, rtol=0, atol=1e-15)
+
+
+def test_an_untriggered_mixed_capture_puts_analog_three_logic_samples_early(monkeypatch):
+    trace = _mixed_trace(monkeypatch, dict(cause=TraceStatus.Auto), trigger="L0", **SCOPE_SLOW)
+    rate = trace.logic.sample_rate_hz
+    assert trace.logic.seconds[0] == 0.0
+    assert trace.analog["A"].seconds[0] == pytest.approx(-3 / rate)
+    assert trace.analog["A"].trigger_index is None
+
+
+def test_a_mixed_shot_analog_axis_follows_the_logic_rate_switch(monkeypatch):
+    trace = _mixed_trace(monkeypatch, trigger="L0", duration_s=4000 * 4 / 40e6, samples=4000)
+    logic = trace.logic
+    pre, post = logic.pre_trigger_sample_rate_hz, logic.sample_rate_hz
+    origin, switch = logic.trigger_index, logic.rate_switch_index
+    for j in (10, len(trace.analog["A"]) - 10):
+        p = j * 2 - 3
+        t = (min(p, switch) - origin) / pre + max(p - switch, 0) / post
+        assert trace.analog["A"].seconds[j] == pytest.approx(t, abs=1e-15)
+    a = trace.analog["A"]
+    assert a.rate_switch_index == math.floor((switch + 3) / 2 + 0.5)
+    _volts, rate = a.uniform_span()
+    assert rate == pytest.approx(a.sample_rate_hz)  # the post-switch side is longer
+
+
+def test_the_logic_part_decodes_uart(monkeypatch):
+    from bitscope import decode_uart, frames_to_bytes
+    from tests.uart_signals import uart_trace
+
+    rate = 40e6 / 24
+    burst, _ = uart_trace(b"Hi!", baud=115200, rate_hz=rate, gap_s=0.0)
+    samples = list(burst.samples[:4000]) + [0x10] * max(0, 4000 - len(burst.samples))
+    trace = _mixed_trace(
+        monkeypatch,
+        dict(logic_samples=samples),
+        trigger="L4",
+        trigger_falling=True,
+        **SCOPE_SLOW,
+    )
+    assert frames_to_bytes(decode_uart(trace.logic, "L4", 115200)) == b"Hi!"
+
+
+def test_scope_capture_mixed_names_a_missing_channel(monkeypatch):
+    from bitscope.scope import Scope
+    from tests.conftest import vm_from_script
+
+    scope = Scope(vm=vm_from_script([(b"?", [b"?\rBS001003\r"])])[0])
+    with pytest.raises(KeyError, match="'C'"):
+        scope.capture_mixed(channels=("C",))
+    with pytest.raises(ValueError):
+        scope.capture_mixed(channels=())

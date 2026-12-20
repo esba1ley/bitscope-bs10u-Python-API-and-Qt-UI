@@ -37,6 +37,7 @@ other reports ``True``. See ``.claude/ARCHITECTURE.md``.
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
@@ -49,7 +50,15 @@ from bitscope.calibrate import (
     calibration_for,
     corrections_for,
 )
-from bitscope.capture import LOGIC_PINS, TraceStatus, _pin_bit, capture, capture_logic
+from bitscope.capture import (
+    LOGIC_PINS,
+    MIXED_ANALOG_LAG_SAMPLES,
+    TraceStatus,
+    _pin_bit,
+    capture,
+    capture_logic,
+    capture_mixed,
+)
 from bitscope.errors import BitScopeError
 from bitscope.generator import Waveform, start_waveform, stop_waveform
 from bitscope.transport import SerialLink, Transport
@@ -114,7 +123,27 @@ def time_axis(
     numpy.ndarray
         Seconds, negative before the trigger.
     """
-    index = np.arange(samples, dtype=float)
+    return _axis_at(
+        np.arange(samples, dtype=float),
+        trigger_index,
+        sample_rate_hz,
+        pre_trigger_sample_rate_hz,
+        rate_switch_index,
+    )
+
+
+def _axis_at(
+    index: np.ndarray,
+    trigger_index: int | None,
+    sample_rate_hz: float,
+    pre_trigger_sample_rate_hz: float | None,
+    rate_switch_index: int | None,
+) -> np.ndarray:
+    """Evaluate :func:`time_axis` at arbitrary, possibly fractional, positions.
+
+    A mixed capture's analog samples sit between logic samples, at positions
+    ``j * channels - 3`` of the logic record; this places them on its axis.
+    """
     origin = trigger_index if trigger_index is not None else 0
     if pre_trigger_sample_rate_hz is None:
         return (index - origin) / sample_rate_hz
@@ -167,6 +196,9 @@ class Trace:
         Rate the pre-trigger samples were acquired at, when it differs from
         :attr:`sample_rate_hz`. ``None`` means the record is uniformly sampled.
         Only shot modes set it; see :meth:`uniform_span`.
+    rate_switch_index : int or None
+        Where the rate changes, when that is not :attr:`trigger_index`. Analog
+        shot modes switch at the edge, so only a mixed shot capture sets it.
     """
 
     channel: str
@@ -180,6 +212,7 @@ class Trace:
     volts_are_absolute: bool = False
     seconds_are_absolute: bool = False
     pre_trigger_sample_rate_hz: float | None = None
+    rate_switch_index: int | None = None
 
     @property
     def uniformly_sampled(self) -> bool:
@@ -206,8 +239,11 @@ class Trace:
         """
         if self.uniformly_sampled or self.trigger_index is None:
             return self.volts, self.sample_rate_hz
+        switch = (
+            self.trigger_index if self.rate_switch_index is None else self.rate_switch_index
+        )
         return _longer_run(
-            self.volts, self.trigger_index, self.pre_trigger_sample_rate_hz, self.sample_rate_hz
+            self.volts, switch, self.pre_trigger_sample_rate_hz, self.sample_rate_hz
         )
 
     def __len__(self) -> int:
@@ -385,6 +421,31 @@ class LogicTrace:
     def __len__(self) -> int:
         """Return the number of samples."""
         return len(self.samples)
+
+
+@dataclass(frozen=True)
+class MixedTrace:
+    """Analog channels and the eight logic inputs, captured together.
+
+    Each part is the type its own capture returns, so the meters, spectrum,
+    :func:`~bitscope.uart.decode_uart` and :func:`~bitscope.vcd.write_vcd`
+    work on it unchanged. The parts share one time axis: zero at the trigger,
+    or at the logic record's first sample if there was none. Their sample
+    counts and rates differ.
+
+    Parameters
+    ----------
+    analog : TraceSet
+        The analog channels, in volts.
+    logic : LogicTrace
+        L0 to L7.
+    cause : TraceStatus
+        Why the trace stopped.
+    """
+
+    analog: TraceSet
+    logic: LogicTrace
+    cause: TraceStatus
 
 
 class Scope:
@@ -677,48 +738,9 @@ class Scope:
             If no channel is named, if one is named twice, or if the trigger
             channel exists but is not among those captured.
         """
-        cal = self._calibration
-        low_v, high_v = self.widest_window_v if volts is None else volts
-        # volts= is in *input* volts and ConverterLo/Hi are in *converter*
-        # volts, and the channels map between them differently. Take the union
-        # over the captured channels so none of them clips; selecting for one
-        # would quietly clip the other. See D-0022.
-        names = [name.upper() for name in channels]
-        # These per-channel lookups run before anything reaches capture(), so
-        # they, not capture()'s own checks, are what a bad channel name meets
-        # first. Going through correction() makes that a named error rather
-        # than a bare KeyError from a dict; the empty case has to be caught
-        # here too, since min() over no channels says nothing useful.
-        if not names:
-            raise ValueError(f"at least one channel must be captured; got {list(channels)!r}")
-        lows = [self.correction(name).unapply(low_v) for name in names]
-        highs = [self.correction(name).unapply(high_v) for name in names]
-        converter_lo, converter_hi = cal.settings_for(min(lows), max(highs))
-        bottom, top = cal.window(converter_lo, converter_hi)
-
+        converter_lo, converter_hi, bottom, top = self._window(channels, volts)
         trigger_channel = (trigger or channels[0]).upper()
-        if trigger_level_v is None:
-            # bottom/top are the *achieved* converter-volts window -- pinned
-            # at the clamp if the request wasn't reachable, per settings_for's
-            # documented pinning behaviour -- not the requested low_v/high_v.
-            # Mapping it through the trigger channel's own correction keeps
-            # the default inside the achieved window, so it can never clamp
-            # at the register floor/ceiling below; the requested window can,
-            # on a pinning request. See JOURNAL C-26.
-            trigger_level_v = sum(self.correction(trigger_channel).apply([bottom, top])) / 2
-        # The comparator takes a fraction of the converter's *full* range --
-        # the same affine map ConverterLo/ConverterHi pass through -- not a
-        # fraction of the selected window. Normalising against the window made
-        # the trigger fire at the wrong voltage and, near the window's edges,
-        # never fire at all: the capture fell back to its timeout in silence.
-        # See JOURNAL C-26. TriggerLevel is U0.16, so the result must be in
-        # [0, 1); a level the converter cannot reach clamps rather than wraps.
-        # The comparator taps the signal after the channel's front end, so a
-        # level named in input volts travels back through that channel's
-        # correction before becoming a register value. The trigger names one
-        # channel, so there is nothing ambiguous here. See D-0022.
-        level = cal.volts_to_register(self.correction(trigger_channel).unapply(trigger_level_v))
-        level = min(max(level, 0.0), 1.0)
+        level = self._trigger_register_level(trigger_channel, trigger_level_v, bottom, top)
 
         captured = capture(
             self._vm,
@@ -735,45 +757,218 @@ class Scope:
             awg_running=self._generator_running,
         )
 
-        seconds_absolute = self.seconds_are_absolute
-
         traces = {}
         for name in captured.channels:
             raw = captured[name]
-            counts = np.asarray(raw.samples, dtype=np.int64)
-            # full_scale must come from the capture: the fast modes return one
-            # byte per sample, so it is 255 rather than 65535 (JOURNAL C-27).
-            correction = self.correction(name)
-            # The shared converter gives converter volts; the channel's own
-            # front end turns those into input volts. See D-0022.
-            values = np.asarray(
-                correction.apply(
-                    cal.counts_to_volts(
-                        counts, converter_lo, converter_hi, full_scale=raw.full_scale
-                    )
-                ),
-                dtype=float,
-            )
             seconds = time_axis(
-                len(counts),
+                len(raw.samples),
                 raw.trigger_index,
                 raw.sample_rate_sa_per_s,
                 raw.pre_trigger_sample_rate_sa_per_s,
             )
-            traces[name] = Trace(
-                channel=name,
-                volts=values,
-                seconds=seconds,
-                counts=counts,
-                sample_rate_hz=raw.sample_rate_sa_per_s,
-                pre_trigger_sample_rate_hz=raw.pre_trigger_sample_rate_sa_per_s,
-                trigger_index=raw.trigger_index,
-                cause=raw.cause,
-                window_v=tuple(correction.apply([bottom, top])),
-                volts_are_absolute=cal.is_absolute and correction.is_absolute,
-                seconds_are_absolute=seconds_absolute,
-            )
+            traces[name] = self._trace(name, raw, seconds, converter_lo, converter_hi)
         return TraceSet(traces=traces, cause=captured.cause)
+
+    def _window(
+        self, channels: Sequence[str], volts: tuple[float, float] | None
+    ) -> tuple[float, float, float, float]:
+        """Return ``(converter_lo, converter_hi, bottom, top)`` for a capture.
+
+        ``bottom``/``top`` are the achieved window in converter volts.
+        """
+        cal = self._calibration
+        low_v, high_v = self.widest_window_v if volts is None else volts
+        # volts= is in *input* volts and ConverterLo/Hi are in *converter*
+        # volts, and the channels map between them differently. Take the union
+        # over the captured channels so none of them clips; selecting for one
+        # would quietly clip the other. See D-0022.
+        names = [name.upper() for name in channels]
+        # These per-channel lookups run before anything reaches the capture
+        # layer, so they, not its own checks, are what a bad channel name
+        # meets first. Going through correction() makes that a named error
+        # rather than a bare KeyError from a dict; the empty case has to be
+        # caught here too, since min() over no channels says nothing useful.
+        if not names:
+            raise ValueError(f"at least one channel must be captured; got {list(channels)!r}")
+        lows = [self.correction(name).unapply(low_v) for name in names]
+        highs = [self.correction(name).unapply(high_v) for name in names]
+        converter_lo, converter_hi = cal.settings_for(min(lows), max(highs))
+        bottom, top = cal.window(converter_lo, converter_hi)
+        return converter_lo, converter_hi, bottom, top
+
+    def _trigger_register_level(
+        self, channel: str, level_v: float | None, bottom: float, top: float
+    ) -> float:
+        """Return ``TriggerLevel`` for a threshold in input volts on ``channel``."""
+        cal = self._calibration
+        if level_v is None:
+            # bottom/top are the *achieved* converter-volts window -- pinned
+            # at the clamp if the request wasn't reachable, per settings_for's
+            # documented pinning behaviour -- not the requested low_v/high_v.
+            # Mapping it through the trigger channel's own correction keeps
+            # the default inside the achieved window, so it can never clamp
+            # at the register floor/ceiling below; the requested window can,
+            # on a pinning request. See JOURNAL C-26.
+            level_v = sum(self.correction(channel).apply([bottom, top])) / 2
+        # The comparator takes a fraction of the converter's *full* range --
+        # the same affine map ConverterLo/ConverterHi pass through -- not a
+        # fraction of the selected window. Normalising against the window made
+        # the trigger fire at the wrong voltage and, near the window's edges,
+        # never fire at all: the capture fell back to its timeout in silence.
+        # See JOURNAL C-26. TriggerLevel is U0.16, so the result must be in
+        # [0, 1); a level the converter cannot reach clamps rather than wraps.
+        # The comparator taps the signal after the channel's front end, so a
+        # level named in input volts travels back through that channel's
+        # correction before becoming a register value. The trigger names one
+        # channel, so there is nothing ambiguous here. See D-0022.
+        level = cal.volts_to_register(self.correction(channel).unapply(level_v))
+        return min(max(level, 0.0), 1.0)
+
+    def _trace(
+        self, name: str, raw, seconds: np.ndarray, converter_lo: float, converter_hi: float
+    ) -> Trace:
+        """Convert one channel's raw capture to a :class:`Trace`."""
+        cal = self._calibration
+        counts = np.asarray(raw.samples, dtype=np.int64)
+        # full_scale must come from the capture: the fast modes return one
+        # byte per sample, so it is 255 rather than 65535 (JOURNAL C-27).
+        correction = self.correction(name)
+        # The shared converter gives converter volts; the channel's own
+        # front end turns those into input volts. See D-0022.
+        values = np.asarray(
+            correction.apply(
+                cal.counts_to_volts(
+                    counts, converter_lo, converter_hi, full_scale=raw.full_scale
+                )
+            ),
+            dtype=float,
+        )
+        bottom, top = cal.window(converter_lo, converter_hi)
+        return Trace(
+            channel=name,
+            volts=values,
+            seconds=seconds,
+            counts=counts,
+            sample_rate_hz=raw.sample_rate_sa_per_s,
+            pre_trigger_sample_rate_hz=raw.pre_trigger_sample_rate_sa_per_s,
+            trigger_index=raw.trigger_index,
+            cause=raw.cause,
+            window_v=tuple(correction.apply([bottom, top])),
+            volts_are_absolute=cal.is_absolute and correction.is_absolute,
+            seconds_are_absolute=self.seconds_are_absolute,
+        )
+
+    def capture_mixed(
+        self,
+        channels: Sequence[str] = ("A", "B"),
+        duration_s: float = 1e-3,
+        samples: int = 1000,
+        volts: tuple[float, float] | None = None,
+        trigger: str | Mapping[str, int] | None = None,
+        trigger_level_v: float | None = None,
+        trigger_falling: bool = False,
+        trigger_position: float = 0.25,
+        trigger_idle_s: float | None = None,
+        timeout_s: float | None = 0.1,
+    ) -> MixedTrace:
+        """Capture analog channels and the eight logic inputs on one time axis.
+
+        Parameters
+        ----------
+        channels : sequence of str
+            Analog channels: ``("A",)``, ``("B",)`` or ``("A", "B")``.
+        duration_s : float
+            Capture window in seconds.
+        samples : int
+            Logic samples, at most 6144. As with :meth:`capture`, two analog
+            channels share them: each gets ``samples / len(channels)``.
+        volts : tuple of float, optional
+            Analog input window as ``(low, high)``; the widest by default.
+        trigger : str or mapping or None
+            ``"A"`` or ``"B"``: an analog edge through ``trigger_level_v``.
+            ``"L3"`` or ``{"L0": 1, "L2": 0}``: a logic edge or pattern on L0
+            to L5, as :meth:`capture_logic` --- L6 and L7 cannot trigger a mixed
+            capture. ``None`` free-runs: unlike :meth:`capture`, whose default
+            triggers on the first channel, there is no obvious default here.
+        trigger_level_v : float, optional
+            Analog threshold in volts; the middle of the window by default.
+        trigger_falling : bool
+            Trigger on a falling edge.
+        trigger_position : float
+            Fraction of the window before the trigger.
+        trigger_idle_s : float, optional
+            Logic triggers only: how long the pattern must have been absent.
+        timeout_s : float, optional
+            Capture anyway after this long. Required when free-running.
+
+        Returns
+        -------
+        MixedTrace
+            The analog traces and the logic trace, on one time axis.
+
+        Raises
+        ------
+        KeyError
+            If an analog channel does not exist on this device, or a logic pin
+            is not L0 to L7.
+        ValueError
+            For a trigger on L6 or L7, an analog trigger with
+            ``trigger_idle_s``, a trigger channel not captured, or free-running
+            with no timeout.
+        """
+        converter_lo, converter_hi, bottom, top = self._window(channels, volts)
+        level = 0.5
+        if isinstance(trigger, str) and trigger.upper() in ("A", "B"):
+            level = self._trigger_register_level(trigger.upper(), trigger_level_v, bottom, top)
+        raw = capture_mixed(
+            self._vm,
+            channels=channels,
+            period_s=duration_s,
+            nsamples=samples,
+            trigger=trigger,
+            trigger_level=level,
+            trigger_falling=trigger_falling,
+            trigger_position=trigger_position,
+            trigger_idle_s=trigger_idle_s,
+            timeout_s=timeout_s,
+            converter_lo=converter_lo,
+            converter_hi=converter_hi,
+            awg_running=self._generator_running,
+        )
+        raw_logic = raw.logic
+        data = np.asarray(raw_logic.samples, dtype=np.uint8)
+        axis = (
+            raw_logic.trigger_index,
+            raw_logic.sample_rate_sa_per_s,
+            raw_logic.pre_trigger_sample_rate_sa_per_s,
+            raw_logic.rate_switch_index,
+        )
+        logic = LogicTrace(
+            samples=data,
+            seconds=time_axis(len(data), *axis),
+            sample_rate_hz=raw_logic.sample_rate_sa_per_s,
+            trigger_index=raw_logic.trigger_index,
+            cause=raw_logic.cause,
+            pre_trigger_sample_rate_hz=raw_logic.pre_trigger_sample_rate_sa_per_s,
+            rate_switch_index=raw_logic.rate_switch_index,
+            seconds_are_absolute=self.seconds_are_absolute,
+            completed_monotonic_s=raw_logic.completed_monotonic_s,
+        )
+        n_analog = len(raw.analog)
+        traces = {}
+        for name in raw.analog.channels:
+            channel = raw.analog[name]
+            # Analog sample j shows what logic sample j * n - 3 shows
+            # (MIXED_ANALOG_LAG_SAMPLES): evaluate the logic axis there.
+            positions = np.arange(len(channel.samples)) * n_analog - MIXED_ANALOG_LAG_SAMPLES
+            seconds = _axis_at(positions.astype(float), *axis)
+            trace = self._trace(name, channel, seconds, converter_lo, converter_hi)
+            traces[name] = dataclasses.replace(
+                trace, rate_switch_index=channel.rate_switch_index
+            )
+        return MixedTrace(
+            analog=TraceSet(traces=traces, cause=raw.cause), logic=logic, cause=raw.cause
+        )
 
     # -- generator ---------------------------------------------------------
 

@@ -83,6 +83,7 @@ from bitscope.registers import REGISTERS, Register, register
 from bitscope.scope import (
     AmbiguousDeviceError,
     LogicTrace,
+    MixedTrace,
     NoDeviceError,
     Scope,
     Trace,
@@ -129,6 +130,7 @@ __all__ = [
     "KitchenSinkB",
     "Link",
     "LogicTrace",
+    "MixedTrace",
     "NoDeviceError",
     "PersistenceAccumulator",
     "Provenance",
