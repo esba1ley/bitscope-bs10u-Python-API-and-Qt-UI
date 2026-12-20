@@ -153,6 +153,11 @@ class CaptureMode:
         from the programmed value. ``None`` means the whole record is sampled
         uniformly, which is true of every mode except the shot modes. See
         :meth:`CapturePlan.pre_trigger_sample_period_s`.
+    slot_samples : int or None
+        Ring size, in samples, of each of this mode's buffer slots, when it is
+        not the whole buffer. Mixed modes keep analog and logic in separate
+        6144-sample rings (measured 2026-12-20); ``None`` means the whole
+        buffer, ``capture_buffer_bytes / sample_width``.
     """
 
     trace_mode: TraceMode
@@ -164,12 +169,17 @@ class CaptureMode:
     logic_channels: bool
     buffer_mode: BufferMode
     pre_trigger_clock_ticks: int | None = None
+    slot_samples: int | None = None
 
 
-#: Capture modes in preference order. Analog and pure logic entries are
-#: listed, each with its tick range as measured on unit 1 (logic: ARCHITECTURE,
-#: "Logic capture, measured"). Mixed analog-and-logic modes are not measured
-#: and are omitted rather than carried untested.
+#: Samples in each ring of a mixed capture: the analog slot (one channel, or
+#: two chopped at half each) and the logic slot (ARCHITECTURE, "Mixed
+#: capture, measured").
+MIXED_SLOT_SAMPLES = 6144
+
+#: Capture modes in preference order, each with its tick range as measured on
+#: unit 1 (logic: ARCHITECTURE, "Logic capture, measured"; mixed: "Mixed
+#: capture, measured").
 CAPTURE_MODES: tuple[CaptureMode, ...] = (
     CaptureMode(TraceMode.Macro, 40, 16384, 1, 1, 2, False, BufferMode.Macro),
     CaptureMode(TraceMode.MacroChop, 40, 16384, 1, 2, 2, False, BufferMode.MacroChop),
@@ -198,6 +208,77 @@ CAPTURE_MODES: tuple[CaptureMode, ...] = (
         False,
         BufferMode.Chop,
         pre_trigger_clock_ticks=8,
+    ),
+    # Mixed modes: analog and logic in one capture. The logic record runs at
+    # the device rate, each analog channel at that over the channel count.
+    # ClockScale measured exact at 2, 10 and 100 in Mixed and MixedChop.
+    CaptureMode(
+        TraceMode.Mixed,
+        15,
+        40,
+        16383,
+        1,
+        1,
+        True,
+        BufferMode.Dual,
+        slot_samples=MIXED_SLOT_SAMPLES,
+    ),
+    CaptureMode(
+        TraceMode.MixedChop,
+        15,
+        40,
+        16383,
+        2,
+        1,
+        True,
+        BufferMode.ChopDual,
+        slot_samples=MIXED_SLOT_SAMPLES,
+    ),
+    CaptureMode(
+        TraceMode.MixedFast,
+        8,
+        14,
+        1,
+        1,
+        1,
+        True,
+        BufferMode.Dual,
+        slot_samples=MIXED_SLOT_SAMPLES,
+    ),
+    CaptureMode(
+        TraceMode.MixedFastChop,
+        8,
+        40,
+        1,
+        2,
+        1,
+        True,
+        BufferMode.ChopDual,
+        slot_samples=MIXED_SLOT_SAMPLES,
+    ),
+    CaptureMode(
+        TraceMode.MixedShot,
+        2,
+        5,
+        1,
+        1,
+        1,
+        True,
+        BufferMode.Dual,
+        pre_trigger_clock_ticks=8,
+        slot_samples=MIXED_SLOT_SAMPLES,
+    ),
+    CaptureMode(
+        TraceMode.MixedShotChop,
+        4,
+        5,
+        1,
+        2,
+        1,
+        True,
+        BufferMode.ChopDual,
+        pre_trigger_clock_ticks=8,
+        slot_samples=MIXED_SLOT_SAMPLES,
     ),
     # No ClockScale in any logic mode (vendor PreScale 1), so Logic's slowest
     # rate is 40 MHz / 16384. One tick below a mode's floor the device
@@ -461,8 +542,9 @@ def plan_capture(
     edge_triggered : bool
         False for level triggering, which needs no pre-trigger filter.
     logic : bool
-        Capture the eight logic inputs. Only with ``analog_channels=0``: no
-        mixed analog-and-logic mode is offered yet.
+        Capture the eight logic inputs, alone (``analog_channels=0``) or
+        with 1 or 2 analog channels in a mixed mode. ``nsamples`` then counts
+        logic samples; each analog channel gets ``nsamples / analog_channels``.
     trigger_idle_s : float, optional
         Logic only: how long the trigger pattern must have been absent before
         it counts (``TriggerIntro``). Rounded up to whole sample pairs, at
@@ -478,15 +560,6 @@ def plan_capture(
     ConfigurationError
         If no mode can satisfy the request.
     """
-    if logic and analog_channels:
-        # The device documents Mixed trace modes; none is measured here, so
-        # none is in CAPTURE_MODES. Say so, rather than blame the timebase.
-        raise ConfigurationError(
-            f"mixed analog-and-logic capture ({analog_channels} analog channel(s) "
-            "with logic) is not supported yet: the device has mixed trace modes, "
-            "but none has been measured on this hardware. Capture logic with "
-            "analog_channels=0, or analog without logic"
-        )
     if not logic and not analog_channels:
         raise ConfigurationError(
             "nothing to capture: analog_channels=0 and logic=False. Ask for 1 or 2 "
@@ -523,7 +596,7 @@ def plan_capture(
         actual = round(period_s / clock_period / ticks / clock_scale)
         if analog_channels == 2:
             actual -= actual % 2
-        buffer_width = buffer_bytes // mode.sample_width
+        buffer_width = mode.slot_samples or buffer_bytes // mode.sample_width
         if actual > buffer_width or actual <= 0:
             continue
 

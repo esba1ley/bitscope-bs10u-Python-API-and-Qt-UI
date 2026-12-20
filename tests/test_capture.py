@@ -126,7 +126,14 @@ def test_shot_modes_declare_a_different_pre_trigger_clock():
     # LogicShot's pre-trigger region runs at primary_clock / 4 (2026-12-18).
     logic_shot = [m for m in CAPTURE_MODES if m.trace_mode is TraceMode.LogicShot]
     assert [m.pre_trigger_clock_ticks for m in logic_shot] == [4]
-    rest = [m for m in CAPTURE_MODES if m not in shot + logic_shot]
+    # Mixed shot modes: primary_clock / 8, as AnalogShot (2026-12-20).
+    mixed_shot = [
+        m
+        for m in CAPTURE_MODES
+        if m.trace_mode in (TraceMode.MixedShot, TraceMode.MixedShotChop)
+    ]
+    assert [m.pre_trigger_clock_ticks for m in mixed_shot] == [8, 8]
+    rest = [m for m in CAPTURE_MODES if m not in shot + logic_shot + mixed_shot]
     assert all(m.pre_trigger_clock_ticks is None for m in rest)
 
 
@@ -169,12 +176,87 @@ def test_hair_trigger_shortens_the_edge_filter():
     assert hair.trigger_outro < normal.trigger_outro
 
 
-def test_no_mixed_analog_and_logic_mode_is_offered():
-    """Mixed modes are unmeasured; carrying untested modes would mislead.
+#: Mixed modes and their measured tick bounds (ARCHITECTURE, "Mixed capture,
+#: measured"): (analog channels, ticks, expected mode).
+MIXED_BOUNDS = [
+    (1, 15, TraceMode.Mixed),
+    (1, 40, TraceMode.Mixed),
+    (1, 8, TraceMode.MixedFast),
+    (1, 14, TraceMode.MixedFast),
+    (1, 2, TraceMode.MixedShot),
+    (1, 5, TraceMode.MixedShot),
+    (2, 15, TraceMode.MixedChop),
+    (2, 40, TraceMode.MixedChop),
+    (2, 8, TraceMode.MixedFastChop),
+    (2, 14, TraceMode.MixedFastChop),
+    (2, 4, TraceMode.MixedShotChop),
+    (2, 5, TraceMode.MixedShotChop),
+]
 
-    Pure logic modes were admitted on 2026-12-18, once measured.
-    """
-    assert not [m for m in CAPTURE_MODES if m.logic_channels and m.analog_channels]
+
+@pytest.mark.parametrize(("analog", "ticks", "mode"), MIXED_BOUNDS)
+def test_mixed_modes_are_planned_at_their_measured_tick_bounds(analog, ticks, mode):
+    n = 2000
+    plan = plan_capture(
+        MODEL, period_s=n * ticks / 40e6, nsamples=n, analog_channels=analog, logic=True
+    )
+    assert (plan.mode.trace_mode, plan.clock_ticks, plan.clock_scale) == (mode, ticks, 1)
+
+
+def test_mixed_shot_chop_is_not_planned_below_four_ticks():
+    """Measured down to 4 ticks; MixedShot alone goes to 2."""
+    with pytest.raises(ConfigurationError):
+        plan_capture(
+            MODEL, period_s=2000 * 3 / 40e6, nsamples=2000, analog_channels=2, logic=True
+        )
+
+
+def test_slow_mixed_plans_use_the_prescaler():
+    plan = plan_capture(MODEL, period_s=0.1, nsamples=1000, analog_channels=2, logic=True)
+    assert plan.mode.trace_mode == TraceMode.MixedChop
+    assert plan.clock_scale > 1
+    assert plan.clock_ticks * plan.clock_scale * 1000 == pytest.approx(0.1 * 40e6, rel=0.01)
+
+
+@pytest.mark.parametrize("analog", [1, 2])
+def test_a_mixed_plan_fits_its_6144_sample_slot(analog):
+    """Each slot is a 6144-sample ring, not the 12288-byte buffer."""
+    plan = plan_capture(
+        MODEL, period_s=6144 * 40 / 40e6, nsamples=6144, analog_channels=analog, logic=True
+    )
+    assert plan.nsamples == 6144
+    with pytest.raises(ConfigurationError):
+        plan_capture(
+            MODEL, period_s=6200 * 40 / 40e6, nsamples=6200, analog_channels=analog, logic=True
+        )
+
+
+def test_mixed_shot_modes_sample_their_pre_trigger_region_at_eight_ticks():
+    for analog in (1, 2):
+        plan = plan_capture(
+            MODEL, period_s=2000 * 4 / 40e6, nsamples=2000, analog_channels=analog, logic=True
+        )
+        assert plan.mode.pre_trigger_clock_ticks == 8
+
+
+def test_a_mixed_plan_places_its_edge_by_the_logic_rule():
+    """Measured for both trigger kinds: the edge is trigger_outro before TraceIntro."""
+    plan = plan_capture(
+        MODEL,
+        period_s=4000 / 1e6,
+        nsamples=4000,
+        analog_channels=2,
+        logic=True,
+        trigger_position=0.5,
+    )
+    assert plan.trigger_sample == plan.trace_intro - plan.trigger_outro
+    assert plan.trigger_sample == 2000
+    assert plan.rate_switch_sample == plan.trace_intro
+
+
+def test_mixed_plans_have_even_sample_counts():
+    plan = plan_capture(MODEL, period_s=1001e-6, nsamples=1001, analog_channels=2, logic=True)
+    assert plan.nsamples % 2 == 0
 
 
 def test_an_impossible_request_is_refused_rather_than_approximated():
@@ -439,16 +521,6 @@ def test_logic_just_over_eighty_megasamples_is_refused():
         plan_capture(
             MODEL, period_s=LOGIC_N / 80.1e6, nsamples=LOGIC_N, analog_channels=0, logic=True
         )
-
-
-def test_a_mixed_request_names_mixed_capture_as_the_reason():
-    """The device has Mixed trace modes; the driver has measured none of them.
-
-    The generic "no capture mode fits ..." blamed the timebase instead.
-    """
-    with pytest.raises(ConfigurationError, match="mixed analog-and-logic") as refused:
-        plan_capture(MODEL, period_s=1e-3, nsamples=1000, analog_channels=1, logic=True)
-    assert "no capture mode fits" not in str(refused.value)
 
 
 def test_no_analog_channels_without_logic_names_the_empty_request():
