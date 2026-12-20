@@ -110,6 +110,8 @@ python3 spike/plot_logic_figures.py --serial <serial> --uno <port>
                                        # re-shoot logic_*.png and uart_decode.png
                                        # (logic + UART benches wired; docs/bench.rst)
 make -C docs/wiring && make -C docs/wiring check   # redraw / verify wiring diagrams
+SIGROK_CLI=~/sr_macosx/bin/sigrok-cli pytest -q tests/test_vcd.py   # also run the sigrok-cli
+                                       # VCD cross-check (skipped without it)
 
 # Calibrate and record in the units file (every mode; see docs/calibration.rst):
 python3 spike/calibrate_absolute.py channel --zero --channel A --serial <serial> \

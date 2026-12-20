@@ -1377,6 +1377,29 @@ downloads crash on the bench host, and the bench owner will build PulseView
 from source as a separate project. Until then the sigrok command lines in
 `docs/using.rst` are labelled untried.
 
+## 2026-12-19 — sigrok reads the VCD files
+
+The bench owner built `sigrok-cli` and PulseView from source, at
+`~/sr_macosx/bin`, because sigrok's macOS downloads crash here.
+
+**`sigrok-cli` decodes exported captures.**
+- A synthetic burst at the Uno's +2.1% baud decoded to all 79 bytes. It's
+  now a test that runs when `SIGROK_CLI` is set.
+- A real Uno burst decoded to its 64 bytes, plus the sketch's `DONE\r\n`,
+  exactly as `decode_uart` sees it. The file is kept as evidence.
+- **The docs' untried command was wrong.** sigrok prefixes the VCD scope to
+  channel names, so the channel is `bitscope.uno_tx`, not `uno_tx`. The first
+  run warned and decoded on a default channel by luck.
+
+**The BitScope had to be power-cycled first.** It was found streaming `0xFF`
+unprompted and ignoring the driver's reset, with no process holding its
+port. A probe from sigrok's first run is the likely cause, but it is
+unconfirmed. The docs advise importing files rather than scanning for
+devices while a BitScope is attached.
+
+**Open:** the PulseView half of criterion 2, a manual check by the bench
+owner with an exported file.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.

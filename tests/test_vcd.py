@@ -172,3 +172,49 @@ def test_a_one_sample_trace():
     vcd = read_vcd(_vcd(_trace(n=1, trigger_index=None)))
     assert vcd.times == [0]
     assert vcd.level("L0", 0) in (0, 1)
+
+
+def _sigrok_cli():
+    import os
+    import shutil
+
+    return os.environ.get("SIGROK_CLI") or shutil.which("sigrok-cli")
+
+
+@pytest.mark.skipif(
+    not _sigrok_cli(), reason="sigrok-cli not found; set SIGROK_CLI to its path"
+)
+def test_sigrok_cli_decodes_an_exported_burst(tmp_path):
+    """Decode with sigrok's own VCD importer and UART decoder, as a separate program (D-0028).
+
+    First verified 2026-12-19 with sigrok-cli 0.8.0-git. sigrok names each channel
+    after the VCD scope: "uno_tx" becomes "bitscope.uno_tx".
+    """
+    import subprocess
+
+    from bitscope.vcd import write_vcd
+
+    payload = b"Hello, sigrok! " + bytes(range(0x20, 0x60))
+    trace, _ = uart_trace(payload, baud=115200, rate_hz=1.152e6, baud_error=0.021, gap_s=0.0)
+    path = tmp_path / "burst.vcd"
+    write_vcd(trace, path, pins=["L4"], names={"L4": "uno_tx"}, date=DATE)
+    result = subprocess.run(
+        [
+            _sigrok_cli(),
+            "-I",
+            "vcd",
+            "-i",
+            str(path),
+            "-P",
+            "uart:rx=bitscope.uno_tx:baudrate=115200",
+            "-A",
+            "uart=rx-data",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    tokens = [
+        line.split()[-1] for line in result.stdout.splitlines() if line.startswith("uart-")
+    ]
+    assert bytes(int(t, 16) for t in tokens) == payload

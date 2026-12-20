@@ -306,15 +306,29 @@ the first sample; the trigger's time, the sample rates and how the capture
 ended are in the header comment. Rate changes in fast captures need no
 special handling, because VCD stores times rather than sample numbers.
 
-To open it, *not yet tried on this project's bench*:
+sigrok names each channel after the file's scope, so ``uno_tx`` arrives as
+**``bitscope.uno_tx``**. ``sigrok-cli`` decodes UART from an exported file,
+checked on 2026-12-19 with sigrok-cli 0.8.0-git against a real Uno burst; the
+bytes match :func:`~bitscope.uart.decode_uart`'s::
 
-- PulseView: **File → Import → Value Change Dump**.
-- ``sigrok-cli``, decoding UART as a cross-check of :func:`~bitscope.uart.decode_uart`::
+   sigrok-cli -I vcd -i burst.vcd -P uart:rx=bitscope.uno_tx:baudrate=115200 -A uart=rx-data
 
-     sigrok-cli -I vcd -i burst.vcd -P uart:rx=uno_tx:baudrate=115200 -A uart=rx-data
+sigrok may suggest downsampling, because the file's time unit is finer than
+the signal changes. That is harmless: the decode is exact without it.
 
-  The decoder and option names are sigrok's; check them against your
-  version.
+PulseView, *not yet tried on this project's bench*: import the file as
+**Value Change Dump**, add the **UART** decoder, set **RX** to
+``bitscope.uno_tx`` and the baud rate, and read the decoded bytes on the
+decoder's row.
+
+.. note::
+
+   After PulseView and ``sigrok-cli`` first ran with a BitScope attached,
+   the unit was found sending ``0xFF`` continuously, deaf to the driver's
+   reset, and needed a USB power cycle (2026-12-19). The cause was not
+   confirmed. A device scan probing serial ports would explain it. Open
+   files with *import* rather than scanning for hardware while a BitScope
+   is plugged in.
 
 Going lower
 -----------

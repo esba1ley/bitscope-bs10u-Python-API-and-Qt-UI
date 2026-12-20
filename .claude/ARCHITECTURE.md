@@ -1051,8 +1051,19 @@ LogicShot's two-rate axis needs no special case.
 - **Verified** by an independent reader in the tests, every sample of every
   pin round-tripping on uniform, LogicShot and untriggered traces. On the
   bench, an Uno burst exported, read back and decoded gives the bytes sent.
-- **Not yet verified:** that PulseView and `sigrok-cli` open the files. That
-  waits on PulseView being built here (PLAN Phase 9, criterion 2).
+- **`sigrok-cli` verified** (0.8.0-git, built from source by the bench owner):
+  - a real Uno burst exported to VCD decodes to the bytes sent;
+  - a synthetic burst at +2.1% baud is covered by a test that runs when
+    `SIGROK_CLI` points at the binary;
+  - evidence: `bench/evidence/vcd_uno_burst_115200_8N1_2026-12-19.vcd`.
+- **sigrok's naming:** sigrok names channels `<scope>.<name>`, so
+  `bitscope.uno_tx`. It also suggests downsampling, since the half-interval
+  unit is finer than the changes; that's harmless.
+- **PulseView** is still untried here.
+- **Incident, cause unconfirmed:** after sigrok's tools first ran with the
+  BitScope attached, the unit streamed `0xFF` continuously, ignored the
+  driver's `!` reset, and recovered only on a USB power cycle. A serial-port
+  device scan writing bytes the VM read as commands would explain it.
 
 ### Capture mode appears to affect measured amplitude --- it does not
 
