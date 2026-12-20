@@ -734,7 +734,9 @@ criterion 1 is met:** known bytes decode exactly from the Uno at 9600,
 19200, 38400, 57600 and 115200 in 8N1, and at 9600 and 115200 in 8E1 and
 8N2. L0..L3 were never exercised at 5 V, because the fixture uses L4.
 ~~Whether 5 V on them is safe is still open.~~ Settled by the bench owner
-from the card's 12 V rating (D-0034). Next: VCD export. **Criterion 2
+from the card's 12 V rating (D-0034). VCD export (`bitscope/vcd.py`) landed
+2026-12-19: a real Uno burst exported, read back by an independent reader
+and decoded gives the bytes sent. **Criterion 2
 (PulseView decodes an exported VCD) waits on PulseView:** sigrok's macOS
 downloads crash on the bench host, and the bench owner will build it from
 source as a separate project.

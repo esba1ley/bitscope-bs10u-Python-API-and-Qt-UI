@@ -22,6 +22,8 @@ and is deliberately not importable from the driver.
    scope.LogicTrace
    uart.decode_uart
    uart.UartFrame
+   vcd.write_vcd
+   vcd.to_vcd
 
    vm.VirtualMachine
    vm.encode_writes
@@ -63,6 +65,7 @@ and is deliberately not importable from the driver.
    vm
    capture
    uart
+   vcd
    generator
    calibrate
    transport

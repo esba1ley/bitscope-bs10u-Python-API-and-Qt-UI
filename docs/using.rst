@@ -283,6 +283,39 @@ losing at least 50 ms), automatic baud detection, idle-low lines, 9 data
 bits, mark and space parity. Other protocols go through VCD export to
 PulseView rather than a native decoder (D-0028).
 
+Exporting to VCD
+----------------
+
+Any protocol beyond UART is decoded by sigrok's tools, PulseView and
+``sigrok-cli``, run as separate programs on an exported file. That keeps
+their GPL code out of this package (D-0028):
+
+.. code-block:: python
+
+   from bitscope import write_vcd
+
+   write_vcd(trace, "burst.vcd", names={"L4": "uno_tx"})   # all eight pins
+   write_vcd(trace, "spi.vcd", pins=["L0", "L1", "L2"],
+             names={"L0": "sck", "L1": "mosi", "L2": "cs"})
+
+The file is a standard Value Change Dump. Times are integers in a unit
+chosen as the largest standard one no larger than half the shortest sample
+period: 10 ns at 40 MSa/s, 100 ns at 1 MSa/s. Every sample is kept to within
+half a unit, and two samples never share a timestamp. Times start at 0 at
+the first sample; the trigger's time, the sample rates and how the capture
+ended are in the header comment. Rate changes in fast captures need no
+special handling, because VCD stores times rather than sample numbers.
+
+To open it, *not yet tried on this project's bench*:
+
+- PulseView: **File → Import → Value Change Dump**.
+- ``sigrok-cli``, decoding UART as a cross-check of :func:`~bitscope.uart.decode_uart`::
+
+     sigrok-cli -I vcd -i burst.vcd -P uart:rx=uno_tx:baudrate=115200 -A uart=rx-data
+
+  The decoder and option names are sigrok's; check them against your
+  version.
+
 Going lower
 -----------
 

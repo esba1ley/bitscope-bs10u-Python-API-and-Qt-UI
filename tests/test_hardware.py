@@ -1309,3 +1309,29 @@ def test_the_full_byte_range_crosses_the_wire(scope, uart_burst):
         _trace, frames = _uno_burst(scope, uart_burst, 115200, "8N1", first=first, count=64)
         received += frames_to_bytes(frames)
     assert received == bytes(range(256))
+
+
+def test_an_exported_uno_burst_decodes_after_reading_back(scope, uart_burst):
+    """A real capture survives VCD: read back, rebuilt and decoded, it gives the bytes sent."""
+    import numpy as np
+
+    from bitscope.scope import LogicTrace
+    from bitscope.uart import decode_uart, frames_to_bytes
+    from bitscope.vcd import to_vcd
+    from tests.vcd_reader import read_vcd
+
+    trace, _frames = _uno_burst(scope, uart_burst, 115200, "8N1", first=0x20, count=64)
+    vcd = read_vcd(to_vcd(trace, names={"L4": "uno_tx"}))
+    ticks = np.round((trace.seconds - trace.seconds[0]) / vcd.unit_s).astype(int)
+    line = np.array([vcd.level("uno_tx", int(t)) for t in ticks], dtype=np.uint8)
+    rebuilt = LogicTrace(
+        samples=line << 4,
+        seconds=trace.seconds,
+        sample_rate_hz=trace.sample_rate_hz,
+        trigger_index=trace.trigger_index,
+        cause=trace.cause,
+        pre_trigger_sample_rate_hz=trace.pre_trigger_sample_rate_hz,
+        rate_switch_index=trace.rate_switch_index,
+    )
+    frames = decode_uart(rebuilt, "L4", 115200)[:64]
+    assert frames_to_bytes(frames) == bytes(range(0x20, 0x60))

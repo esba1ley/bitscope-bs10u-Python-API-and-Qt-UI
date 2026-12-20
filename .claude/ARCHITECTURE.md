@@ -1036,6 +1036,24 @@ about the fixture:
 - The Uno's own replies on D1 at 115200 land in the record after a burst,
   since the UART and the USB bridge share the pin.
 
+### VCD export (2026-12-19)
+
+`bitscope/vcd.py` writes a `LogicTrace` as IEEE 1364 VCD for PulseView and
+`sigrok-cli`, which run as separate programs (D-0028). VCD stores times, so
+LogicShot's two-rate axis needs no special case.
+- **The unit** is the largest legal VCD unit no larger than half the shortest
+  sample interval. A whole interval is not enough: unit 1's clock makes 1
+  MSa/s samples 0.99993 µs apart, and on a 1 µs unit two of them round onto
+  one timestamp within about 7000 samples.
+- Only changes are written, plus a final timestamp so the record's length
+  survives. Times start at 0, and the trigger's time is in the header
+  comment.
+- **Verified** by an independent reader in the tests, every sample of every
+  pin round-tripping on uniform, LogicShot and untriggered traces. On the
+  bench, an Uno burst exported, read back and decoded gives the bytes sent.
+- **Not yet verified:** that PulseView and `sigrok-cli` open the files. That
+  waits on PulseView being built here (PLAN Phase 9, criterion 2).
+
 ### Capture mode appears to affect measured amplitude --- it does not
 
 **Superseded 2026-09-21.** This section previously reported a 2.3 dB amplitude

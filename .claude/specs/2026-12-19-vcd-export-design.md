@@ -1,5 +1,8 @@
 # VCD export --- design
 
+> **Implemented 2026-12-19.** ARCHITECTURE, "VCD export", now carries what
+> was built; kept until Phase 9 closes.
+
 Issue 2, Phase 9. Decided by D-0028: decode UART natively, and reach every
 other protocol through VCD, read by PulseView and `sigrok-cli` as separate
 programs. Approved by the bench owner 2026-12-19.

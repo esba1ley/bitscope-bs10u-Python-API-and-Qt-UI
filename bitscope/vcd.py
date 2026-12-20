@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
     from bitscope.scope import LogicTrace
 
-#: Legal VCD time units, largest first: (multiplier, unit, seconds).
+#: Legal VCD time units as (multiplier, unit, seconds), largest first.
 UNITS: tuple[tuple[int, str, float], ...] = tuple(
     (multiplier, unit, multiplier * scale)
     for unit, scale in (
@@ -186,7 +186,9 @@ def write_vcd(
     names: Mapping[str, str] | None = None,
     date: str | None = None,
 ) -> None:
-    """Write a logic trace as a VCD file; see :func:`to_vcd`.
+    """Write a logic trace as a VCD file.
+
+    The contents are exactly :func:`~bitscope.vcd.to_vcd`'s.
 
     Parameters
     ----------
@@ -195,7 +197,7 @@ def write_vcd(
     file : str or os.PathLike or file-like
         A path to write, or an open text stream.
     pins, names, date
-        As for :func:`to_vcd`.
+        As for :func:`~bitscope.vcd.to_vcd`.
     """
     text = to_vcd(trace, pins=pins, names=names, date=date)
     if isinstance(file, str | os.PathLike):

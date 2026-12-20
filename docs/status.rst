@@ -66,7 +66,9 @@ is in ``.claude/PLAN.md``.
        capture now works against the instrument, with pattern triggers and
        two kinds of hold-off, and serial (UART) lines decode to bytes with
        timestamps --- proven against an Arduino sending known bytes at 9600
-       to 115200 baud (see :doc:`using`). Export for PulseView comes next.
+       to 115200 baud --- and captures export as VCD files for PulseView and
+       sigrok-cli (see :doc:`using`). Opening those in PulseView is what
+       remains.
    * - 10
      - GPI/GPO and pin-map investigation
      - **Planned.** Find what drives the GPI and GPO pins, and which internal

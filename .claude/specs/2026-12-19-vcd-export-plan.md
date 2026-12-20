@@ -1,5 +1,8 @@
 # VCD export --- implementation plan
 
+> **Implemented 2026-12-19.** ARCHITECTURE, "VCD export", now carries what
+> was built; kept until Phase 9 closes.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Export a `LogicTrace` as VCD that every sample's level can be recovered from, for PulseView and `sigrok-cli`.
