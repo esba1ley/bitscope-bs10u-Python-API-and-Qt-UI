@@ -20,6 +20,7 @@ and is deliberately not importable from the driver.
    scope.Trace
    scope.TraceSet
    scope.LogicTrace
+   scope.MixedTrace
    uart.decode_uart
    uart.UartFrame
    vcd.write_vcd
@@ -42,6 +43,7 @@ and is deliberately not importable from the driver.
    units.write_unit_constants
    capture.capture
    capture.capture_logic
+   capture.capture_mixed
    capture.plan_capture
    calibrate.ConverterCalibration
    calibrate.calibration_for

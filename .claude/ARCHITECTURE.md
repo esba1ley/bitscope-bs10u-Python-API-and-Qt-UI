@@ -1106,6 +1106,22 @@ configurations]:
 - A dual analog `capture()` straight after MixedChop, without its warm-up,
   was correct 20 of 20. It was planned as MacroChop, and the driver resets
   the flag anyway.
+- **The warm-up must not wait for the trigger** (C-47). Armed with the
+  caller's trigger, it caught an Uno's single burst, and the capture that
+  counted timed out. The warm-up now free-runs on a short timeout in the
+  same mode and timebase; the 20-entry bench test still sees no swap.
+
+**Logic bits 6 and 7 under an analog trigger are the comparators**
+[Certain, 12 captures, `docs/_static/mixed_capture.png` found it]:
+- With a CHB trigger, "L6" (tied high) toggled with the UART on CHB and
+  "L7" (open) with the square on CHA. Both comparators show, though only
+  CHB's was enabled.
+- With a logic trigger or free-running, bits 6 and 7 read the pins.
+- `Scope.capture_mixed` therefore marks L6 and L7 unavailable after an
+  analog trigger: `LogicTrace.pin` refuses them, and VCD export leaves them
+  out.
+- The earlier wiring check missed it: it free-ran with the UART idle, and
+  L6 and the idle comparator both read high.
 
 ### VCD export (2026-12-19)
 

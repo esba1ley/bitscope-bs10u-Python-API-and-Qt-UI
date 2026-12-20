@@ -457,8 +457,14 @@ def script_mixed_capture(
     script: list[tuple[bytes, list[bytes]]] = []
     if revision is not None:
         script.append((b"?", [b"?\r" + revision.encode("ascii") + b"\r"]))
+    from bitscope.capture import _mixed_warm_up_registers
+
     for k in range(captures):
-        configure = encode_writes(registers) + b">UD"
+        # Of two exchanges, the first is the driver's free-running warm-up.
+        staged = (
+            _mixed_warm_up_registers(model, plan, registers) if k < captures - 1 else registers
+        )
+        configure = encode_writes(staged) + b">UD"
         reported = plan.nsamples if address is None else address
         status = f"{int(cause):x}\r{timestamp:x}\r{reported:x}\r".encode("ascii")
         script.append((configure, [configure, status]))

@@ -231,6 +231,27 @@ def test_two_channel_entry_discards_a_warm_up_capture():
     assert set(result.logic.samples) == {0x55}
 
 
+def test_the_warm_up_free_runs_so_it_cannot_consume_the_trigger():
+    """A warm-up armed with the caller's trigger consumed a one-shot event.
+
+    Found on the bench: it caught the Uno's one burst, and the capture that
+    counted then timed out waiting. The warm-up only has to settle the
+    channel phase, which any capture in the mode does, so it compares nothing
+    and ends on a short timeout.
+    """
+    from bitscope.capture import _mixed_warm_up_registers
+
+    plan, registers, _kind = _setup(trigger="L4", trigger_falling=True)
+    warm = _mixed_warm_up_registers(MODEL, plan, registers)
+    assert warm["TriggerMask"] == 0xFF
+    assert warm["KitchenSinkA"] == 0
+    for same in ("TraceMode", "BufferMode", "ClockTicks", "ClockScale", "AnalogEnable"):
+        assert warm[same] == registers[same], same
+    tail_s = plan.nsamples * plan.clock_ticks * plan.clock_scale / CLOCK_HZ
+    assert warm["Timeout"] * 256 / CLOCK_HZ <= tail_s + 0.01
+    assert list(warm) == list(registers)  # staged in the same order
+
+
 def test_consecutive_two_channel_mixed_captures_skip_the_warm_up():
     from bitscope.capture import MIXED_TWO_CHANNEL_STATE, capture_mixed
     from tests.conftest import script_mixed_capture, vm_from_script
@@ -423,3 +444,39 @@ def test_scope_capture_mixed_names_a_missing_channel(monkeypatch):
         scope.capture_mixed(channels=("C",))
     with pytest.raises(ValueError):
         scope.capture_mixed(channels=())
+
+
+# -- L6 and L7 under an analog trigger -----------------------------------------
+
+
+def test_an_analog_trigger_makes_l6_and_l7_unavailable(monkeypatch):
+    """With an analog trigger, logic bits 6 and 7 are the comparators, not pins.
+
+    Measured 2026-12-20: L6, tied high, toggled with CHB's UART line, and L7
+    with CHA's square.
+    """
+    trace = _mixed_trace(monkeypatch, trigger="B", **SCOPE_SLOW)
+    assert trace.logic.unavailable_pins == ("L6", "L7")
+    with pytest.raises(ValueError, match="comparator"):
+        trace.logic.pin("L6")
+    with pytest.raises(ValueError, match="comparator"):
+        trace.logic.pin("l7")
+    assert trace.logic.pin("L5") is not None
+
+
+@pytest.mark.parametrize("trigger", ["L0", None])
+def test_logic_triggers_and_free_run_keep_l6_and_l7(monkeypatch, trigger):
+    trace = _mixed_trace(monkeypatch, trigger=trigger, **SCOPE_SLOW)
+    assert trace.logic.unavailable_pins == ()
+    trace.logic.pin("L6")
+
+
+def test_vcd_leaves_out_pins_that_were_not_captured(monkeypatch):
+    from bitscope.vcd import to_vcd
+    from tests.vcd_reader import read_vcd
+
+    trace = _mixed_trace(monkeypatch, trigger="A", **SCOPE_SLOW)
+    vcd = read_vcd(to_vcd(trace.logic, date="fixed"))
+    assert vcd.names == ["L0", "L1", "L2", "L3", "L4", "L5"]
+    with pytest.raises(ValueError, match="comparator"):
+        to_vcd(trace.logic, pins=["L6"], date="fixed")

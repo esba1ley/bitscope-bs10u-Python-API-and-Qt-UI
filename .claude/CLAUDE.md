@@ -83,6 +83,9 @@ pytest -q -m hardware --logic-bench          # ... with the Phase 9 logic wiring
                                              #     AWG->1k->L0, +3.3V->1k->L1 and L6
 pytest -q -m hardware --uart-bench=<uno>     # ... with the Uno UART fixture:
                                              #     uart_burst sketch, D1->1k->L4
+pytest -q -m hardware --logic-bench --uart-bench=<uno> --mixed-bench
+                                             # ... mixed capture: all of the above,
+                                             #     GEN on CHA, Uno TX->1k->CHB too
 
 # The hardware tier reads unit 1's calibration only with the units file selected
 # (relative path: run from the repo root). It checks the converter, clock and
@@ -107,8 +110,8 @@ make -C docs/uml check                 # verify the Graphviz PlantUML will use
 
 python3 spike/shoot_gui_figures.py     # re-shoot docs/_static/gui_*.png (needs hardware)
 python3 spike/plot_logic_figures.py --serial <serial> --uno <port>
-                                       # re-shoot logic_*.png and uart_decode.png
-                                       # (logic + UART benches wired; docs/bench.rst)
+                                       # re-shoot logic_*.png, uart_decode.png and
+                                       # mixed_capture.png (mixed bench; docs/bench.rst)
 make -C docs/wiring && make -C docs/wiring check   # redraw / verify wiring diagrams
 SIGROK_CLI=~/sr_macosx/bin/sigrok-cli pytest -q tests/test_vcd.py   # also run the sigrok-cli
                                        # VCD cross-check (skipped without it)

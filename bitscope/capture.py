@@ -172,9 +172,9 @@ class CaptureMode:
     slot_samples: int | None = None
 
 
-#: Samples in each ring of a mixed capture: the analog slot (one channel, or
-#: two chopped at half each) and the logic slot (ARCHITECTURE, "Mixed
-#: capture, measured").
+#: Samples in each ring of a mixed capture, the analog slot (one channel, or
+#: two chopped at half each) and the logic slot alike. See ARCHITECTURE,
+#: "Mixed capture, measured".
 MIXED_SLOT_SAMPLES = 6144
 
 #: Capture modes in preference order, each with its tick range as measured on
@@ -1561,6 +1561,28 @@ def _mixed_setup(
     return plan, registers, kind
 
 
+def _mixed_warm_up_registers(
+    model: DeviceModel, plan: CapturePlan, registers: dict[str, float]
+) -> dict[str, float]:
+    """Return the registers for the discarded capture that settles the channel phase.
+
+    The same mode and timebase as the capture that counts, but comparing
+    nothing and ending on a short timeout. Armed with the caller's trigger,
+    the warm-up caught a one-shot event --- an Uno's single burst --- and left
+    the capture that counted waiting for one that never came (2026-12-20).
+    Any capture in the mode settles the phase.
+    """
+    warm = dict(registers)
+    warm.update(
+        SpockOption=0,
+        TriggerLogic=0x00,
+        TriggerMask=0xFF,
+        KitchenSinkA=0,
+        Timeout=_timeout_ticks(model, plan, 0.001),
+    )
+    return warm
+
+
 @dataclass(frozen=True)
 class MixedCapture:
     """The raw result of one mixed capture.
@@ -1645,9 +1667,11 @@ def capture_mixed(
     often comes back with CHA and CHB swapped, and every later one was right
     (66 of 66, 2026-12-20): C-13's quirk, more often. This function discards
     one capture on entering two-channel mixed mode, as :func:`capture` does
-    on entering dual-channel analog. Afterwards ``vm.last_analog_channels``
-    holds :data:`MIXED_TWO_CHANNEL_STATE`, so the next dual analog capture
-    takes its own warm-up.
+    on entering dual-channel analog --- but free-running, on a short timeout,
+    so it can neither wait for the trigger nor consume a one-shot event.
+    Afterwards ``vm.last_analog_channels`` holds
+    :data:`MIXED_TWO_CHANNEL_STATE`, so the next dual analog capture takes
+    its own warm-up.
 
     **Alignment.** The analog record lags the logic record by
     :data:`MIXED_ANALOG_LAG_SAMPLES` logic samples. The analog captures'
@@ -1676,7 +1700,8 @@ def capture_mixed(
     # not leave a state that lets the next capture skip its warm-up.
     vm.last_analog_channels = None
     if entering:
-        _mixed_once(vm, model, plan, registers, kind, requested)
+        warm = _mixed_warm_up_registers(model, plan, registers)
+        _mixed_once(vm, model, plan, warm, "none", requested)
     result = _mixed_once(vm, model, plan, registers, kind, requested)
     vm.last_analog_channels = MIXED_TWO_CHANNEL_STATE if len(requested) == 2 else None
     return result

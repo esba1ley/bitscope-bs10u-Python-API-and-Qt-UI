@@ -1404,9 +1404,78 @@ then `DONE`. Its `--help` shows it auto-scans for devices unless given `-D`,
 which makes that scan the likely cause of the `0xFF` episode. The docs now
 say to start it with `-D` while a BitScope is attached.
 
+## 2026-12-20 — Mixed analog-and-logic capture
+
+The last of Phase 9's work. The bench owner asked for both analog channels
+and all eight logic inputs together, triggered on either. The bench owner
+ruled up front: if L6 and L7 cannot trigger in mixed mode, refuse them; if
+the bench blocks something, ship what works and record the limit.
+
+**Measured first** (`spike/probe_mixed.py`, `spike/mixed_checks/`), on a
+bench that is the loopback, logic and UART benches plus the Uno's TX on CHB:
+- the 6144-sample rings, and the logic byte on `DumpChan` ≥ 128;
+- every mode's rates;
+- the analog record's constant 3-logic-sample lag, timed on the Uno's fast
+  edges because the generator's are too slow to tell a delay from an
+  offset;
+- the C-13-style swap on entry.
+
+**Three things went differently than designed:**
+- **Edge placement follows the mode, not the trigger kind.** The design had
+  it the other way. Both kinds land at `TraceIntro − trigger_outro`, so the
+  planner needed no trigger-kind field at all.
+- **The logic trigger needs SpockOption's comparator trigger type.** With
+  "sampled analog" (what pure logic mode uses) a pattern never fires.
+  Level triggers (`TriggerIntro` 0) never fire at all. Found by mapping each
+  bit as an edge trigger.
+- **The end address's parity looked like it predicted the swap.** It did in
+  one run, then reversed in the next. What held across both was "first
+  capture after another mode", so the fix is C-13's warm-up.
+
+**Two findings came from the bench tests and the figure, not the probe:**
+- A warm-up armed with the caller's trigger consumed the Uno's one burst
+  (C-47).
+- With an analog trigger, logic bits 6 and 7 carry the comparators, not
+  L6/L7. The mixed figure showed "L6", which is tied high, toggling with
+  the UART line. Shipped as a limit: those pins are marked unavailable and
+  refused by name.
+
+Hardware tier: 102 passed, 2 skipped with every bench wired.
+
+**Open:**
+- Whether `capture()`'s own dual-channel warm-up has C-47's flaw. It arms
+  with the caller's trigger too [Likely]. Not changed here: it is outside
+  this work, and the change wants its own bench check.
+- Whether end-address parity has anything to do with C-13. Probably not,
+  given the reversal; untested for pure analog chop.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-47 · A warm-up capture that consumed the event it was warming up for
+
+**What happened.** `capture_mixed` discards one capture on entering
+two-channel mode, so the channels settle into their places (C-13's fix,
+copied). It armed that warm-up with the caller's own trigger. With a one-shot
+source, an Uno sending one burst, the warm-up triggered on the burst. The
+capture that counted then waited for a second burst that never came, and
+timed out with an idle line.
+
+**How it surfaced.** Every two-channel hardware test triggered on L4 failed,
+and every one-channel test passed. The difference was the warm-up. The
+protocol tests could not see it: they script both exchanges, and a script has
+no events to consume.
+
+**The fix.** The warm-up free-runs on a short timeout in the same mode and
+timebase. Settling the phase needs only a capture in the mode, not a
+triggered one. A protocol test pins the warm-up's registers; the 20-entry
+bench test still sees no swap.
+
+**The reusable part.** A step added to fix device state was given the
+caller's settings because they were to hand, not because it needed them.
+Give such a step the least it needs. `capture()`'s own warm-up does the
+same, and is open.
 
 ### C-46 · Timed-out shot captures were labelled with a rate they never had
 

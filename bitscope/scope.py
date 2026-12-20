@@ -362,6 +362,10 @@ class LogicTrace:
         Whether the time axis is traceable to a reference.
     completed_monotonic_s : float or None
         Host ``time.monotonic()`` when the device reported the trace complete.
+    unavailable_pins : tuple of str
+        Inputs whose bits do not hold that pin's level. A mixed capture with an
+        analog trigger records the analog comparators in bits 6 and 7, so L6
+        and L7 are listed (measured 2026-12-20); :meth:`pin` refuses them.
     """
 
     samples: np.ndarray
@@ -373,6 +377,7 @@ class LogicTrace:
     rate_switch_index: int | None = None
     seconds_are_absolute: bool = False
     completed_monotonic_s: float | None = None
+    unavailable_pins: tuple[str, ...] = ()
 
     #: The input names, in bit order.
     pins: ClassVar[tuple[str, ...]] = LOGIC_PINS
@@ -384,8 +389,17 @@ class LogicTrace:
         ------
         KeyError
             If ``name`` is not ``L0`` to ``L7`` (case-insensitive).
+        ValueError
+            If that input was not captured; see :attr:`unavailable_pins`.
         """
-        return (self.samples >> _pin_bit(name)) & 1
+        bit = _pin_bit(name)
+        if LOGIC_PINS[bit] in self.unavailable_pins:
+            raise ValueError(
+                f"{LOGIC_PINS[bit]} was not captured: with an analog trigger, a mixed "
+                "capture records the analog comparator outputs in place of L6 and L7. "
+                "Trigger on a logic pin, or free-run, to capture them"
+            )
+        return (self.samples >> bit) & 1
 
     @property
     def triggered(self) -> bool:
@@ -915,10 +929,19 @@ class Scope:
             For a trigger on L6 or L7, an analog trigger with
             ``trigger_idle_s``, a trigger channel not captured, or free-running
             with no timeout.
+
+        Notes
+        -----
+        **With an analog trigger, L6 and L7 are not captured.** The device
+        records the analog comparators' outputs in their bits instead, so
+        :attr:`LogicTrace.unavailable_pins` lists them and
+        :meth:`LogicTrace.pin` refuses them. A logic trigger, or free-running,
+        captures all eight.
         """
         converter_lo, converter_hi, bottom, top = self._window(channels, volts)
         level = 0.5
-        if isinstance(trigger, str) and trigger.upper() in ("A", "B"):
+        analog_trigger = isinstance(trigger, str) and trigger.upper() in ("A", "B")
+        if analog_trigger:
             level = self._trigger_register_level(trigger.upper(), trigger_level_v, bottom, top)
         raw = capture_mixed(
             self._vm,
@@ -953,6 +976,8 @@ class Scope:
             rate_switch_index=raw_logic.rate_switch_index,
             seconds_are_absolute=self.seconds_are_absolute,
             completed_monotonic_s=raw_logic.completed_monotonic_s,
+            # An analog trigger turns bits 6 and 7 into the comparators.
+            unavailable_pins=("L6", "L7") if analog_trigger else (),
         )
         n_analog = len(raw.analog)
         traces = {}

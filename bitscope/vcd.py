@@ -103,7 +103,9 @@ def to_vcd(
     trace : bitscope.scope.LogicTrace
         The capture to export.
     pins : sequence of str, optional
-        Which inputs to export, in order; all eight by default.
+        Which inputs to export, in order; every captured input by default
+        (all eight, unless :attr:`~bitscope.scope.LogicTrace.unavailable_pins`
+        lists some).
     names : mapping, optional
         Signal names for pins, e.g. ``{"L4": "uno_tx"}``; others keep their pin
         names. Names must be non-empty, without spaces, and unique.
@@ -122,10 +124,18 @@ def to_vcd(
     KeyError
         If a pin is not ``L0`` to ``L7``.
     ValueError
-        If a pin is exported twice, or a name is invalid or repeated.
+        If a pin is exported twice or was not captured, or a name is invalid or
+        repeated.
     """
     from bitscope import __version__
 
+    if pins is None:
+        # A pin the capture did not record is left out rather than exported
+        # as whatever its bit held.
+        pins = [p for p in LOGIC_PINS if p not in trace.unavailable_pins]
+    else:
+        for pin in pins:
+            trace.pin(pin)  # raises for a pin that was not captured
     signals = _signals(pins, names)
     multiplier, unit, unit_s = timescale_for(trace)
     seconds = np.asarray(trace.seconds, dtype=float)

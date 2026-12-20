@@ -721,7 +721,8 @@ Raised: whether a timed-out *analog* shot capture also stays at its
 pre-trigger rate --- it does, and the driver mislabelled such captures; fixed
 the same day (JOURNAL C-46) --- and whether `stop_waveform` should park the
 output at 0 V (DECISIONS, open questions). The three logic modes are in the
-planner, within their measured limits; mixed modes are not.
+planner, within their measured limits; ~~mixed modes are not~~ (mixed modes
+followed 2026-12-20, below).
 `Scope.capture_logic` landed 2026-12-19, with pin-pattern triggers, an idle
 qualifier in the device and a host-side hold-off across repeated captures
 (`capture_logic_repeatedly`); its bench checks found the edge lands *before*
@@ -743,6 +744,20 @@ file, decodes 0x20..0x5F then `DONE` (the bench owner, 2026-12-19). ~~Criterion 
 (PulseView decodes an exported VCD) waits on PulseView: sigrok's macOS
 downloads crash on the bench host, and the bench owner will build it from
 source as a separate project.~~ *Superseded the same day:* built and checked.
+
+**Mixed capture landed 2026-12-20**: `Scope.capture_mixed`, with all six mixed
+modes measured first (ARCHITECTURE, "Mixed capture, measured"). Both trigger
+kinds work: analog on CHA or CHB, and logic on L0..L5. A logic pattern fires
+only with the comparator trigger type. Limits shipped and recorded, as the
+bench owner ruled (ship what works):
+- L6 and L7 cannot trigger a mixed capture;
+- with an analog trigger they are not captured at all, because their bits
+  carry the comparators;
+- the analog record lags the logic by 3 samples, which the driver corrects
+  to ±1.
+
+The bench found a warm-up capture consuming the trigger (JOURNAL C-47), and
+the fix went in test-first. Hardware tests run with `--mixed-bench`.
 
 ---
 

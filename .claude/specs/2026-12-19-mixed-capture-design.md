@@ -1,5 +1,8 @@
 # Mixed analog-and-logic capture --- design
 
+> **Implemented 2026-12-20.** ARCHITECTURE, "Mixed capture, measured", carries
+> what was built and where it differed from this; kept until Phase 9 closes.
+
 Issue 2, Phase 9. The last piece of Phase 9's work: PLAN puts it "last, after
 its trigger-bit overlap is understood".
 

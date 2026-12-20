@@ -283,6 +283,66 @@ losing at least 50 ms), automatic baud detection, idle-low lines, 9 data
 bits, mark and space parity. Other protocols go through VCD export to
 PulseView rather than a native decoder (D-0028).
 
+Capturing analog and logic together
+-----------------------------------
+
+:meth:`~bitscope.scope.Scope.capture_mixed` captures one or both analog
+channels and all eight logic inputs at once, on one time axis:
+
+.. code-block:: python
+
+   mixed = scope.capture_mixed(
+       channels=("A", "B"),
+       duration_s=2.25e-3,
+       samples=6000,              # logic samples; CHA and CHB get 3000 each
+       trigger="B", trigger_falling=True, trigger_level_v=2.5,
+   )
+   mixed.analog["A"].volts        # a Trace, as Scope.capture returns
+   mixed.logic.pin("L4")          # a LogicTrace, as Scope.capture_logic returns
+   decode_uart(mixed.logic, "L4", 115200)
+
+Each part is the type its own capture returns, so the meters, spectra, the
+UART decoder and VCD export work on it unchanged. The figure shows one: a
+generator square on CHA and L0, and an Uno's UART line on both CHB and L4,
+triggered on CHB.
+
+.. figure:: _static/mixed_capture.png
+   :alt: CHA, CHB and three logic lanes against one time axis, triggered on
+         CHB's falling edge; below, a zoom where CHB's samples and L4 fall
+         together at t = 0.
+   :width: 100%
+
+**Triggers.**
+
+- ``"A"`` or ``"B"`` triggers on an analog edge through ``trigger_level_v``.
+- A pin or pattern triggers on logic, exactly as for
+  :meth:`~bitscope.scope.Scope.capture_logic`,
+  but only on **L0 to L5**: in mixed modes the L6 and L7 trigger bits are the
+  analog comparators.
+- ``trigger=None`` free-runs. Unlike
+  :meth:`~bitscope.scope.Scope.capture`, there is no default trigger
+  channel.
+
+**With an analog trigger, L6 and L7 are not captured.** The device records
+the comparators' outputs in their bits instead. ``mixed.logic.pin("L6")``
+then raises an error saying so, and VCD export leaves them out. A logic
+trigger, or free-running, captures all eight.
+
+**Rates and size.**
+
+- The logic inputs are sampled at the device rate, up to 20 MSa/s.
+- Each analog channel gets that rate divided by the number of analog
+  channels.
+- A capture holds at most 6144 logic samples, and the same number of
+  analog samples shared between the channels.
+- The fast "shot" modes sample before the trigger at 5 MSa/s, as the analog
+  ones do.
+
+**Alignment.** The device delivers the analog record three logic samples
+behind the logic record. The driver corrects for it, so the same edge seen
+on an analog channel and a logic input lands at the same time, to within
+about one sample.
+
 Exporting to VCD
 ----------------
 

@@ -1,5 +1,8 @@
 # Mixed capture --- implementation plan
 
+> **Implemented 2026-12-20.** ARCHITECTURE, "Mixed capture, measured", carries
+> what was built and where it differed from this; kept until Phase 9 closes.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `Scope.capture_mixed` captures both analog channels and L0..L7 on one time axis, triggered on CHA, CHB, or a logic pin or pattern.

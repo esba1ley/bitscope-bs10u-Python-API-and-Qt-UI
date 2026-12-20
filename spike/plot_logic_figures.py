@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Shoot the logic-capture and UART figures for the docs from the instrument.
+"""Shoot the logic-capture, UART and mixed-capture figures for the docs.
 
 Photographs of a running instrument, like ``plot_analysis.py``: nothing tests
-them, so re-run this whenever what they show changes. Needs the logic bench and
-the UART bench wired together (``docs/bench.rst``): the generator through
-1 kohm to D0, +3.3 V through 1 kohm to D1 and D6, and an Uno running
-``bench/arduino/uart_burst`` with its TX through 1 kohm to D4.
+them, so re-run this whenever what they show changes. Needs the mixed bench
+(``docs/bench.rst``), which is the logic and UART benches plus two wires: the
+generator directly to CHA and through 1 kohm to D0, +3.3 V through 1 kohm to
+D1 and D6, and an Uno running ``bench/arduino/uart_burst`` with its TX through
+separate 1 kohm resistors to D4 and CHB.
 
 Every mark on a figure --- the trigger edge, the rate switch, frame starts ---
 comes from the trace's or the frames' own fields. The one exception is the
@@ -265,8 +266,90 @@ def figure_uart(scope, uno, out, baud=115200):
     plt.close(fig)
 
 
+def figure_mixed(scope, uno, out, baud=115200):
+    """Show CHA, CHB and logic on one axis, triggered on CHB, and one edge zoomed."""
+    plan = scope.generate(5_000.0, Waveform.SQUARE, 0.0, 3.3, min_samples=8)
+    try:
+        uno.send(baud, "8N1", 0x20, 64, delay_ms=150)
+        trace = scope.capture_mixed(
+            channels=("A", "B"),
+            duration_s=6000 * 15 / 40e6,
+            samples=6000,
+            trigger="B",
+            trigger_falling=True,
+            trigger_level_v=2.5,
+            trigger_position=0.1,
+            timeout_s=0.25,
+        )
+        uno.wait_done()
+    finally:
+        scope.stop_generator()
+
+    fig = plt.figure(figsize=(10, 7.4), layout="constrained")
+    grid = fig.add_gridspec(4, 1, height_ratios=[1, 1, 1.6, 1.4])
+    cha = fig.add_subplot(grid[0])
+    chb = fig.add_subplot(grid[1], sharex=cha)
+    lanes = fig.add_subplot(grid[2], sharex=cha)
+    zoom = fig.add_subplot(grid[3])
+    for ax, name, label in (
+        (cha, "A", f"CHA: generator, {plan.actual_frequency_hz / 1e3:.0f} kHz square"),
+        (chb, "B", "CHB: Uno TX, 115200 baud"),
+    ):
+        analog = trace.analog[name]
+        ax.plot(analog.seconds * 1e6, analog.volts, color=TRACE, lw=1.1)
+        ax.set_ylabel("V")
+        ax.set_title(label, loc="left", fontsize=9.5)
+        ax.axvline(0, color=MARK, lw=1.1)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        ax.tick_params(labelbottom=False)
+    # An analog trigger records the comparators in place of L6 and L7.
+    _lanes(lanes, trace.logic, ["L0", "L1", "L4"])
+    lanes.axvline(0, color=MARK, lw=1.1)
+    lanes.set_xlabel("time from trigger (µs), one axis for all three")
+    lanes.set_title(
+        "Logic: L0 is the generator through 1 kΩ, L4 the Uno's TX, L1 tied high "
+        "(an analog trigger leaves L6 and L7 uncaptured)",
+        loc="left",
+        fontsize=9.5,
+    )
+
+    # Zoom on the trigger edge: CHB's samples and L4's on the shared axis.
+    analog, logic = trace.analog["B"], trace.logic
+    window_us = 12
+    a = np.abs(analog.seconds * 1e6) <= window_us
+    lg = np.abs(logic.seconds * 1e6) <= window_us
+    zoom.plot(analog.seconds[a] * 1e6, analog.volts[a], "o-", color=TRACE, ms=3.5, lw=1)
+    zoom.step(
+        logic.seconds[lg] * 1e6,
+        5.0 * logic.pin("L4")[lg],
+        where="post",
+        color=INK2,
+        lw=1.2,
+        ls="--",
+    )
+    zoom.axvline(0, color=MARK, lw=1.1)
+    zoom.text(0, 5.4, " trigger: CHB falling through 2.5 V", color=MARK, fontsize=8.5)
+    zoom.set_ylim(-0.6, 6.0)
+    zoom.set_ylabel("V")
+    zoom.set_xlabel(
+        "time from trigger (µs): dots are CHB samples; dashed is L4 (scaled to 5 V)"
+    )
+    zoom.set_title(
+        f"The start bit seen by both: CHB at {analog.sample_rate_hz / 1e6:.2f} MSa/s, "
+        f"L4 at {logic.sample_rate_hz / 1e6:.2f} MSa/s, aligned by the driver",
+        loc="left",
+        fontsize=9.5,
+    )
+    for side in ("top", "right"):
+        zoom.spines[side].set_visible(False)
+    zoom.grid(axis="x", color=GRID, lw=0.6)
+    fig.savefig(out, dpi=130)
+    plt.close(fig)
+
+
 def main(argv=None):
-    """Shoot all three figures into docs/_static."""
+    """Shoot all four figures into docs/_static."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     add_port_arguments(ap)
     ap.add_argument("--uno", required=True, help="the UART fixture Uno's port")
@@ -279,10 +362,11 @@ def main(argv=None):
         figure_timing(scope, args.outdir / "logic_timing.png")
         figure_idle(scope, args.outdir / "logic_idle.png")
         figure_uart(scope, uno, args.outdir / "uart_decode.png")
+        figure_mixed(scope, uno, args.outdir / "mixed_capture.png")
     finally:
         uno.close()
         scope.close()
-    for name in ("logic_timing", "logic_idle", "uart_decode"):
+    for name in ("logic_timing", "logic_idle", "uart_decode", "mixed_capture"):
         print(args.outdir / f"{name}.png")
     return 0
 
