@@ -1,5 +1,8 @@
 # Logic and UART figures, and wiring diagrams for every hardware test --- design
 
+> **Implemented 2026-12-19.** `docs/bench.rst`, `docs/wiring/benches.py` and
+> `spike/plot_logic_figures.py` now carry what this describes.
+
 Issue 2, Phase 9. Requested by the bench owner 2026-12-19.
 
 ## Intent

@@ -1,5 +1,8 @@
 # Logic and UART figures, and wiring diagrams --- implementation plan
 
+> **Implemented 2026-12-19.** `docs/bench.rst`, `docs/wiring/benches.py` and
+> `spike/plot_logic_figures.py` now carry what this describes.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Published wiring diagrams for every hardware test and the header, plus three figures from live logic and UART captures.
