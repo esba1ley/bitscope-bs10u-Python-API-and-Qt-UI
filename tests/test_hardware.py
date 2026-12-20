@@ -1102,11 +1102,16 @@ def _edge_near(levels, index, rising=True):
     return int(hits[np.argmin(np.abs(hits - index))])
 
 
-def test_the_static_logic_pins_read_as_wired(scope, logic_bench):
+def test_the_static_logic_pins_read_as_wired(scope, logic_bench, request):
+    """L1 and L6 tied high, the rest open --- except L4 under --uart-bench.
+
+    With the UART fixture wired, L4 carries the Uno's TX, which idles high.
+    """
+    uno_on_l4 = request.config.getoption("--uart-bench") is not None
     trace = scope.capture_logic(timeout_s=0.02)
-    for name in ("L1", "L6"):
-        assert trace.pin(name).all(), f"{name} is tied high but read low somewhere"
-    for name in ("L2", "L3", "L4", "L5", "L7"):
+    for name in ("L1", "L6", *(("L4",) if uno_on_l4 else ())):
+        assert trace.pin(name).all(), f"{name} should be high but read low somewhere"
+    for name in ("L2", "L3", "L5", "L7", *(() if uno_on_l4 else ("L4",))):
         assert not trace.pin(name).any(), f"{name} is open but read high somewhere"
 
 
@@ -1238,3 +1243,62 @@ def test_the_logic_shot_time_axis_switches_rate_where_the_device_does(scope, log
     )
     assert straddling_error_s(wrong) > 0.15e-6, "the check cannot see the switch"
     assert np.all(np.diff(trace.seconds) > 0)
+
+
+# -- UART decoding against the Uno fixture (Phase 9) -------------------------
+#
+# Needs --uart-bench=<uno port>: bench/arduino/uart_burst, D1 -> 1 kohm -> L4.
+
+
+def _uno_burst(scope, uno, baud, config, first, count):
+    """Capture one burst with the documented recipe; return the trace and its frames."""
+    from bitscope.uart import decode_uart
+
+    parity = "even" if config == "8E1" else "none"
+    stop_bits = 2 if config == "8N2" else 1
+    frame_bits = 1 + 8 + (parity != "none") + stop_bits
+    uno.send(baud, config, first, count, delay_ms=150)
+    trace = scope.capture_logic(
+        trigger="L4",
+        trigger_falling=True,
+        trigger_idle_s=2 * frame_bits / baud,
+        trigger_position=0.02,
+        duration_s=12000 / (10 * baud),
+        samples=12000,
+        timeout_s=0.25,
+    )
+    uno.wait_done()
+    frames = decode_uart(trace, "L4", baud, parity=parity, stop_bits=stop_bits)
+    # The sketch's own "DONE" reply follows the burst on the same pin.
+    return trace, frames[:count]
+
+
+@pytest.mark.parametrize(
+    ("baud", "config"),
+    [(b, "8N1") for b in (9600, 19200, 38400, 57600, 115200)]
+    + [(b, c) for c in ("8E1", "8N2") for b in (9600, 115200)],
+)
+def test_the_uno_burst_decodes_exactly(scope, uart_burst, baud, config):
+    from bitscope.capture import TraceStatus
+    from bitscope.uart import frames_to_bytes
+
+    trace, frames = _uno_burst(scope, uart_burst, baud, config, first=0x20, count=64)
+    assert trace.cause is TraceStatus.Done
+    assert frames_to_bytes(frames) == bytes(range(0x20, 0x60))
+    assert not any(f.parity_error or f.framing_error for f in frames)
+
+
+def test_the_recipe_locks_onto_the_first_byte(scope, uart_burst):
+    trace, frames = _uno_burst(scope, uart_burst, 115200, "8N1", first=0x41, count=8)
+    assert abs(frames[0].start_index - trace.trigger_index) <= 1
+    assert frames[0].start_s == pytest.approx(0.0, abs=2 / trace.sample_rate_hz)
+
+
+def test_the_full_byte_range_crosses_the_wire(scope, uart_burst):
+    from bitscope.uart import frames_to_bytes
+
+    received = b""
+    for first in range(0, 256, 64):  # ~100 frames fit one record at 10 per bit
+        _trace, frames = _uno_burst(scope, uart_burst, 115200, "8N1", first=first, count=64)
+        received += frames_to_bytes(frames)
+    assert received == bytes(range(256))

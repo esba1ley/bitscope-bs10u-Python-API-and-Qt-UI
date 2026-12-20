@@ -80,6 +80,16 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         ),
     )
     parser.addoption(
+        "--uart-bench",
+        action="store",
+        default=None,
+        metavar="UNO_PORT",
+        help=(
+            "serial port of an Uno running bench/arduino/uart_burst, its D1 (TX) "
+            "through 1 kohm to L4 and its GND to the BitScope's"
+        ),
+    )
+    parser.addoption(
         "--both-grounded",
         action="store_true",
         default=False,
@@ -448,6 +458,29 @@ def logic_bench(request: pytest.FixtureRequest) -> None:
     """
     if not request.config.getoption("--logic-bench"):
         pytest.skip("needs --logic-bench: AWG to L0, +3.3 V to L1 and L6, via 1 kohm")
+
+
+@pytest.fixture(scope="module")
+def uart_burst(request: pytest.FixtureRequest):
+    """Yield the Uno UART fixture, skipping unless ``--uart-bench`` names its port.
+
+    A Uno that is there but not running the sketch is a failure, not a skip:
+    the flag declares the bench ready. The error names the upload command.
+    """
+    import importlib.util
+
+    port = request.config.getoption("--uart-bench")
+    if not port:
+        pytest.skip("needs --uart-bench=<uno port>: bench/arduino/uart_burst, D1 -> 1k -> L4")
+    path = pathlib.Path(__file__).resolve().parent.parent / "bench" / "uart_burst.py"
+    spec = importlib.util.spec_from_file_location("bench_uart_burst", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fixture = module.UartBurst(port)
+    try:
+        yield fixture
+    finally:
+        fixture.close()
 
 
 @pytest.fixture
