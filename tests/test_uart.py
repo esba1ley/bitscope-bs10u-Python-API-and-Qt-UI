@@ -233,3 +233,24 @@ def test_the_measured_baud_tolerance_holds(samples_per_bit, slow, fast):
         frames = _decode(trace)
         assert _bytes(frames) == payload, f"{error:+.2%} at {samples_per_bit}/bit"
         assert _clean(frames)
+
+
+def test_after_a_framing_error_no_unflagged_wrong_byte_follows():
+    """A low stop bit can mask the next start bit; the decoder must re-wait for idle.
+
+    Before the fix, the bytes after "," in this back-to-back run came back as
+    wrong values with no error flag: the decoder locked onto data edges.
+    """
+    run = [frame_bits(b) for b in b"Hello, world! The quick brown fox"]
+    run[5][-1] = 0  # ","'s stop bit reads low, running into " "'s start bit
+    gap = [[1] * 20]
+    trace, _ = trace_from_bits(
+        run + gap + [frame_bits(b) for b in b"OK"], baud=BAUD, rate_hz=RATE
+    )
+    frames = _decode(trace)
+    assert _bytes(frames[:6]) == b"Hello,"
+    assert frames[5].framing_error
+    # Everything after the error is either the run's last bytes, resynced only
+    # after a frame of idle, or nothing: here, only the run after the gap.
+    assert _bytes(frames[6:]) == b"OK"
+    assert _clean(frames[6:])

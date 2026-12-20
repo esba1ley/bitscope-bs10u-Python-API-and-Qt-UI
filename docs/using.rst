@@ -235,7 +235,9 @@ An Arduino Uno at a nominal 115200 actually runs about 2.1% fast.
 cut off by either end of the record. The first byte is trusted only after a
 frame's worth of idle line, so a record that starts inside a run of
 back-to-back bytes loses that run up to its first gap; the recipe above never
-starts there.
+starts there. The same holds after a framing error: a low stop bit can hide
+the next byte's start, so the rest of that run is dropped rather than
+decoded wrongly.
 
 Not supported: continuous streams (the instrument re-arms between captures,
 losing at least 50 ms), automatic baud detection, idle-low lines, 9 data

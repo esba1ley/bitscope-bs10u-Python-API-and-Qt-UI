@@ -123,7 +123,9 @@ def decode_uart(
     at least one frame time. A record that begins mid-frame, low or on a high
     data bit, would otherwise yield a wrong byte with no error. The cost: a
     record that starts inside a run of back-to-back frames loses that run up
-    to its first one-frame gap.
+    to its first one-frame gap. The same rule applies again after a framing
+    error, since a low stop bit can hide the next frame's start: the rest of
+    that run is dropped, not decoded wrongly.
 
     Tolerance: each frame re-locks on its own start edge, so baud error
     accumulates over one frame only, and reading each bit at its centre
@@ -208,6 +210,11 @@ def decode_uart(
             )
         )
         resume = int(nearest[-1]) + 1
+        if framing_error:
+            # A low stop bit can mask the next start bit, so the next falling
+            # edge may lie inside a frame. Re-wait for a frame of idle, as at
+            # the start of the record: lose bytes rather than invent them.
+            synced = False
     return frames
 
 

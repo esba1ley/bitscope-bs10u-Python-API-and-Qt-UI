@@ -933,33 +933,8 @@ switch. `SpockOption`, `KitchenSinkA` and `AnalogEnable` are 0;
 `DigitalEnable` 0xFF; `LogicControl` and `Map0..7` are never written. All of
 it passes the hardware tier with `--logic-bench` on unit 1.
 
-### UART decoding (2026-12-19)
-
-`bitscope/uart.py`, from the protocol definition (D-0028). Each frame
-re-locks on its start bit's falling edge (the first low sample) and reads
-bits at their centres on `trace.seconds`, so LogicShot's two-rate axis
-needs no special case. The first edge is trusted only after one frame time
-of idle; glitches under half a bit and frames cut off by the record's ends
-are dropped; four samples per bit is the floor.
-
-**Tolerance, measured on ideal back-to-back 8N1 of all 256 values:** the
-transmitter may run 5.25% slow, and 4.0% fast at 10 samples per bit (2.5%
-at 4). It is lopsided because the edge estimate is up to one sample late.
-Timing from the midpoint of the last high and first low samples was tried:
-it cost 1% on the slow side and gained nothing on the fast side, so it was
-reverted.
-
-**On the bench** (Uno running `bench/arduino/uart_burst`, D1 → 1 kΩ → L4):
-known bytes decode exactly at 9600--115200 baud in 8N1, and at 9600 and
-115200 in 8E1 and 8N2. The idle-qualified trigger lands on the first byte's
-start edge. Two device facts surfaced on the way:
-- **The timeout counter spans the wait *and* the post-trigger record**,
-  about 0.41 s in all (`_timeout_ticks`). A 1.0 s timeout in the design's
-  recipe was refused, and at 9600 baud the 125 ms record leaves 0.25 s for
-  the wait.
-- The Uno's own replies on D1 at 115200 land in the record after a burst,
-  since the UART and the USB bridge share the pin. **`TriggerOutro = 0` never fires**: the vendor requires
-"one or more", and every capture then ends on the timeout (JOURNAL C-45).
+**`TriggerOutro = 0` never fires**: the vendor requires "one or more", and
+every capture then ends on the timeout (JOURNAL C-45).
 
 **Rates.** Measured against the AWG on L0, which shares the device clock, so
 this checks divisors and mode limits, not the clock's accuracy (see "Primary
@@ -1019,6 +994,34 @@ edges to under ~2 us should use 50 kHz or 5 kHz, and confirm the period is
 steady first. A guess, not measured: the generator steps a phase
 accumulator and moves an edge by a whole sample when the DAC rate does not
 divide the primary clock.
+
+### UART decoding (2026-12-19)
+
+`bitscope/uart.py`, from the protocol definition (D-0028). Each frame
+re-locks on its start bit's falling edge (the first low sample) and reads
+bits at their centres on `trace.seconds`, so LogicShot's two-rate axis
+needs no special case. The first edge is trusted only after one frame time
+of idle; glitches under half a bit and frames cut off by the record's ends
+are dropped; four samples per bit is the floor.
+
+**Tolerance, measured on ideal back-to-back 8N1 of all 256 values:** the
+transmitter may run 5.25% slow, and 4.0% fast at 10 samples per bit (2.5%
+at 4). It is lopsided because the edge estimate is up to one sample late.
+Timing from the midpoint of the last high and first low samples was tried:
+it cost 1% on the slow side and gained nothing on the fast side, so it was
+reverted.
+
+**On the bench** (Uno running `bench/arduino/uart_burst`, D1 → 1 kΩ → L4):
+known bytes decode exactly at 9600--115200 baud in 8N1, and at 9600 and
+115200 in 8E1 and 8N2. The idle-qualified trigger lands on the first byte's
+start edge. Two facts surfaced on the way, one about the device and one
+about the fixture:
+- **The timeout counter spans the wait *and* the post-trigger record**,
+  about 0.41 s in all (`_timeout_ticks`). A 1.0 s timeout in the design's
+  recipe was refused, and at 9600 baud the 125 ms record leaves 0.25 s for
+  the wait.
+- The Uno's own replies on D1 at 115200 land in the record after a burst,
+  since the UART and the USB bridge share the pin.
 
 ### Capture mode appears to affect measured amplitude --- it does not
 
