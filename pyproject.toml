@@ -58,6 +58,9 @@ convention = "numpy"
 "tests/**" = ["D102", "D103"]
 # Spikes are throwaway bench diagnostics, kept for provenance, not for reuse.
 "spike/**" = ["D103"]
+# One-off bench checks kept exactly as they were run, so each script matches
+# the evidence file it wrote; cleaning them up would make the record lie.
+"spike/mixed_checks/**" = ["ALL"]
 # Bench tools are run by hand on the bench; same rationale as spikes.
 "bench/**" = ["D103"]
 # Qt signals are camelCase by convention across the whole toolkit; renaming ours

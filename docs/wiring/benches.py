@@ -177,6 +177,17 @@ SETUPS: dict[str, Setup] = {
         ),
         "Upload uart_burst first (bench/README.md). The Uno's USB goes to the host.",
     ),
+    "mixed": Setup(
+        "Mixed bench",
+        ("--mixed-bench",),
+        "Analog and logic together: the Uno's TX line also on CHB.",
+        (
+            Connection(End(f"{UNO} D1 (TX)"), End.pin("CHB"), 1000),
+            Connection(End(f"{UNO} GND"), End.pin("AGND", ground_under("CHB"))),
+        ),
+        "Add to the loopback on CHA, the logic bench and the UART bench: TX reaches "
+        "D4 and CHB through separate 1 kΩ resistors.",
+    ),
     "clock": Setup(
         "Clock reference",
         ("bench/clock_transfer.py", "bench/measure_reference.py"),

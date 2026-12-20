@@ -90,6 +90,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         ),
     )
     parser.addoption(
+        "--mixed-bench",
+        action="store_true",
+        default=False,
+        help=(
+            "the mixed bench: the loopback on A, the logic and UART benches, and "
+            "the Uno's TX through 1 kohm to CHB, its GND to the AGND below CHB"
+        ),
+    )
+    parser.addoption(
         "--both-grounded",
         action="store_true",
         default=False,
@@ -458,6 +467,16 @@ def logic_bench(request: pytest.FixtureRequest) -> None:
     """
     if not request.config.getoption("--logic-bench"):
         pytest.skip("needs --logic-bench: AWG to L0, +3.3 V to L1 and L6, via 1 kohm")
+
+
+@pytest.fixture
+def mixed_bench(request: pytest.FixtureRequest) -> None:
+    """Skip unless the mixed bench (on top of the logic and UART benches) is declared."""
+    if not request.config.getoption("--mixed-bench"):
+        pytest.skip(
+            "needs --mixed-bench: the loopback on A, the logic and UART benches, "
+            "and Uno TX -> 1k -> CHB"
+        )
 
 
 @pytest.fixture(scope="module")

@@ -1036,6 +1036,77 @@ about the fixture:
 - The Uno's own replies on D1 at 115200 land in the record after a burst,
   since the UART and the USB bridge share the pin.
 
+### Mixed capture, measured (2026-12-20)
+
+Unit 1, on the mixed bench (`docs/bench.rst`): GEN on CHA and on L0 through
+1 kΩ; +3.3 V on L1 and L6; the Uno's TX through separate 1 kΩ resistors to
+L4 and CHB. Probe: `spike/probe_mixed.py`; follow-ups in
+`spike/mixed_checks/`. Evidence: `bench/evidence/mixed_probe_*`.
+
+**Dump layout** [Certain]:
+- Each mixed capture holds an analog slot and a logic slot. Each slot is a
+  ring of **6144 samples**: one analog channel, or two chopped at 3072 each,
+  or the eight logic inputs.
+- Dumps wrapped at 12288 or 3072 come back spliced; only 6144 gives
+  continuous data (`wrap.py`, 8 of 8).
+- One `SampleAddress`, `(end − n) mod 6144`, serves both slots.
+- `DumpChan` 0 and 1 index the enabled analog channels, as in analog chop.
+  Any `DumpChan` ≥ 128 returns the logic byte, bit k = Lk.
+- Samples are one byte each in every mixed mode.
+
+**Rates** [Certain]:
+- Logic samples at the device rate, `clock / (ticks · scale)`. Each analog
+  channel gets that rate divided by the number of analog channels.
+- Every documented tick bound was measured: Mixed 15–40, MixedFast 8–14,
+  MixedShot 2–5, MixedChop 15–40, MixedFastChop 8–40, MixedShotChop 4–5.
+- `ClockScale` works in Mixed and MixedChop, exact at 2, 10 and 100.
+- **Shot modes** sample the pre-trigger region at `clock / 8` (logic), and a
+  timeout capture is uniform at that rate, as AnalogShot is (C-46). A
+  triggered capture switches to `clock / ticks` at **TraceIntro** in the
+  logic record, within ±2 samples.
+
+**Analog lags logic by 3 logic samples** [Certain, 17 mode and rate
+configurations]:
+- Measured on the Uno's TX edges, seen on both CHB and L4.
+- The lag is constant in samples, not in time, so it is a pipeline offset,
+  not a front-end delay. Mixed at 24 and 40 ticks reads 4. The scatter is
+  one analog sample.
+- Analog sample *j* sits at logic position `j · channels − 3`. That one
+  mapping also places the analog record's rate switch in the shot modes
+  (`shotswitch.py`, 11 of 12 fits within one analog sample).
+
+**Triggers** [Certain]:
+- **Analog (comparator):** the analog driver's encoding (comparator type,
+  source, `KitchenSinkA` enable, `TriggerLogic` bit 7 or 6, mask
+  `0xFF ^ logic`) fires on CHA or CHB in all six modes. L7 open and L6
+  tied high made no difference, and asking for bit 6 = 0 changed nothing.
+  Bits 6 and 7 are the comparators here.
+- **Logic pattern:** fires on L0 in all six modes (18 of 18), but **only
+  with `SpockOption` bit 0 set** (trigger type "hardware comparator"), with
+  the comparators off and mask bits 6 and 7 set. With trigger type
+  "sampled analog" (0), the setting pure logic mode uses, a pattern never
+  fires (`bitmap.py`). Bits 0–5 are L0–L5. Whether bits 6 and 7 can be L6
+  and L7 was not settled: both pins were static. They are refused
+  (D-0034's sibling ruling, the bench owner 2026-12-19).
+- **Level triggers (`TriggerIntro` 0) never fire** in mixed mode, for
+  either kind.
+- **Edge placement follows the logic rule for both kinds:** the edge lands
+  at `TraceIntro − trigger_outro` in the logic record (fast Uno and L0
+  edges ±1; CHA's slow generator edge 1–3 late).
+
+**Channel order** [Certain]:
+- The first two-channel mixed capture after any other mode is often
+  swapped: 15 of 15 after logic or single-channel mixed, 8 of 15 after
+  analog A, 0 of 15 after MacroChop.
+- Every later capture was correct, 66 of 66 (`order.py`, `order2.py`,
+  `parity.py`).
+- End-address parity looked predictive in one run and reversed in the next;
+  it is not the cause.
+- The cure is C-13's: discard one capture on entry.
+- A dual analog `capture()` straight after MixedChop, without its warm-up,
+  was correct 20 of 20. It was planned as MacroChop, and the driver resets
+  the flag anyway.
+
 ### VCD export (2026-12-19)
 
 `bitscope/vcd.py` writes a `LogicTrace` as IEEE 1364 VCD for PulseView and

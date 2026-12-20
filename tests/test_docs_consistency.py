@@ -124,7 +124,13 @@ def test_no_page_claims_unbuilt_features_that_now_exist():
 # -- wiring diagrams ------------------------------------------------------------
 
 WIRING = DOCS / "wiring"
-HARDWARE_OPTIONS = ("--loopback-channel", "--both-grounded", "--logic-bench", "--uart-bench")
+HARDWARE_OPTIONS = (
+    "--loopback-channel",
+    "--both-grounded",
+    "--logic-bench",
+    "--uart-bench",
+    "--mixed-bench",
+)
 
 
 def _benches():

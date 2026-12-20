@@ -101,6 +101,20 @@ sends known bytes on command. Upload the sketch first (``bench/README.md``).
 The tests fail, naming the upload command, if the Uno is running anything
 else. The Uno's USB cable goes to the same host.
 
+Mixed bench
+-----------
+
+.. figure:: wiring/mixed.svg
+   :alt: Arduino Uno D1 (TX) through 1 kilohm to CHB; Uno GND to the AGND below CHB.
+   :width: 100%
+
+For ``--mixed-bench``: analog and logic captured together. It adds one wire
+to three benches wired at once: the loopback on CHA, the logic bench and the
+UART bench. The Uno's TX then reaches D4 and CHB, each through its **own**
+1 kΩ. CHA and CHB carry different signals, so a swapped pair of channels
+shows up, and one UART edge seen on both CHB and D4 measures how the analog
+and logic paths line up in time.
+
 Clock reference
 ---------------
 
