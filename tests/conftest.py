@@ -225,6 +225,7 @@ def script_capture(
     analog_filter: bool = True,
     cause: TraceStatus = TraceStatus.Done,
     timestamp: int = 0,
+    warm_up: bool = False,
 ) -> list[tuple[bytes, list[bytes]]]:
     r"""Build a :class:`FakeLink` script for one complete capture exchange.
 
@@ -269,9 +270,10 @@ def script_capture(
     recorded hardware transcript. It proves the driver consistent with itself,
     not with the device.
 
-    A dual-channel capture entered from a single-channel one is taken twice
-    (JOURNAL C-13). Appending a second exchange built with ``revision=None``
-    should script that, but the recipe is **untested**.
+    ``warm_up=True`` prefixes what a dual-channel capture does on entry
+    (JOURNAL C-13, C-47): a short free-running capture with the driver's
+    ``_warm_up_registers`` --- whose contents a test pins separately --- and a
+    2-sample dump of channel 0.
     """
     if cause is TraceStatus.Wait:
         raise ValueError("the final status of a trace cannot be Wait")
@@ -303,6 +305,26 @@ def script_capture(
     script: list[tuple[bytes, list[bytes]]] = []
     if revision is not None:
         script.append((b"?", [b"?\r" + revision.encode("ascii") + b"\r"]))
+    if warm_up:
+        from bitscope.capture import _warm_up_registers
+
+        warm = encode_writes(_warm_up_registers(model, plan, registers)) + b">UD"
+        script.append((warm, [warm, f"1\r0\r{plan.nsamples:x}\r".encode("ascii")]))
+        width = plan.mode.sample_width
+        dump = (
+            encode_writes(
+                _dump_registers(
+                    plan,
+                    address=plan.nsamples - plan.nsamples % 2,
+                    buffer_width=model.get("capture_buffer_bytes") // width,
+                    dump_channel=0,
+                    per_channel=2,
+                )
+            )
+            + b">"
+        )
+        script.append((dump, [dump]))
+        script.append((b"A", [b"A", bytes(2 * width)]))
     configure = encode_writes(registers) + b">UD"
     # The buffer address the trace ends at; one record past zero keeps the dump's
     # start address at zero. Dual captures align it down to even, as the driver does.
