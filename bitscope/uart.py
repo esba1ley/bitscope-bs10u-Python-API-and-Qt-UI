@@ -23,7 +23,8 @@ falling, after the line has been quiet for two frames::
     trace = scope.capture_logic(
         trigger="L4", trigger_falling=True, trigger_idle_s=2 * frame_s,
         trigger_position=0.02, duration_s=12000 / (10 * baud), samples=12000,
-        timeout_s=0.25,  # the counter spans this wait plus the record: ~0.41 s in all
+        timeout_s=0.25,  # the counter spans this wait plus the record, ~0.41 s;
+                         # below 9600 baud use at most 0.4 - 12000 / (10 * baud)
     )
     frames = decode_uart(trace, "L4", baud)
     print(frames_to_bytes(frames))
@@ -165,8 +166,18 @@ def decode_uart(
     centres = (np.arange(frame_len) + 0.5) * bit_s
 
     falling = np.flatnonzero((levels[:-1] == 1) & (levels[1:] == 0)) + 1
-    # For each index, the most recent low sample at or before it (-1: none).
-    last_low = np.maximum.accumulate(np.where(levels == 0, np.arange(n), -1))
+    # For each index, the most recent low sample at or before it (-1: none),
+    # counting only low runs of at least half a bit: a shorter glitch is not a
+    # start bit, and must not restart the count of idle time before one.
+    low = levels == 0
+    rising = np.flatnonzero(~low[1:] & low[:-1]) + 1
+    run_starts = np.flatnonzero(low & np.concatenate(([True], ~low[:-1])))
+    run_ends = np.concatenate((rising[rising > run_starts[0]], [n])) if len(run_starts) else []
+    for start, end in zip(run_starts, run_ends, strict=False):
+        lasted = seconds[min(end, n - 1)] - seconds[start]
+        if end < n and lasted < 0.5 * bit_s:
+            low[start:end] = False
+    last_low = np.maximum.accumulate(np.where(low, np.arange(n), -1))
 
     frames: list[UartFrame] = []
     synced = False

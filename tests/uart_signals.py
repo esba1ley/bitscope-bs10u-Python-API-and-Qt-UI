@@ -38,6 +38,7 @@ def trace_from_bits(
     baud_error: float = 0.0,
     pre_rate_hz: float | None = None,
     switch_index: int | None = None,
+    phase: float = 0.0,
 ) -> tuple[LogicTrace, list[float]]:
     """Sample ideal frames into a LogicTrace; return it and each frame's start time.
 
@@ -45,11 +46,13 @@ def trace_from_bits(
     transmitter whose clock is off. With ``pre_rate_hz`` and ``switch_index``
     the trace is a triggered LogicShot record: samples before the switch at
     ``pre_rate_hz``, after it at ``rate_hz``, trigger four samples before the
-    switch. Start times are on the returned trace's ``seconds`` axis.
+    switch. ``phase`` delays the signal by that fraction of a sample period, so
+    edges fall between samples rather than on them. Start times are on the
+    returned trace's ``seconds`` axis.
     """
     bit_s = 1.0 / (baud * (1 + baud_error))
     frame_s = max((len(f) for f in frames), default=10) * bit_s
-    lead_s = 2 * frame_s if lead_s is None else lead_s
+    lead_s = (2 * frame_s if lead_s is None else lead_s) + phase / rate_hz
     tail_s = 2 * frame_s if tail_s is None else tail_s
     starts, t = [], lead_s
     for bits in frames:

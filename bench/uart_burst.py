@@ -20,6 +20,12 @@ import serial
 BANNER = "BITSCOPE-UART v1"
 COMMAND_BAUD = 115200
 CONFIGS = ("8N1", "8E1", "8N2")
+#: Limits the sketch enforces too. Below ~245 baud the Uno's 12-bit baud
+#: divisor overflows; count is a 16-bit int on the AVR; a negative delay
+#: would wrap to ~49 days in delay(unsigned long).
+BAUD_RANGE = (300, 1_000_000)
+MAX_COUNT = 4096
+MAX_DELAY_MS = 60_000
 UPLOAD = (
     "arduino-cli compile -b arduino:avr:uno bench/arduino/uart_burst && "
     "arduino-cli upload -p {port} -b arduino:avr:uno bench/arduino/uart_burst"
@@ -71,14 +77,23 @@ class UartBurst:
         """
         if config not in CONFIGS:
             raise ValueError(f"config must be one of {CONFIGS}; got {config!r}")
+        if not BAUD_RANGE[0] <= baud <= BAUD_RANGE[1]:
+            raise ValueError(f"baud must be {BAUD_RANGE[0]} to {BAUD_RANGE[1]}; got {baud}")
+        if not 0 <= first <= 255:
+            raise ValueError(f"first must be a byte, 0 to 255; got {first}")
+        if not 0 <= count <= MAX_COUNT:
+            raise ValueError(f"count must be 0 to {MAX_COUNT}; got {count}")
+        if not 0 <= delay_ms <= MAX_DELAY_MS:
+            raise ValueError(f"delay_ms must be 0 to {MAX_DELAY_MS}; got {delay_ms}")
         self._serial.reset_input_buffer()
         self._serial.write(f"SEND {baud} {config} {first} {count} {delay_ms}\n".encode())
         deadline = time.monotonic() + 2.0
         while time.monotonic() < deadline:
             line = self._readline()
-            if line == "OK":
+            # Bytes of a burst still in flight can land just before the reply.
+            if line.endswith("OK"):
                 return
-            if line == "ERR":
+            if line.endswith("ERR"):
                 raise RuntimeError(f"the fixture rejected SEND {baud} {config}")
         raise RuntimeError("no OK from the fixture within 2 s")
 

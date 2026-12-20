@@ -224,7 +224,10 @@ framing error with value 0 is a break.
 
 **Timeout.** The instrument's timeout counter has to cover both the wait for
 the burst and the record after the trigger, about 0.41 s in all. At 9600
-baud the record is 125 ms, which is why the recipe waits 0.25 s.
+baud the record is 125 ms, which is why the recipe waits 0.25 s. Below
+9600 baud, wait at most ``0.4 - 12000 / (10 * baud)`` seconds; below about
+3000 baud the record alone outlasts the counter, so take fewer samples or
+pass ``timeout_s=None`` and make sure the burst comes.
 
 **Tolerance.** Every frame re-locks on its own start bit, and each bit is
 read at its centre. At ten samples per bit a transmitter may run up to 5.25%

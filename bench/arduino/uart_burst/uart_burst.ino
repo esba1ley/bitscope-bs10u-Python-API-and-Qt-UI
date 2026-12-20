@@ -55,7 +55,11 @@ void loop() {
   int fields = sscanf(line.c_str(), "%7s %ld %7s %d %d %ld",
                       verb, &baud, config_name, &first, &count, &delay_ms);
   uint8_t config;
-  if (fields != 6 || String(verb) != "SEND" || baud <= 0 || count < 0 ||
+  // The host driver enforces the same limits. Below ~245 baud the 12-bit
+  // UBRR divisor overflows; a negative delay would wrap to ~49 days.
+  if (fields != 6 || String(verb) != "SEND" || baud < 300 || baud > 1000000 ||
+      first < 0 || first > 255 || count < 0 || count > 4096 ||
+      delay_ms < 0 || delay_ms > 60000 ||
       !parseConfig(String(config_name), &config)) {
     Serial.println(F("ERR"));
     return;

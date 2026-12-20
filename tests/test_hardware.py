@@ -1108,6 +1108,10 @@ def test_the_static_logic_pins_read_as_wired(scope, logic_bench, request):
     With the UART fixture wired, L4 carries the Uno's TX, which idles high.
     """
     uno_on_l4 = request.config.getoption("--uart-bench") is not None
+    if uno_on_l4:
+        # Fails with the upload command if the Uno is not running the sketch,
+        # rather than letting L4 read as a misleading wiring fault.
+        request.getfixturevalue("uart_burst")
     trace = scope.capture_logic(timeout_s=0.02)
     for name in ("L1", "L6", *(("L4",) if uno_on_l4 else ())):
         assert trace.pin(name).all(), f"{name} should be high but read low somewhere"
@@ -1289,7 +1293,10 @@ def test_the_uno_burst_decodes_exactly(scope, uart_burst, baud, config):
 
 
 def test_the_recipe_locks_onto_the_first_byte(scope, uart_burst):
+    from bitscope.uart import frames_to_bytes
+
     trace, frames = _uno_burst(scope, uart_burst, 115200, "8N1", first=0x41, count=8)
+    assert frames_to_bytes(frames) == b"ABCDEFGH"
     assert abs(frames[0].start_index - trace.trigger_index) <= 1
     assert frames[0].start_s == pytest.approx(0.0, abs=2 / trace.sample_rate_hz)
 

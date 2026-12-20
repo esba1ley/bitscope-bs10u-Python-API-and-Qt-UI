@@ -220,15 +220,24 @@ def test_frames_to_bytes_keeps_flagged_frames():
     assert np.array_equal(np.frombuffer(frames_to_bytes([]), dtype=np.uint8), [])
 
 
+@pytest.mark.parametrize("phase", [0.0, 0.33, 0.67])
 @pytest.mark.parametrize(
     ("samples_per_bit", "slow", "fast"), [(10, -0.0525, 0.04), (4, -0.0525, 0.025)]
 )
-def test_the_measured_baud_tolerance_holds(samples_per_bit, slow, fast):
-    """The documented tolerance, pinned: back-to-back 8N1, all 256 values."""
+def test_the_measured_baud_tolerance_holds(samples_per_bit, slow, fast, phase):
+    """The documented tolerance, pinned: back-to-back 8N1, all 256 values.
+
+    Across edge phases too, so the start edge's up-to-one-sample lateness is
+    exercised, not only edges that land exactly on samples.
+    """
     payload = bytes(range(256))
     for error in (slow, fast):
         trace, _ = uart_trace(
-            payload, baud=BAUD, rate_hz=samples_per_bit * BAUD, baud_error=error
+            payload,
+            baud=BAUD,
+            rate_hz=samples_per_bit * BAUD,
+            baud_error=error,
+            phase=phase,
         )
         frames = _decode(trace)
         assert _bytes(frames) == payload, f"{error:+.2%} at {samples_per_bit}/bit"
@@ -254,3 +263,14 @@ def test_after_a_framing_error_no_unflagged_wrong_byte_follows():
     # after a frame of idle, or nothing: here, only the run after the gap.
     assert _bytes(frames[6:]) == b"OK"
     assert _clean(frames[6:])
+
+
+def test_a_glitch_in_a_short_idle_lead_does_not_cost_the_next_byte():
+    """A sub-half-bit glitch is not a low run: it must not restart the idle count."""
+    frame = 10 / BAUD
+    trace, _ = uart_trace(b"Z", baud=BAUD, rate_hz=RATE, lead_s=1.5 * frame)
+    samples = trace.samples.copy()
+    glitch = int(0.8 * frame * RATE)
+    samples[glitch : glitch + 3] = 0  # 0.3 bit low, 0.7 frames before "Z"
+    glitched = type(trace)(**{**trace.__dict__, "samples": samples})
+    assert _bytes(_decode(glitched)) == b"Z"

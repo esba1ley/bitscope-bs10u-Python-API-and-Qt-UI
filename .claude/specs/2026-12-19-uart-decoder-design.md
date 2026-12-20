@@ -132,7 +132,7 @@ trace = scope.capture_logic(
     trigger_idle_s=2 * frame_s,          # first start bit after a quiet line
     trigger_position=0.02,
     duration_s=12000 / (10 * baud), samples=12000,
-    timeout_s=0.4,   # was 1.0: the device's counter reaches ~0.41 s (found on the bench)
+    timeout_s=0.25,  # was 1.0, then 0.4: the counter spans wait + record, ~0.41 s
 )
 frames = decode_uart(trace, "L4", baud)
 ```
@@ -164,10 +164,10 @@ samples per bit.
   L4 is not one of L0..L3, so no divider is needed (PLAN; the logic inputs
   are rated 3.3/5 V CMOS). The existing logic-bench wiring (L0, L1, L6) can
   stay.
-- **Host driver** `bench/uart_burst.py`, importable by the tests:
-  `send_burst(port, baud, config, first, count, delay_ms)` opens the Uno
-  port, sends the command, waits for `OK`, and returns a handle the test
-  closes after `DONE`. The test arms `capture_logic` inside the `delay_ms`
+- **Host driver** `bench/uart_burst.py`, importable by the tests. *As built:*
+  the class `UartBurst(port)` checks the banner on open; `send(baud, config,
+  first, count, delay_ms)` validates its arguments, sends the command and
+  waits for `OK`; `wait_done()` discards up to `DONE`; `close()`. The test arms `capture_logic` inside the `delay_ms`
   window. *Amended on the bench:* the window is 150 ms, inside the 0.4 s
   timeout. The sketch's `DONE` reply also goes out on D1, so it lands in the
   record after the burst; tests compare only the first `count` frames.
