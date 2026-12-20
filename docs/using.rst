@@ -316,19 +316,27 @@ bytes match :func:`~bitscope.uart.decode_uart`'s::
 sigrok may suggest downsampling, because the file's time unit is finer than
 the signal changes. That is harmless: the decode is exact without it.
 
-PulseView, *not yet tried on this project's bench*: import the file as
-**Value Change Dump**, add the **UART** decoder, set **RX** to
-``bitscope.uno_tx`` and the baud rate, and read the decoded bytes on the
-decoder's row.
+PulseView decodes the same file (checked 2026-12-19, built from source). Start
+it **without scanning for devices**, then import the file:
 
-.. note::
+.. code-block:: sh
 
-   After PulseView and ``sigrok-cli`` first ran with a BitScope attached,
-   the unit was found sending ``0xFF`` continuously, deaf to the driver's
-   reset, and needed a USB power cycle (2026-12-19). The cause was not
-   confirmed. A device scan probing serial ports would explain it. Open
-   files with *import* rather than scanning for hardware while a BitScope
-   is plugged in.
+   pulseview -D -c -I vcd -i burst.vcd
+
+``-D`` skips PulseView's device scan at startup; ``-c`` stops it restoring a
+previous session. From inside PulseView, the **Open** button's drop-down
+offers **Import Value Change Dump data**. Add the **UART** decoder, set
+**RX** to ``bitscope.uno_tx`` and the baud rate, and the decoded bytes
+appear on the decoder's row.
+
+.. warning::
+
+   **Start PulseView with -D while a BitScope is plugged in.** PulseView
+   scans for devices at startup unless told not to. After its first run
+   with a BitScope attached, the unit was found sending ``0xFF``
+   continuously, deaf to the driver's reset, and only a USB power cycle
+   recovered it (2026-12-19). The scan is the likely cause, but it was not
+   reproduced.
 
 Going lower
 -----------

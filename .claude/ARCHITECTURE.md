@@ -1059,11 +1059,16 @@ LogicShot's two-rate axis needs no special case.
 - **sigrok's naming:** sigrok names channels `<scope>.<name>`, so
   `bitscope.uno_tx`. It also suggests downsampling, since the half-interval
   unit is finer than the changes; that's harmless.
-- **PulseView** is still untried here.
-- **Incident, cause unconfirmed:** after sigrok's tools first ran with the
+- **PulseView verified** (built from source): the same file, started with
+  `pulseview -D -c` and imported as Value Change Dump, with the UART
+  decoder on `bitscope.uno_tx` at 115200, reads 0x20..0x5F then `DONE\r\n`
+  (the bench owner, 2026-12-19).
+- **Incident, likely cause:** after sigrok's tools first ran with the
   BitScope attached, the unit streamed `0xFF` continuously, ignored the
-  driver's `!` reset, and recovered only on a USB power cycle. A serial-port
-  device scan writing bytes the VM read as commands would explain it.
+  driver's `!` reset, and recovered only on a USB power cycle. PulseView
+  auto-scans for devices at startup unless given `-D` (`--dont-scan`, per
+  its own help). A scan writing bytes the VM read as commands is the likely
+  cause; not reproduced, deliberately.
 
 ### Capture mode appears to affect measured amplitude --- it does not
 

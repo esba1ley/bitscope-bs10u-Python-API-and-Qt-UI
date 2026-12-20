@@ -737,11 +737,12 @@ criterion 1 is met:** known bytes decode exactly from the Uno at 9600,
 from the card's 12 V rating (D-0034). VCD export (`bitscope/vcd.py`) landed
 2026-12-19: a real Uno burst exported, read back by an independent reader
 and decoded gives the bytes sent. `sigrok-cli` (built from source by the
-bench owner) decodes a real exported Uno burst to the bytes sent, so that
-half of criterion 2 is met. **Criterion 2
-(PulseView decodes an exported VCD) waits on PulseView:** sigrok's macOS
+bench owner) decodes a real exported Uno burst to the bytes sent, and
+**criterion 2 is met**: PulseView, started with `-D` and importing that
+file, decodes 0x20..0x5F then `DONE` (the bench owner, 2026-12-19). ~~Criterion 2
+(PulseView decodes an exported VCD) waits on PulseView: sigrok's macOS
 downloads crash on the bench host, and the bench owner will build it from
-source as a separate project.
+source as a separate project.~~ *Superseded the same day:* built and checked.
 
 ---
 

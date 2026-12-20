@@ -1397,8 +1397,12 @@ port. A probe from sigrok's first run is the likely cause, but it is
 unconfirmed. The docs advise importing files rather than scanning for
 devices while a BitScope is attached.
 
-**Open:** the PulseView half of criterion 2, a manual check by the bench
-owner with an exported file.
+**PulseView, the same day: criterion 2 met.** The bench owner imported the
+evidence file into PulseView, started with `pulseview -D -c`, and added the
+UART decoder on `bitscope.uno_tx` at 115200. It read 0x20 through 0x5F,
+then `DONE`. Its `--help` shows it auto-scans for devices unless given `-D`,
+which makes that scan the likely cause of the `0xFF` episode. The docs now
+say to start it with `-D` while a BitScope is attached.
 
 ## Corrections log
 
