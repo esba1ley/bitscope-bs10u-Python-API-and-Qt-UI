@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 import itertools
 import pathlib
-from typing import TYPE_CHECKING
+from collections.abc import Mapping, Sequence
 
 import pytest
 
@@ -24,9 +24,6 @@ from bitscope.models import DeviceModel, identify
 from bitscope.transport import FakeLink, Transport
 from bitscope.units import load_units, resolve_model
 from bitscope.vm import VirtualMachine, encode_writes
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 REPO = pathlib.Path(__file__).parent.parent
@@ -407,6 +404,84 @@ def script_logic_capture(
     counts = list(itertools.islice(itertools.cycle(samples), plan.nsamples))
     script.append((dump, [dump]))
     script.append((b"A", [b"A", bytes(c & 0xFF for c in counts)]))
+    return script
+
+
+def script_mixed_capture(
+    *,
+    revision: str | None = "BS001003",
+    analog_samples: Mapping[str, Sequence[int]] | Sequence[Mapping[str, Sequence[int]]],
+    logic_samples: Sequence[int] | Sequence[Sequence[int]],
+    captures: int = 1,
+    model: DeviceModel | None = None,
+    cause: TraceStatus = TraceStatus.Done,
+    timestamp: int = 0,
+    address: int | None = None,
+    **request,
+) -> list[tuple[bytes, list[bytes]]]:
+    """Build a :class:`FakeLink` script for ``captures`` mixed capture exchanges.
+
+    Each exchange: the configuration batch with ``>UD``, the trace status and
+    address, then one Raw dump per analog channel (``DumpChan`` 0, 1) and one
+    for logic (``DumpChan`` 128), all from the same start in a **6144-sample
+    ring** --- written here as a literal, not read from the driver, so a driver
+    that wraps at the wrong size fails against it. ``analog_samples`` and
+    ``logic_samples`` may be lists, one per exchange, to tell a discarded
+    warm-up from the capture that counts. ``request`` takes
+    :func:`bitscope.capture.capture_mixed`'s own arguments.
+    """
+    import inspect
+
+    from bitscope.capture import _mixed_setup, capture_mixed
+
+    if cause is TraceStatus.Wait:
+        raise ValueError("the final status of a trace cannot be Wait")
+    if model is None:
+        model = identify(revision or "BS001003")
+    # The driver's own defaults, so a test passes only what it varies.
+    defaults = {
+        name: parameter.default
+        for name, parameter in inspect.signature(capture_mixed).parameters.items()
+        if name != "vm"
+    }
+    request = {**defaults, **request}
+    plan, registers, _kind = _mixed_setup(model, **request)
+    channels = sorted(c.upper() for c in request.get("channels", ("A", "B")))
+    per = plan.nsamples // len(channels)
+    if isinstance(analog_samples, Mapping):
+        analog_samples = [analog_samples] * captures
+    if logic_samples and not isinstance(logic_samples[0], Sequence):
+        logic_samples = [logic_samples] * captures
+    end = plan.nsamples if address is None else address
+    end -= end % 2 if len(channels) == 2 else 0
+    script: list[tuple[bytes, list[bytes]]] = []
+    if revision is not None:
+        script.append((b"?", [b"?\r" + revision.encode("ascii") + b"\r"]))
+    for k in range(captures):
+        configure = encode_writes(registers) + b">UD"
+        reported = plan.nsamples if address is None else address
+        status = f"{int(cause):x}\r{timestamp:x}\r{reported:x}\r".encode("ascii")
+        script.append((configure, [configure, status]))
+        dumps = [(i, c, per, analog_samples[k][c]) for i, c in enumerate(channels)]
+        dumps.append((128, "logic", plan.nsamples, logic_samples[k]))
+        for dump_chan, _name, count, values in dumps:
+            dump = (
+                encode_writes(
+                    {
+                        "SampleAddress": (end - plan.nsamples) % 6144,
+                        "DumpMode": 0,
+                        "DumpChan": dump_chan,
+                        "DumpCount": count,
+                        "DumpRepeat": 1,
+                        "DumpSend": 1,
+                        "DumpSkip": 0,
+                    }
+                )
+                + b">"
+            )
+            data = list(itertools.islice(itertools.cycle(values), count))
+            script.append((dump, [dump]))
+            script.append((b"A", [b"A", bytes(v & 0xFF for v in data)]))
     return script
 
 

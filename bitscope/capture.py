@@ -1411,3 +1411,356 @@ def capture_logic(
         rate_switch_index=plan.rate_switch_sample if triggered and pre_trigger_rate else None,
         completed_monotonic_s=completed,
     )
+
+
+# -- mixed analog-and-logic capture -------------------------------------------
+
+#: Logic samples by which the analog record lags the logic record in every
+#: mixed mode: analog sample ``j`` of ``n`` channels shows what logic sample
+#: ``j * n - 3`` shows. Constant in samples, not seconds, so it is a pipeline
+#: offset (measured 2026-12-20; ARCHITECTURE, "Mixed capture, measured").
+MIXED_ANALOG_LAG_SAMPLES = 3
+
+#: ``vm.last_analog_channels`` after a two-channel mixed capture. Not an int,
+#: so :func:`capture` still takes its dual-channel warm-up after one.
+MIXED_TWO_CHANNEL_STATE = "mixed:2"
+
+
+def _analog_trigger(channel: str, falling: bool) -> dict[str, int]:
+    """Return the comparator trigger registers for CHA or CHB."""
+    if channel == "A":
+        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceA
+        logic, comparator = 0x80, KitchenSinkA.ChannelAComparatorEnable
+    else:
+        spock = SpockOption.TriggerTypeHardwareComparator | SpockOption.TriggerSourceB
+        logic, comparator = 0x40, KitchenSinkA.ChannelBComparatorEnable
+    if falling:
+        spock |= SpockOption.TriggerInvert
+    return {
+        "SpockOption": spock,
+        "TriggerLogic": logic,
+        "TriggerMask": 0xFF ^ logic,
+        "KitchenSinkA": comparator,
+    }
+
+
+def _mixed_setup(
+    model: DeviceModel,
+    *,
+    channels: Sequence[str],
+    period_s: float,
+    nsamples: int,
+    trigger: str | Mapping[str, int] | None,
+    trigger_level: float,
+    trigger_falling: bool,
+    trigger_position: float,
+    trigger_idle_s: float | None,
+    timeout_s: float | None,
+    converter_lo: float | None,
+    converter_hi: float | None,
+    awg_running: bool,
+) -> tuple[CapturePlan, dict[str, float], str]:
+    """Plan a mixed capture; return the plan, its registers and the trigger kind.
+
+    The kind is ``"analog"``, ``"logic"`` or ``"none"``. Pure, and shared with
+    the test suite's scripted-capture builder so the two cannot drift.
+    """
+    requested = sorted(c.upper() for c in channels)
+    if not requested or any(c not in ("A", "B") for c in requested):
+        raise ValueError(f"channels must be from 'A', 'B'; got {list(channels)!r}")
+    if len(set(requested)) != len(requested):
+        raise ValueError(f"duplicate channel in {list(channels)!r}")
+
+    if isinstance(trigger, str) and trigger.upper() in ("A", "B"):
+        kind = "analog"
+        channel = trigger.upper()
+        if channel not in requested:
+            raise ValueError(
+                f"trigger channel {channel!r} is not among captured channels {requested!r}"
+            )
+        if trigger_idle_s is not None:
+            raise ValueError(
+                "trigger_idle_s applies to logic triggers; an analog trigger has "
+                "its own edge filter"
+            )
+        trigger_registers = _analog_trigger(channel, trigger_falling)
+    else:
+        pattern = _trigger_pattern(trigger, trigger_falling)
+        if pattern is None:
+            kind = "none"
+            if timeout_s is None:
+                raise ValueError(
+                    "trigger=None captures on the timeout, so timeout_s=None would "
+                    "wait forever; give a timeout_s"
+                )
+            trigger_position = 0.0
+            trigger_registers = {
+                "SpockOption": 0,
+                "TriggerLogic": 0x00,
+                "TriggerMask": 0xFF,
+                "KitchenSinkA": 0,
+            }
+        else:
+            kind = "logic"
+            logic, mask = pattern
+            if ~mask & 0xC0:
+                raise ValueError(
+                    "L6 and L7 cannot trigger a mixed capture: those trigger bits are "
+                    "the analog comparators in mixed modes. Use L0 to L5, or "
+                    "capture_logic"
+                )
+            # Mixed modes compare logic bits only with the comparator trigger
+            # type; with "sampled analog" a pattern never fires (2026-12-20).
+            trigger_registers = {
+                "SpockOption": SpockOption.TriggerTypeHardwareComparator,
+                "TriggerLogic": logic,
+                "TriggerMask": mask,
+                "KitchenSinkA": 0,
+            }
+
+    plan = plan_capture(
+        model,
+        period_s=period_s,
+        nsamples=nsamples,
+        analog_channels=len(requested),
+        logic=True,
+        trigger_position=trigger_position,
+        trigger_idle_s=trigger_idle_s,
+    )
+    if converter_lo is None:
+        converter_lo = model.get("converter_lo_power_on", 0.0757598876953125)
+    if converter_hi is None:
+        converter_hi = model.get("converter_hi_power_on", 0.924224853515625)
+    kitchen_b = KitchenSinkB.AnalogFilterEnable
+    if awg_running:
+        kitchen_b |= KitchenSinkB.WaveformGeneratorEnable
+    registers = {
+        "TraceMode": plan.mode.trace_mode,
+        "BufferMode": plan.mode.buffer_mode,
+        "SampleAddress": 0,
+        "ClockTicks": plan.clock_ticks,
+        "ClockScale": plan.clock_scale,
+        "TriggerLevel": trigger_level,
+        "TriggerLogic": trigger_registers["TriggerLogic"],
+        "TriggerMask": trigger_registers["TriggerMask"],
+        "TraceIntro": plan.trace_intro,
+        "TraceOutro": plan.trace_outro,
+        "TraceDelay": 0,
+        "Timeout": _timeout_ticks(model, plan, timeout_s),
+        "TriggerIntro": plan.trigger_intro // 2,
+        "TriggerOutro": plan.trigger_outro // 2,
+        "Prelude": 0,
+        "SpockOption": trigger_registers["SpockOption"],
+        "ConverterLo": converter_lo,
+        "ConverterHi": converter_hi,
+        "KitchenSinkA": trigger_registers["KitchenSinkA"],
+        "KitchenSinkB": kitchen_b,
+        "AnalogEnable": sum(1 << (ord(c) - ord("A")) for c in requested),
+        "DigitalEnable": 0xFF,
+    }
+    return plan, registers, kind
+
+
+@dataclass(frozen=True)
+class MixedCapture:
+    """The raw result of one mixed capture.
+
+    Parameters
+    ----------
+    analog : CaptureSet
+        Raw counts per analog channel.
+    logic : Capture
+        One byte per sample; bit k is Lk.
+    cause : TraceStatus
+        Why the trace stopped.
+    """
+
+    analog: CaptureSet
+    logic: Capture
+    cause: TraceStatus
+
+
+def _analog_index(logic_index: int, channels: int) -> int:
+    """Return the analog sample that shows what logic sample ``logic_index`` shows."""
+    return math.floor((logic_index + MIXED_ANALOG_LAG_SAMPLES) / channels + 0.5)
+
+
+def capture_mixed(
+    vm: VirtualMachine,
+    channels: Sequence[str] = ("A", "B"),
+    period_s: float = 1e-3,
+    nsamples: int = 1000,
+    trigger: str | Mapping[str, int] | None = None,
+    trigger_level: float = 0.5,
+    trigger_falling: bool = False,
+    trigger_position: float = 0.25,
+    trigger_idle_s: float | None = None,
+    timeout_s: float | None = 0.1,
+    converter_lo: float | None = None,
+    converter_hi: float | None = None,
+    awg_running: bool = False,
+) -> MixedCapture:
+    """Capture analog channels and the eight logic inputs together; return raw data.
+
+    Parameters
+    ----------
+    vm : VirtualMachine
+        A connected virtual machine.
+    channels : sequence of str
+        Analog channels: ``("A",)``, ``("B",)`` or ``("A", "B")``.
+    period_s : float
+        Requested capture window in seconds.
+    nsamples : int
+        Requested logic samples; each analog channel gets
+        ``nsamples / len(channels)``. At most 6144.
+    trigger : str or mapping or None
+        ``"A"`` or ``"B"``: an edge on that analog channel through
+        ``trigger_level``. ``"L3"`` or ``{"L0": 1, "L2": 0}``: a logic edge or
+        pattern, as :func:`capture_logic`, on L0 to L5 only --- in mixed modes
+        the L6 and L7 trigger bits are the analog comparators. ``None``:
+        free-run, a timeout capture.
+    trigger_level : float
+        Analog trigger threshold as a fraction of the converter window.
+    trigger_falling : bool
+        Trigger on a falling edge (analog, or a single logic pin).
+    trigger_position : float
+        Fraction of the window before the trigger. Ignored when free-running.
+    trigger_idle_s : float, optional
+        Logic triggers only: how long the pattern must have been absent.
+    timeout_s : float, optional
+        Capture anyway after this long. Required when free-running.
+    converter_lo, converter_hi : float, optional
+        ADC window bounds. Default to the device's power-on values.
+    awg_running : bool
+        Keep the waveform generator enabled during the capture.
+
+    Returns
+    -------
+    MixedCapture
+        Raw analog counts per channel and logic bytes.
+
+    Notes
+    -----
+    **Warm-up.** The first two-channel mixed capture after any other mode
+    often comes back with CHA and CHB swapped, and every later one was right
+    (66 of 66, 2026-12-20): C-13's quirk, more often. This function discards
+    one capture on entering two-channel mixed mode, as :func:`capture` does
+    on entering dual-channel analog. Afterwards ``vm.last_analog_channels``
+    holds :data:`MIXED_TWO_CHANNEL_STATE`, so the next dual analog capture
+    takes its own warm-up.
+
+    **Alignment.** The analog record lags the logic record by
+    :data:`MIXED_ANALOG_LAG_SAMPLES` logic samples. The analog captures'
+    ``trigger_index`` and ``rate_switch_index`` already account for it;
+    :meth:`bitscope.scope.Scope.capture_mixed` builds the shared time axis.
+    """
+    model = vm.model()
+    plan, registers, kind = _mixed_setup(
+        model,
+        channels=channels,
+        period_s=period_s,
+        nsamples=nsamples,
+        trigger=trigger,
+        trigger_level=trigger_level,
+        trigger_falling=trigger_falling,
+        trigger_position=trigger_position,
+        trigger_idle_s=trigger_idle_s,
+        timeout_s=timeout_s,
+        converter_lo=converter_lo,
+        converter_hi=converter_hi,
+        awg_running=awg_running,
+    )
+    requested = sorted(c.upper() for c in channels)
+    entering = len(requested) == 2 and vm.last_analog_channels != MIXED_TWO_CHANNEL_STATE
+    # Before the first write, as capture_logic: an interrupted capture must
+    # not leave a state that lets the next capture skip its warm-up.
+    vm.last_analog_channels = None
+    if entering:
+        _mixed_once(vm, model, plan, registers, kind, requested)
+    result = _mixed_once(vm, model, plan, registers, kind, requested)
+    vm.last_analog_channels = MIXED_TWO_CHANNEL_STATE if len(requested) == 2 else None
+    return result
+
+
+def _mixed_once(
+    vm: VirtualMachine,
+    model: DeviceModel,
+    plan: CapturePlan,
+    registers: dict[str, float],
+    kind: str,
+    requested: list[str],
+) -> MixedCapture:
+    """Run exactly one mixed capture with the registers given."""
+    with vm.transaction(then=b">UD"):
+        vm.set_registers(**registers)
+    while True:
+        code, _timestamp = vm.trace_status()
+        if code != TraceStatus.Wait:
+            break
+    completed = time.monotonic()
+    cause = TraceStatus(code)
+    address = vm.read_reply_int()
+    n_analog = len(requested)
+    if n_analog == 2:
+        address -= address % 2
+    ring = plan.mode.slot_samples
+
+    def dump(dump_channel: int, count: int) -> list[int]:
+        with vm.transaction(then=b">"):
+            vm.set_registers(
+                **_dump_registers(
+                    plan,
+                    address=address,
+                    buffer_width=ring,
+                    dump_channel=dump_channel,
+                    per_channel=count,
+                )
+            )
+        vm.analog_dump_binary()
+        return decode_samples(vm.read_bytes(count), 1)
+
+    triggered = cause is TraceStatus.Done and kind != "none"
+    per_channel = plan.nsamples // n_analog
+
+    analog_rate, analog_pre, verified, notes = _timebase(model, plan, cause, n_analog)
+    traces: dict[str, Capture] = {}
+    for dump_channel, name in enumerate(requested):
+        traces[name] = Capture(
+            samples=dump(dump_channel, per_channel),
+            cause=cause,
+            plan=plan,
+            sample_width=1,
+            trigger_index=_analog_index(plan.trigger_sample, n_analog) if triggered else None,
+            clock_ticks=plan.clock_ticks,
+            clock_scale=plan.clock_scale,
+            sample_rate_sa_per_s=analog_rate,
+            sample_rate_is_verified=verified,
+            pre_trigger_sample_rate_sa_per_s=analog_pre if triggered else None,
+            notes=list(notes),
+            rate_switch_index=(
+                _analog_index(plan.rate_switch_sample, n_analog)
+                if triggered and analog_pre
+                else None
+            ),
+            completed_monotonic_s=completed,
+        )
+
+    logic_rate, logic_pre, verified, notes = _timebase(model, plan, cause, 1)
+    logic = Capture(
+        samples=dump(128, plan.nsamples),
+        cause=cause,
+        plan=plan,
+        sample_width=1,
+        trigger_index=plan.trigger_sample if triggered else None,
+        clock_ticks=plan.clock_ticks,
+        clock_scale=plan.clock_scale,
+        sample_rate_sa_per_s=logic_rate,
+        sample_rate_is_verified=verified,
+        pre_trigger_sample_rate_sa_per_s=logic_pre if triggered else None,
+        notes=list(notes),
+        rate_switch_index=plan.rate_switch_sample if triggered and logic_pre else None,
+        completed_monotonic_s=completed,
+    )
+    return MixedCapture(
+        analog=CaptureSet(traces=traces, cause=cause, plan=plan), logic=logic, cause=cause
+    )
