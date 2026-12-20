@@ -827,3 +827,275 @@ def test_a_failed_open_leaves_an_injected_vm_to_its_owner(tmp_path):
     with pytest.raises(UnitsFileError):
         Scope(vm=vm)
     assert not link.closed
+
+
+def test_an_untriggered_shot_capture_has_a_uniform_time_axis_at_the_pre_trigger_rate(
+    monkeypatch,
+):
+    """The axis of a timed-out shot capture is spaced at the rate it really had.
+
+    It was spaced at the requested rate, compressing it 2x at 10 MSa/s and 4x
+    at 20 (measured 2026-12-18; JOURNAL C-46).
+    """
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+    from tests.conftest import script_capture
+
+    request = dict(duration_s=0.4e-3, samples=4000, timeout_s=0.05)
+    probe = Scope(vm=VirtualMachine(Transport(FakeLink([(b"?", [b"?\rBS001003\r"])]))))
+    seen: dict = {}
+
+    def spy(_vm, **kwargs):
+        seen.update(kwargs)
+        raise _CaptureReachedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr("bitscope.scope.capture", spy)
+        with pytest.raises(_CaptureReachedError):
+            probe.capture(**request)
+
+    link = FakeLink(
+        script_capture(samples=[128], model=probe.model, cause=TraceStatus.Auto, **seen)
+    )
+    trace = Scope(vm=VirtualMachine(Transport(link))).capture(**request)["A"]
+    assert link.exhausted
+
+    clock_hz = probe.model.get("primary_clock_rate_hz")
+    assert trace.cause is TraceStatus.Auto
+    assert trace.uniformly_sampled
+    assert np.diff(trace.seconds) == pytest.approx(8 / clock_hz, rel=1e-9)
+    volts, rate = trace.uniform_span()
+    assert len(volts) == len(trace) and rate == pytest.approx(clock_hz / 8, rel=1e-12)
+
+
+# -- logic capture ------------------------------------------------------------
+
+
+def test_a_time_axis_with_a_separate_rate_switch():
+    """LogicShot changes rate after the edge, not at it (measured 2026-12-19)."""
+    t = time_axis(
+        10,
+        trigger_index=4,
+        sample_rate_hz=1000.0,
+        pre_trigger_sample_rate_hz=500.0,
+        rate_switch_index=6,
+    )
+    assert t[4] == 0.0
+    assert t[6] == pytest.approx(4e-3)  # two samples at the pre-trigger rate
+    assert t[9] == pytest.approx(7e-3)
+    assert t[0] == pytest.approx(-8e-3)
+    same = time_axis(
+        8, trigger_index=4, sample_rate_hz=1000.0, pre_trigger_sample_rate_hz=500.0
+    )
+    switched_at_edge = time_axis(
+        8,
+        trigger_index=4,
+        sample_rate_hz=1000.0,
+        pre_trigger_sample_rate_hz=500.0,
+        rate_switch_index=4,
+    )
+    assert np.array_equal(same, switched_at_edge)  # analog is unchanged
+
+
+def _logic_scope(cause=TraceStatus.Done, data=(0x42, 0x43), **kwargs):
+    """Return a Scope over a fake link scripted for one capture_logic call."""
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+    from tests.conftest import script_logic_capture
+
+    low = {
+        "period_s": kwargs.get("duration_s", 1e-3),
+        "nsamples": kwargs.get("samples", 1000),
+    }
+    low.update({k: v for k, v in kwargs.items() if k not in ("duration_s", "samples")})
+    link = FakeLink(script_logic_capture(samples=list(data), cause=cause, **low))
+    return Scope(vm=VirtualMachine(Transport(link))), link
+
+
+def test_a_logic_trace_unpacks_each_pin():
+    scope, link = _logic_scope(trigger="L0")
+    trace = scope.capture_logic(trigger="L0")
+    assert link.exhausted
+    assert list(trace.pin("L0")[:2]) == [0, 1]
+    assert list(trace.pin("L1")[:2]) == [1, 1]
+    assert list(trace.pin("L6")[:2]) == [1, 1]
+    for name in ("L2", "L3", "L4", "L5", "L7"):
+        assert not trace.pin(name).any()
+    assert np.array_equal(trace.pin("l0"), trace.pin("L0"))
+    assert trace.pins == ("L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7")
+    assert len(trace) == 1000
+    with pytest.raises(KeyError, match="L7"):
+        trace.pin("L8")
+
+
+def test_a_logic_trace_seconds_are_zero_at_the_trigger():
+    scope, _link = _logic_scope(trigger="L0")
+    trace = scope.capture_logic(trigger="L0")
+    assert trace.triggered
+    assert trace.seconds[trace.trigger_index] == 0.0
+    after = np.diff(trace.seconds[trace.trigger_index :])
+    assert after == pytest.approx(1 / trace.sample_rate_hz, rel=1e-9)
+
+
+def test_an_untriggered_logic_trace_has_no_trigger_index():
+    scope, _link = _logic_scope(cause=TraceStatus.Auto, trigger="L0")
+    trace = scope.capture_logic(trigger="L0")
+    assert trace.trigger_index is None
+    assert not trace.triggered
+    assert trace.seconds[0] == 0.0
+
+
+def test_free_run_reports_no_trigger_whatever_the_device_says():
+    scope, _link = _logic_scope(cause=TraceStatus.Done)
+    trace = scope.capture_logic()
+    assert not trace.triggered
+    assert trace.trigger_index is None
+    assert trace.cause is TraceStatus.Done
+
+
+def test_a_triggered_logic_shot_trace_spans_only_the_post_switch_part():
+    clock_hz = 40_000_000
+    duration = 2 * 4000 / clock_hz
+    scope, _link = _logic_scope(trigger="L0", duration_s=duration, samples=4000)
+    trace = scope.capture_logic(trigger="L0", duration_s=duration, samples=4000)
+    assert not trace.uniformly_sampled
+    assert trace.rate_switch_index == trace.trigger_index + 4
+    span, rate = trace.uniform_span()
+    assert len(span) == len(trace) - trace.rate_switch_index
+    assert rate == trace.sample_rate_hz
+    # Samples between the edge and the switch are at the pre-trigger rate.
+    step = trace.seconds[trace.trigger_index + 1] - trace.seconds[trace.trigger_index]
+    assert step == pytest.approx(1 / trace.pre_trigger_sample_rate_hz, rel=1e-9)
+
+
+# -- repeated logic capture and the host-side hold-off --------------------------
+
+
+class _FakeTime:
+    """A clock that moves only when told: by sleep() or by a capture."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def _repeating_scope(monkeypatch, causes, capture_s=0.06, status_s=0.02):
+    """Return a Scope whose capture_logic yields scripted traces, and its clock."""
+    from bitscope.scope import LogicTrace
+    from bitscope.transport import FakeLink, Transport
+    from bitscope.vm import VirtualMachine
+
+    fake_time = _FakeTime()
+    monkeypatch.setattr("bitscope.scope.time", fake_time)
+    scope = Scope(vm=VirtualMachine(Transport(FakeLink([(b"?", [b"?\rBS001003\r"])]))))
+    queue = list(causes)
+    calls: list[dict] = []
+
+    def fake_capture_logic(**kwargs):
+        calls.append(kwargs)
+        cause = queue.pop(0)
+        index = 250 if cause is TraceStatus.Done else None
+        # The status reply arrives status_s in; the dump takes the rest.
+        completed = fake_time.now + status_s
+        fake_time.now += capture_s
+        return LogicTrace(
+            samples=np.zeros(1000, dtype=np.uint8),
+            seconds=time_axis(1000, index, 1e6),
+            sample_rate_hz=1e6,
+            trigger_index=index,
+            cause=cause,
+            completed_monotonic_s=completed,
+        )
+
+    monkeypatch.setattr(scope, "capture_logic", fake_capture_logic)
+    return scope, fake_time, calls
+
+
+def test_repeated_capture_waits_out_the_hold_off_after_a_trigger(monkeypatch):
+    done = TraceStatus.Done
+    scope, fake_time, calls = _repeating_scope(monkeypatch, [done, done])
+    traces = list(scope.capture_logic_repeatedly(holdoff_s=0.5, count=2, trigger="L0"))
+    assert len(traces) == 2
+    assert all(call["trigger"] == "L0" for call in calls)
+    # The trigger was 749 us before the status reply, which came 40 ms before
+    # the dump finished; the hold-off counts from the trigger, not the dump.
+    assert fake_time.sleeps == [pytest.approx(0.5 - 0.04 - 749e-6, abs=1e-9)]
+
+
+def test_a_timed_out_capture_starts_no_hold_off_window(monkeypatch):
+    done, auto = TraceStatus.Done, TraceStatus.Auto
+    scope, fake_time, _calls = _repeating_scope(monkeypatch, [done, auto, done])
+    list(scope.capture_logic_repeatedly(holdoff_s=0.5, count=3, trigger="L0"))
+    # Only the window after the first trigger; the Auto capture opened none.
+    assert fake_time.sleeps == [pytest.approx(0.5 - 0.04 - 749e-6, abs=1e-9)]
+
+
+def test_zero_hold_off_never_sleeps(monkeypatch):
+    done = TraceStatus.Done
+    scope, fake_time, _calls = _repeating_scope(monkeypatch, [done] * 3)
+    list(scope.capture_logic_repeatedly(count=3, trigger="L0"))
+    assert fake_time.sleeps == []
+
+
+def test_count_stops_the_iteration(monkeypatch):
+    scope, _fake_time, calls = _repeating_scope(monkeypatch, [TraceStatus.Done] * 5)
+    assert len(list(scope.capture_logic_repeatedly(count=3, trigger="L0"))) == 3
+    assert len(calls) == 3
+
+
+def test_hold_off_without_a_trigger_is_refused(monkeypatch):
+    scope, _fake_time, calls = _repeating_scope(monkeypatch, [])
+    with pytest.raises(ValueError, match="trigger"):
+        scope.capture_logic_repeatedly(holdoff_s=0.1)
+    assert calls == []
+
+
+def test_a_negative_hold_off_is_refused(monkeypatch):
+    scope, _fake_time, _calls = _repeating_scope(monkeypatch, [])
+    with pytest.raises(ValueError, match="holdoff_s"):
+        scope.capture_logic_repeatedly(holdoff_s=-0.1, trigger="L0")
+
+
+# -- uniform_span returns the longer evenly sampled run -------------------------
+
+
+def test_a_split_trace_spans_its_pre_trigger_part_when_that_is_longer():
+    trace = make_trace(volts=[0.0, 1.0, 2.0, 3.0], pre_trigger_sample_rate_hz=500.0)
+    late = Trace(
+        channel=trace.channel,
+        volts=trace.volts,
+        seconds=trace.seconds,
+        counts=trace.counts,
+        sample_rate_hz=trace.sample_rate_hz,
+        trigger_index=3,
+        cause=trace.cause,
+        window_v=trace.window_v,
+        pre_trigger_sample_rate_hz=500.0,
+    )
+    volts, rate = late.uniform_span()
+    assert list(volts) == [0.0, 1.0, 2.0]
+    assert rate == 500.0
+
+
+def test_a_logic_shot_trace_spans_its_pre_switch_part_when_that_is_longer():
+    from bitscope.scope import LogicTrace
+
+    trace = LogicTrace(
+        samples=np.arange(10, dtype=np.uint8),
+        seconds=np.zeros(10),
+        sample_rate_hz=40e6,
+        trigger_index=6,
+        cause=TraceStatus.Done,
+        pre_trigger_sample_rate_hz=10e6,
+        rate_switch_index=10,  # trigger_position=1.0: nothing after the switch
+    )
+    span, rate = trace.uniform_span()
+    assert len(span) == 10
+    assert rate == 10e6

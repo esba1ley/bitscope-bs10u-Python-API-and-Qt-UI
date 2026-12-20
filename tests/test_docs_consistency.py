@@ -119,3 +119,98 @@ def test_no_page_claims_unbuilt_features_that_now_exist():
         if phrase.lower() in page.read_text().lower()
     ]
     assert not offenders, "stale status claims:\n  " + "\n  ".join(offenders)
+
+
+# -- wiring diagrams ------------------------------------------------------------
+
+WIRING = DOCS / "wiring"
+HARDWARE_OPTIONS = (
+    "--loopback-channel",
+    "--both-grounded",
+    "--logic-bench",
+    "--uart-bench",
+    "--mixed-bench",
+)
+
+
+def _benches():
+    import importlib.util
+    import sys
+
+    if "benches" not in sys.modules:
+        spec = importlib.util.spec_from_file_location("benches", WIRING / "benches.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["benches"] = module  # dataclasses look their module up by name
+        spec.loader.exec_module(module)
+    return sys.modules["benches"]
+
+
+def test_the_hardware_options_are_the_ones_the_diagrams_cover():
+    """A new wiring-dependent option needs a diagram; this list must grow with it."""
+    conftest = (ROOT / "tests" / "conftest.py").read_text()
+    registered = set(re.findall(r'addoption\(\s*"(--[a-z-]+)"', conftest))
+    not_wiring = {"--port", "--serial", "--expect-absolute"}
+    assert registered - not_wiring == set(HARDWARE_OPTIONS)
+
+
+@pytest.mark.parametrize("option", HARDWARE_OPTIONS)
+def test_every_hardware_option_has_a_wiring_diagram(option):
+    pytest.importorskip("schemdraw")
+    setups = _benches().SETUPS
+    assert any(option in setup.needed_by for setup in setups.values()), option
+    assert option in (DOCS / "bench.rst").read_text(), f"docs/bench.rst does not name {option}"
+
+
+def test_every_setup_has_its_svg():
+    pytest.importorskip("schemdraw")
+    for name in ("header", *_benches().SETUPS):
+        assert (WIRING / f"{name}.svg").is_file(), f"docs/wiring/{name}.svg missing"
+
+
+def test_the_header_table_matches_the_card():
+    pytest.importorskip("schemdraw")
+    top, bottom = _benches().HEADER
+    assert len(top) == len(bottom) == 13
+    assert top[0] == "+5V USB"
+    assert top[4:12] == ("D7", "D6", "D5", "D4", "D3", "D2", "D1", "D0")
+    assert top[-1] == "GND"
+    assert bottom[:4] == ("+3V3", "AGND", "AGND", "GPO")
+    assert bottom[4:12] == ("GND",) * 8
+    assert bottom[-1] == "GEN"
+
+
+def test_the_wiring_check_fails_when_drawing_fails():
+    """A check that cannot draw must not report the diagrams up to date."""
+    import subprocess
+
+    result = subprocess.run(
+        ["make", "-s", "-C", str(WIRING), "check", "PYTHON=false"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0, result.stdout
+    assert "up to date" not in result.stdout
+
+
+def test_building_the_docs_does_not_redraw_the_wiring():
+    """The SVGs are committed so a docs build needs no schemdraw (dry run only)."""
+    import subprocess
+
+    plan = subprocess.run(
+        ["make", "-n", "-C", str(DOCS), "html"], capture_output=True, text=True
+    ).stdout
+    assert "benches.py" not in plan
+
+
+def test_the_wiring_svgs_are_current():
+    """Every committed diagram matches a fresh render of docs/wiring/benches.py."""
+    import subprocess
+    import sys
+
+    pytest.importorskip("schemdraw")
+    result = subprocess.run(
+        ["make", "-s", "-C", str(WIRING), "check", f"PYTHON={sys.executable}"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

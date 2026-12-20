@@ -28,6 +28,7 @@ that serial port.
    overview
    using
    hardware
+   bench
    protocol
    capture
    generator

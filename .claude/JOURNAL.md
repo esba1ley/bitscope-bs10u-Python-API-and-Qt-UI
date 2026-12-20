@@ -1156,9 +1156,404 @@ closed.
 **Next:** unit 2's power-on register snapshot on its first power-up, then its
 single-unit bring-up; two-unit work from 2026-11-25.
 
+## 2026-12-18 — Phase 9.0 bench: logic capture probed
+
+**Setup.** Issue 2, Phase 9's first bench session, on unit 1. The plan called
+for the Uno; the probe used the unit's own sources instead, all at or below
+3.3 V: AWG through 1 kΩ to L0, +3.3 V through a separate 1 kΩ each to L1 and
+L6, everything else open. One toggling bit and two static highs in different
+nibbles settle packing and bit order from a single capture. The probe reads
+`LogicControl` and `Map0..7` first and refuses to run unless every pin is a
+plain input; it writes neither. `state` had run on 2026-11-22; the rest ran
+today.
+
+**Answered.** Findings and numbers: ARCHITECTURE, "Logic capture, measured".
+In one line each:
+- one byte per sample, bit k = Lk;
+- `DumpChan` and `DigitalEnable` change nothing in a Raw logic dump;
+- `TriggerMask` is active-low, against the vendor's register table and with
+  its worked example and our encoder;
+- the triggering edge lands `2 × TriggerOutro` samples before the trigger;
+- every logic mode's rate follows the vendor clock table, and one tick below a
+  mode's limit returns garbage, not an error;
+- LogicShot's pre-trigger region runs at `primary_clock / 4`, and an
+  untriggered LogicShot capture stays at that rate for the whole buffer;
+- a running generator does not appear on L4. The Phase 5 note saying it takes
+  L4 had never been measured; PLAN is corrected in place.
+
+**Two runs that measured nothing.** The first `trigger` run used
+`TriggerOutro = 0` and could not fire (C-45). The first `rates` run never
+triggered either, so every LogicShot capture read a uniform 10 MSa/s. That
+looked like "LogicShot ignores `ClockTicks`" until the probe was made to
+trigger on L0. Both files are kept as evidence; the probe now defaults to a
+filter of 2 and `rates` triggers.
+
+**Noticed, not chased.**
+- A stopped generator holds its pin at its last sample: L0 read high after one
+  `stop_waveform` and low after the next. "Stopped" does not mean 0 V.
+- Restarting from that high level gave a ragged start (~370 µs low, one pulse
+  dropped), and the run's duty cycle was 0.465 against 0.49--0.50 elsewhere.
+  The period was steady. The AWG is a frequency reference, not a duty one.
+- If analog shot modes also stay at the pre-trigger rate when they time out,
+  `Scope`'s time axis is wrong for every such capture ending `Auto`.
+
+The last two items are open questions in DECISIONS, not decisions.
+
+### Methods that paid off
+
+- **An asymmetric static pattern.** Two highs in different nibbles plus one
+  toggling bit identified bit order, packing and channel independence in one
+  capture.
+- **Checking the cause column before believing a rate.** The `Auto` beside
+  every LogicShot row was the only sign that the measurement was of the wrong
+  region.
+
+**Later the same day: the analog question, settled.** With the generator
+jumpered to CHA, `spike/probe_shot_timeout.py` took AnalogShot captures at 8,
+10 and 20 MSa/s, once triggered and once with the level set above the signal.
+Untriggered, every record was a uniform 5 MSa/s. The driver had been labelling
+those records with the requested rate, so it was a bug rather than an open
+question (C-46). Fixed test-first in `capture`, with a protocol test at each
+of the `capture` and `Scope` layers and a hardware test, each watched failing
+without the fix.
+
+**Next:** logic modes in the capture planner (Logic, LogicFast, LogicShot
+within their measured limits), then `Scope.capture_logic` returning a
+`LogicTrace` with a cause-dependent timebase.
+
+## 2026-12-19 — `Scope.capture_logic`
+
+**Designed with the bench owner, then measured before built.** The trigger is
+a pin pattern with a single-pin shorthand (owner's choice over single-pin
+only). The owner added two hold-offs during design: an idle qualifier in the
+device (`trigger_idle_s`, the vendor's "hold-off filter", `TriggerIntro`) and
+a classic hold-off since the previous trigger across repeated captures
+(`holdoff_s`). They are named apart because a bench-scope user reads
+"hold-off" as the second one. A builder check of the written design added
+LogicShot to the bench checks and caught the dual-channel warm-up interaction
+(C-13).
+
+**The bench checks tripped the design's gate.** The logic edge lands
+`2·TriggerOutro` register units *before* `TraceIntro`, the reverse of analog.
+Triggered LogicShot changes rate at `TraceIntro`, after the edge. A time axis
+therefore needs two indices where the design had assumed one. Two more
+findings: `TriggerIntro = 1` placed edges unrepeatably, and a trigger
+comparing nothing never fires, so free-run is a timeout capture. Work stopped
+and the bench owner approved three amendments: a rate-switch index in
+`time_axis`/`Capture`/`LogicTrace`, a 4-sample minimum idle, and timeout
+free-run. Numbers: ARCHITECTURE, "Logic capture, measured".
+
+**Built bottom-up, test-first**, in five commits:
+- the planner's logic branch, with `trigger_sample` still the one authority
+  for the edge (C-24);
+- `capture_logic(vm, ...)`, sharing `_timeout_ticks` and `_timebase` factored
+  out of the analog path;
+- `LogicTrace` and `Scope.capture_logic`;
+- `capture_logic_repeatedly`, tested on a fake clock;
+- hardware tests behind a new `--logic-bench` flag.
+
+All nine logic hardware tests pass on unit 1, and so does the rest of the
+hardware tier with the logic wiring in place.
+
+**A first look at the edge data was misleading.** One run's `intro=1` rows
+read −33 and −43 against −16 expected. Printing the raw bits showed clean
+edges; two reruns showed the scatter was `TriggerIntro = 1` itself. Repeating
+before interpreting is what separated "the rule is wrong" from "this setting
+is unreliable".
+
+**Review minors, fixed the same day.** The final review's eleven minors were
+all fixed, test-first where behaviour changed:
+- the hold-off now counts from the status reply, not the end of the dump;
+- `uniform_span()` returns the longer evenly sampled side, for analog too;
+- patterns refuse duplicate pins and non-integer levels;
+- the timeout error names the idle qualifier and `timeout_s=None`;
+- three hardware gaps are closed.
+
+One of those, pinning LogicShot's rate switch on hardware, first failed on a
+correct time axis. The generator, not the axis, was at fault: at 65 kHz and
+62.5 kHz its square-wave edges jitter period to period by up to ~1.8 µs
+(ARCHITECTURE). The test now uses 50 kHz and only the period straddling the
+switch. It also asserts that the wrong axis would fail, so it cannot pass
+vacuously.
+
+**Next:** the UART decoder (D-0028), then VCD export.
+
+## 2026-12-19 — UART decoder
+
+**Designed for the bench owner's use:** short bursts of Arduino serial debug
+output, decoded to bytes with timestamps. A pure function in
+`bitscope/uart.py` (owner's choice over a `LogicTrace` method), written from
+the protocol definition (D-0028). A builder check settled three points:
+- the sketch holds TX high across its baud switch, so the trigger never sees
+  a false edge;
+- uploads are manual, because the Uno also carries `reference_clock`;
+- the first edge needs a frame of idle, so a record starting mid-frame
+  cannot produce a wrong byte without an error flag.
+
+**Tolerance was measured, not assumed.** The design said ±5%. Ideal
+waveforms showed 5.25% slow and 4.0% fast at 10 samples per bit. My
+explanation for the gap, edge lateness, predicted that timing from the
+edge's midpoint would widen the fast side. It didn't; it narrowed the slow
+side. Reverted, and the measured figures pinned by a test.
+
+**On the bench**, after the owner approved replacing `reference_clock` on
+the Uno, the first burst decoded A..Z exactly. The design's recipe was wrong,
+though: `timeout_s=1.0` exceeds the device's counter, which spans the wait
+and the post-trigger record together (~0.41 s). The error message, improved
+in the morning's review fixes, said exactly that. All eleven Uno tests then
+passed: 9600--115200 in 8N1, 8E1 and 8N2 at the ends, all 256 values. The
+static-pins logic test had assumed L4 open, so it learnt about the Uno on it.
+
+**Phase 9 exit criterion 1 met.** Next: VCD export, and PulseView decoding
+an exported file (criterion 2).
+
+## 2026-12-19 — Bench wiring diagrams and capture figures
+
+**Asked for** by the bench owner: figures of logic capture and UART decoding,
+and wiring diagrams so anyone can reproduce the hardware tests.
+
+**The pinout card changed what could be drawn.** The owner photographed the
+card shipped with the unit. It gave four things:
+- the header's physical order, which nothing in the repository recorded;
+- the card's `D0`..`D7` names for what the driver calls `L0`..`L7`;
+- the input ratings, including "do not exceed 12 V on any logic pin";
+- 20 pF on the logic inputs, against the distributor's 10 pF.
+
+The card is the vendor's artwork, so the owner chose to redraw the header
+rather than publish the photo. The photo is gitignored and cited in
+RESEARCH_RESULTS. Whether its 12 V rating settles PLAN's 5 V-on-L0..L3
+question is left to the owner.
+
+**Built:** schemdraw (owner's choice over PlantUML and KiCad) draws the
+header and six bench schematics from one table, `docs/wiring/benches.py`.
+- Each diagram puts the pins it uses on the real header and numbers them.
+- The SVGs are committed, and a `make check` catches a stale one.
+- Consistency tests tie the table to the suite: a new wiring-dependent pytest
+  option fails until it has a diagram.
+- A new page, "Hardware test benches", carries the header, the ratings, a
+  section per bench and the exact commands.
+- `spike/plot_logic_figures.py` shot three figures from the live bench into
+  `docs/using.rst`: the LogicShot timing diagram, the idle qualifier, and a
+  decoded Uno burst.
+
+**Two claims I caught myself making.**
+- My first loopback diagram had an "optional" AGND-to-GND jumper, resting on
+  an unverified claim that the grounds join inside the unit. It was removed.
+- The timing figure's zoom showed this capture's edge one sample before
+  `trigger_index`, within the measured ±1, but its caption said "the edge".
+  The caption now says "within one sample".
+
+The absolute-volts diagram is drawn direct because the records don't say
+whether unit 1's 3.3 V rail had a series resistor. It's flagged on the
+diagram and to the owner.
+
+**The bench owner answered the open points the same day:**
+- The clock and absolute-volts benches were grounded to AGND, and the 3.3 V
+  rail went through 1 kΩ. The diagrams and README are now exact, and the
+  1 kΩ biased unit 1's voltage anchor 0.1 % low, inside its 2 %.
+- The card's 12 V rating settles 5 V on L0..L3, recorded as D-0034.
+- PulseView will be built from source as a separate project, because sigrok's
+  macOS downloads crash here. Phase 9 criterion 2 waits on that.
+
+**Next:** VCD export (design awaiting approval).
+
+## 2026-12-19 — VCD export
+
+**Built test-first from the approved design**, with one refinement found
+while working out the details. The time unit must be no larger than *half*
+the shortest sample interval. At a whole interval, unit 1's slightly fast
+clock (0.99993 µs at 1 MSa/s) would put two samples on one timestamp within
+about 7000 samples, and an edge would vanish without any sign. A test pins
+it.
+
+The writer is checked by a reader written separately from the format, not by
+reusing the writer's own logic. Every sample of every pin round-trips for
+uniform, LogicShot and untriggered traces. On the bench, a real Uno burst
+went to VCD, was read back, rebuilt and decoded, and gave the 64 bytes
+sent.
+
+**Open:** opening the files in PulseView and `sigrok-cli`. sigrok's macOS
+downloads crash on the bench host, and the bench owner will build PulseView
+from source as a separate project. Until then the sigrok command lines in
+`docs/using.rst` are labelled untried.
+
+## 2026-12-19 — sigrok reads the VCD files
+
+The bench owner built `sigrok-cli` and PulseView from source, at
+`~/sr_macosx/bin`, because sigrok's macOS downloads crash here.
+
+**`sigrok-cli` decodes exported captures.**
+- A synthetic burst at the Uno's +2.1% baud decoded to all 79 bytes. It's
+  now a test that runs when `SIGROK_CLI` is set.
+- A real Uno burst decoded to its 64 bytes, plus the sketch's `DONE\r\n`,
+  exactly as `decode_uart` sees it. The file is kept as evidence.
+- **The docs' untried command was wrong.** sigrok prefixes the VCD scope to
+  channel names, so the channel is `bitscope.uno_tx`, not `uno_tx`. The first
+  run warned and decoded on a default channel by luck.
+
+**The BitScope had to be power-cycled first.** It was found streaming `0xFF`
+unprompted and ignoring the driver's reset, with no process holding its
+port. A probe from sigrok's first run is the likely cause, but it is
+unconfirmed. The docs advise importing files rather than scanning for
+devices while a BitScope is attached.
+
+**PulseView, the same day: criterion 2 met.** The bench owner imported the
+evidence file into PulseView, started with `pulseview -D -c`, and added the
+UART decoder on `bitscope.uno_tx` at 115200. It read 0x20 through 0x5F,
+then `DONE`. Its `--help` shows it auto-scans for devices unless given `-D`,
+which makes that scan the likely cause of the `0xFF` episode. The docs now
+say to start it with `-D` while a BitScope is attached.
+
+## 2026-12-20 — Mixed analog-and-logic capture
+
+The last of Phase 9's work. The bench owner asked for both analog channels
+and all eight logic inputs together, triggered on either. The bench owner
+ruled up front: if L6 and L7 cannot trigger in mixed mode, refuse them; if
+the bench blocks something, ship what works and record the limit.
+
+**Measured first** (`spike/probe_mixed.py`, `spike/mixed_checks/`), on a
+bench that is the loopback, logic and UART benches plus the Uno's TX on CHB:
+- the 6144-sample rings, and the logic byte on `DumpChan` ≥ 128;
+- every mode's rates;
+- the analog record's constant 3-logic-sample lag, timed on the Uno's fast
+  edges because the generator's are too slow to tell a delay from an
+  offset;
+- the C-13-style swap on entry.
+
+**Three things went differently than designed:**
+- **Edge placement follows the mode, not the trigger kind.** The design had
+  it the other way. Both kinds land at `TraceIntro − trigger_outro`, so the
+  planner needed no trigger-kind field at all.
+- **The logic trigger needs SpockOption's comparator trigger type.** With
+  "sampled analog" (what pure logic mode uses) a pattern never fires.
+  Level triggers (`TriggerIntro` 0) never fire at all. Found by mapping each
+  bit as an edge trigger.
+- **The end address's parity looked like it predicted the swap.** It did in
+  one run, then reversed in the next. What held across both was "first
+  capture after another mode", so the fix is C-13's warm-up.
+
+**Two findings came from the bench tests and the figure, not the probe:**
+- A warm-up armed with the caller's trigger consumed the Uno's one burst
+  (C-47).
+- With an analog trigger, logic bits 6 and 7 carry the comparators, not
+  L6/L7. The mixed figure showed "L6", which is tied high, toggling with
+  the UART line. Shipped as a limit: those pins are marked unavailable and
+  refused by name.
+
+Hardware tier: 102 passed, 2 skipped with every bench wired.
+
+**Open:**
+- Whether `capture()`'s own dual-channel warm-up has C-47's flaw. It arms
+  with the caller's trigger too [Likely]. Not changed here: it is outside
+  this work, and the change wants its own bench check.
+- Whether end-address parity has anything to do with C-13. Probably not,
+  given the reversal; untested for pure analog chop.
+- Whether a dump alone also settles C-13's analog phase. The mixed finding
+  says the dump, not the capture, does it. If the same holds for analog,
+  `capture()`'s warm-up could shrink to one short capture and a 2-sample
+  dump.
+
+## 2026-12-20 — Phase 9 closed
+
+All four exit criteria are met, and the bench owner agreed to close the phase
+with mixed capture built and its limits recorded (D-0035). The final full
+hardware tier, with every bench wired (loopback, logic, UART, mixed), passed
+104 with 2 skipped. The sigrok-cli cross-check and the wiring check also
+passed.
+
+The phase's specs and plans in `.claude/specs/` were deleted on closing, as
+that directory's rule asks. ARCHITECTURE, DECISIONS and this journal carry
+what they held, and git history keeps the documents themselves.
+
+**Carried forward:**
+- `capture()`'s dual-channel warm-up: C-47's flaw, and whether a dump alone
+  settles the analog phase too.
+- Untested warm-up skipping when switching between two-channel mixed modes.
+- The deferred minors from the last two reviews.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
+
+### C-47 · A warm-up capture that consumed the event it was warming up for
+
+**What happened.** `capture_mixed` discards one capture on entering
+two-channel mode, so the channels settle into their places (C-13's fix,
+copied). It armed that warm-up with the caller's own trigger. With a one-shot
+source, an Uno sending one burst, the warm-up triggered on the burst. The
+capture that counted then waited for a second burst that never came, and
+timed out with an idle line.
+
+**How it surfaced.** Every two-channel hardware test triggered on L4 failed,
+and every one-channel test passed. The difference was the warm-up. The
+protocol tests could not see it: they script both exchanges, and a script has
+no events to consume.
+
+**The fix, in three attempts:**
+1. **A warm-up that free-runs on a short timeout in the caller's timebase.**
+   The final review then found it could not enter two-channel mode for any
+   window past ~0.56 s: its timeout overflowed the counter.
+2. **A short, unprescaled warm-up with no dump.** It left 20 of 20 entries
+   swapped, because the dump, not the capture, settles the order.
+3. **A short warm-up plus a 2-sample dump.** About 80 ms. The full dump had
+   taken ~150 ms, which raced the Uno's burst.
+
+The bench tests pass. Each step had a test that failed first.
+
+**The reusable part.** A step added to fix device state was given the
+caller's settings because they were to hand, not because it needed them.
+Give such a step the least it needs. But find out what "the least" is by
+measuring: "it is the capture that settles it" was inherited from C-13's
+prose, and was wrong. `capture()`'s own warm-up arms with the caller's
+trigger and dumps everything; it is open.
+
+### C-46 · Timed-out shot captures were labelled with a rate they never had
+
+**What happened.** C-30 established that shot modes sample the pre-trigger
+region at a fixed rate and the post-trigger region at the requested one, and
+`capture` reported both. It did so only for captures that triggered. For one
+that timed out it reported the requested rate for the whole record. The device
+never leaves its pre-trigger clock without a trigger, so the record was really
+uniform at `primary_clock / 8`. The time axis came out 1.6--4x too short, and
+`uniform_span` handed analysis the whole record at the wrong rate. A 50 kHz
+tone read 100 kHz at 10 MSa/s.
+
+**How it surfaced.** A logic probe that never triggered found LogicShot
+uniformly at its pre-trigger rate (C-45). That raised the analog question,
+and one untriggered AnalogShot capture answered it. No test covered a shot
+capture ending `Auto`: C-30's tests all triggered, because the behaviour being
+fixed then was the one after the trigger.
+
+**The fix.** `capture` reports an `Auto` shot capture as uniform at the
+pre-trigger rate. `time_axis` and `uniform_span` needed no change.
+
+**The reusable part.** A behaviour discovered on the triggered path was
+assumed on the untriggered path rather than measured there. When a fix
+depends on how a capture ended, test every way it can end. `Stop` is still
+unmeasured.
+
+### C-45 · A trigger probe whose trigger could not fire
+
+**What happened.** `spike/probe_logic.py trigger` wrote `TriggerIntro` and
+`TriggerOutro` from a `--filter` option defaulting to 0. The vendor page says
+the outro "must be one or more". All 16 `TriggerLogic`/`TriggerMask`/
+`SpockOption` combinations ended `Auto`, which read at first as "the logic
+trigger does not work in any encoding". The `rates` probe then inherited a
+mask of `0x00`, which never matches the bench pattern, so its LogicShot rows
+measured only the pre-trigger rate.
+
+**How it surfaced.** Sixteen timeouts in sixteen combinations is not a
+pattern a real encoding produces; the vendor's trigger section was reread
+before any conclusion was drawn. Rerun with a filter of 2, four combinations
+fired and the rest failed exactly as the mask's polarity predicts.
+
+**The fix.** `--filter` defaults to 2, with a comment saying why 0 is wrong;
+`rates` now triggers on L0 rising.
+
+**The reusable part.** A probe that can only time out tests the probe, not
+the device. When every case fails the same way, suspect the shared setup
+first. And a measurement in a mode whose behaviour depends on the trigger is
+valid only when the trigger fired: check the cause before the number.
 
 ### C-44 · Evidence that kept the conclusion and dropped the data
 

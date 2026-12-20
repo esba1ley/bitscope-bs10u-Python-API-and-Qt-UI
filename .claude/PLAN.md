@@ -366,7 +366,9 @@ bench owner's call, not a criterion this plan can mark met on its own.
 
 While the gear is out, this is also the session that unblocks all eight logic
 channels (Phase 6), since the external source removes the constraint that L4 is
-lost to the generator.
+lost to the generator. *Corrected 2026-12-18:* there was no such constraint. A
+running generator does not appear on L4 (ARCHITECTURE, "Logic capture,
+measured"); the claim was never measured.
 
 ---
 
@@ -681,7 +683,7 @@ Also waiting on that bench session, beyond the criteria:
 
 ---
 
-## Phase 9 — Logic capture, UART decode and VCD export
+## Phase 9 — Logic capture, UART decode and VCD export  ✅ COMPLETE (2026-12-20)
 
 **Entry:** Phase 8. The Arduino Uno on the bench. Issue 2.
 
@@ -695,8 +697,10 @@ returning a `LogicTrace`; a UART decoder written from the protocol definition
 (D-0028); VCD export; the Uno as an automated fixture, its sketch committed and
 uploaded with `arduino-cli`. Mixed analog-and-logic capture last, after its
 trigger-bit overlap is understood. Every Uno line passes a 1 kΩ series
-resistor; L0..L3 also get a divider until 5 V on them is confirmed, since the
-pin map's `ANALG` (D0..D3 only) suggests those reach analog-capable pins.
+resistor; ~~L0..L3 also get a divider until 5 V on them is confirmed, since the
+pin map's `ANALG` (D0..D3 only) suggests those reach analog-capable pins.~~
+*Ruled 2026-12-19 (D-0034):* the vendor's pinout card rates every logic pin to
+12 V, so no divider; the 1 kΩ stays.
 
 ### Exit criteria
 
@@ -708,7 +712,73 @@ pin map's `ANALG` (D0..D3 only) suggests those reach analog-capable pins.
 
 ### Outcome
 
-Not started.
+**Complete 2026-12-20. All four exit criteria are met:**
+- UART decodes exactly at 9600–115200 baud in 8N1, 8E1 and 8N2.
+- PulseView decodes an exported VCD.
+- Every logic and mixed mode in the planner has its rate measured.
+- Matrix, lint and docs are green; the hardware tier passes with every
+  bench wired.
+
+**Shipped as recorded limits** (D-0035):
+- L6 and L7 cannot trigger a mixed capture, and an analog trigger leaves
+  them uncaptured.
+- Only the ClockScale values 2, 10 and 100 were measured in mixed modes.
+
+**Not done, and handed on:**
+- `capture()`'s own dual-channel warm-up arms with the caller's trigger and
+  dumps the whole record. It can miss a one-shot event, as the mixed one
+  did (JOURNAL C-47). It needs its own bench check.
+- Switching between two-channel mixed modes skips the warm-up, unmeasured.
+- A GUI logic view stays a later milestone (D-0027).
+
+The history follows.
+
+**9.0, the first bench session, done 2026-12-18** with the unit's
+own sources rather than the Uno: the questions the vendor documentation left
+open are answered, one of them against its prose (`TriggerMask` is
+active-low). Each logic mode's rate and tick limits are measured; L4 is not
+taken by the generator. Details: ARCHITECTURE, "Logic capture, measured".
+Raised: whether a timed-out *analog* shot capture also stays at its
+pre-trigger rate --- it does, and the driver mislabelled such captures; fixed
+the same day (JOURNAL C-46) --- and whether `stop_waveform` should park the
+output at 0 V (DECISIONS, open questions). The three logic modes are in the
+planner, within their measured limits; ~~mixed modes are not~~ (mixed modes
+followed 2026-12-20, below).
+`Scope.capture_logic` landed 2026-12-19, with pin-pattern triggers, an idle
+qualifier in the device and a host-side hold-off across repeated captures
+(`capture_logic_repeatedly`); its bench checks found the edge lands *before*
+`TraceIntro` and LogicShot switches rate after the edge, not at it
+(ARCHITECTURE). Hardware tests run with `--logic-bench`.
+
+The UART decoder (`bitscope/uart.py`, D-0028) landed 2026-12-19, with the Uno
+as an automated fixture (`bench/arduino/uart_burst`, `--uart-bench`). **Exit
+criterion 1 is met:** known bytes decode exactly from the Uno at 9600,
+19200, 38400, 57600 and 115200 in 8N1, and at 9600 and 115200 in 8E1 and
+8N2. L0..L3 were never exercised at 5 V, because the fixture uses L4.
+~~Whether 5 V on them is safe is still open.~~ Settled by the bench owner
+from the card's 12 V rating (D-0034). VCD export (`bitscope/vcd.py`) landed
+2026-12-19: a real Uno burst exported, read back by an independent reader
+and decoded gives the bytes sent. `sigrok-cli` (built from source by the
+bench owner) decodes a real exported Uno burst to the bytes sent, and
+**criterion 2 is met**: PulseView, started with `-D` and importing that
+file, decodes 0x20..0x5F then `DONE` (the bench owner, 2026-12-19). ~~Criterion 2
+(PulseView decodes an exported VCD) waits on PulseView: sigrok's macOS
+downloads crash on the bench host, and the bench owner will build it from
+source as a separate project.~~ *Superseded the same day:* built and checked.
+
+**Mixed capture landed 2026-12-20**: `Scope.capture_mixed`, with all six mixed
+modes measured first (ARCHITECTURE, "Mixed capture, measured"). Both trigger
+kinds work: analog on CHA or CHB, and logic on L0..L5. A logic pattern fires
+only with the comparator trigger type. Limits shipped and recorded, as the
+bench owner ruled (ship what works):
+- L6 and L7 cannot trigger a mixed capture;
+- with an analog trigger they are not captured at all, because their bits
+  carry the comparators;
+- the analog record lags the logic by 3 samples, which the driver corrects
+  to ±1.
+
+The bench found a warm-up capture consuming the trigger (JOURNAL C-47), and
+the fix went in test-first. Hardware tests run with `--mixed-bench`.
 
 ---
 

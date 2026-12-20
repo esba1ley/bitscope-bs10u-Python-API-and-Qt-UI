@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 import itertools
 import pathlib
-from typing import TYPE_CHECKING
+from collections.abc import Mapping, Sequence
 
 import pytest
 
@@ -24,9 +24,6 @@ from bitscope.models import DeviceModel, identify
 from bitscope.transport import FakeLink, Transport
 from bitscope.units import load_units, resolve_model
 from bitscope.vm import VirtualMachine, encode_writes
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 REPO = pathlib.Path(__file__).parent.parent
@@ -69,6 +66,34 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default="A",
         choices=("A", "B"),
         help="analog channel the generator output is jumpered to",
+    )
+    parser.addoption(
+        "--logic-bench",
+        action="store_true",
+        default=False,
+        help=(
+            "the Phase 9 logic bench is wired: generator through 1 kohm to L0, "
+            "+3.3 V through 1 kohm each to L1 and L6, every other L input open"
+        ),
+    )
+    parser.addoption(
+        "--uart-bench",
+        action="store",
+        default=None,
+        metavar="UNO_PORT",
+        help=(
+            "serial port of an Uno running bench/arduino/uart_burst, its D1 (TX) "
+            "through 1 kohm to L4 and its GND to the BitScope's"
+        ),
+    )
+    parser.addoption(
+        "--mixed-bench",
+        action="store_true",
+        default=False,
+        help=(
+            "the mixed bench: the loopback on A, the logic and UART benches, and "
+            "the Uno's TX through 1 kohm to CHB, its GND to the AGND below CHB"
+        ),
     )
     parser.addoption(
         "--both-grounded",
@@ -313,6 +338,164 @@ def script_capture(
     return script
 
 
+def script_logic_capture(
+    *,
+    revision: str | None = "BS001003",
+    samples: Sequence[int],
+    model: DeviceModel | None = None,
+    cause: TraceStatus = TraceStatus.Done,
+    timestamp: int = 0,
+    period_s: float = 1e-3,
+    nsamples: int = 1000,
+    trigger=None,
+    trigger_falling: bool = False,
+    trigger_position: float = 0.25,
+    trigger_idle_s: float | None = None,
+    timeout_s: float | None = 0.1,
+    awg_running: bool = False,
+    address: int | None = None,
+) -> list[tuple[bytes, list[bytes]]]:
+    """Build a :class:`FakeLink` script for one logic capture exchange.
+
+    The logic counterpart of :func:`script_capture`: the configuration batch
+    with ``>UD``, the trace status and address, then the Raw dump of one byte
+    per sample. Registers come from the driver's own ``_logic_setup`` and
+    ``_dump_registers``; the reply framing carries the same caveat as
+    :func:`script_capture` --- consistent with the driver, not recorded from
+    the device. ``address`` is the buffer address the trace reports ending
+    at; the default, ``nsamples``, keeps the dump from wrapping.
+    """
+    from bitscope.capture import _logic_setup
+
+    if cause is TraceStatus.Wait:
+        raise ValueError("the final status of a trace cannot be Wait")
+    if model is None:
+        model = identify(revision or "BS001003")
+    plan, registers, _ = _logic_setup(
+        model,
+        period_s=period_s,
+        nsamples=nsamples,
+        trigger=trigger,
+        trigger_falling=trigger_falling,
+        trigger_position=trigger_position,
+        trigger_idle_s=trigger_idle_s,
+        timeout_s=timeout_s,
+        awg_running=awg_running,
+    )
+    script: list[tuple[bytes, list[bytes]]] = []
+    if revision is not None:
+        script.append((b"?", [b"?\r" + revision.encode("ascii") + b"\r"]))
+    configure = encode_writes(registers) + b">UD"
+    address = plan.nsamples if address is None else address
+    status = f"{int(cause):x}\r{timestamp:x}\r{address:x}\r".encode("ascii")
+    script.append((configure, [configure, status]))
+    dump = (
+        encode_writes(
+            _dump_registers(
+                plan,
+                address=address,
+                buffer_width=model.get("capture_buffer_bytes"),
+                dump_channel=0,
+                per_channel=plan.nsamples,
+            )
+        )
+        + b">"
+    )
+    counts = list(itertools.islice(itertools.cycle(samples), plan.nsamples))
+    script.append((dump, [dump]))
+    script.append((b"A", [b"A", bytes(c & 0xFF for c in counts)]))
+    return script
+
+
+def script_mixed_capture(
+    *,
+    revision: str | None = "BS001003",
+    analog_samples: Mapping[str, Sequence[int]] | Sequence[Mapping[str, Sequence[int]]],
+    logic_samples: Sequence[int] | Sequence[Sequence[int]],
+    captures: int = 1,
+    model: DeviceModel | None = None,
+    cause: TraceStatus = TraceStatus.Done,
+    timestamp: int = 0,
+    address: int | None = None,
+    **request,
+) -> list[tuple[bytes, list[bytes]]]:
+    """Build a :class:`FakeLink` script for ``captures`` mixed capture exchanges.
+
+    Each exchange: the configuration batch with ``>UD``, the trace status and
+    address, then one Raw dump per analog channel (``DumpChan`` 0, 1) and one
+    for logic (``DumpChan`` 128), all from the same start in a **6144-sample
+    ring** --- written here as a literal, not read from the driver, so a driver
+    that wraps at the wrong size fails against it. ``analog_samples`` and
+    ``logic_samples`` may be lists, one per exchange, to tell a discarded
+    warm-up from the capture that counts. ``request`` takes
+    :func:`bitscope.capture.capture_mixed`'s own arguments.
+    """
+    import inspect
+
+    from bitscope.capture import _mixed_setup, capture_mixed
+
+    if cause is TraceStatus.Wait:
+        raise ValueError("the final status of a trace cannot be Wait")
+    if model is None:
+        model = identify(revision or "BS001003")
+    # The driver's own defaults, so a test passes only what it varies.
+    defaults = {
+        name: parameter.default
+        for name, parameter in inspect.signature(capture_mixed).parameters.items()
+        if name != "vm"
+    }
+    request = {**defaults, **request}
+    plan, registers, _kind = _mixed_setup(model, **request)
+    channels = sorted(c.upper() for c in request.get("channels", ("A", "B")))
+    per = plan.nsamples // len(channels)
+    if isinstance(analog_samples, Mapping):
+        analog_samples = [analog_samples] * captures
+    if logic_samples and not isinstance(logic_samples[0], Sequence):
+        logic_samples = [logic_samples] * captures
+    end = plan.nsamples if address is None else address
+    end -= end % 2 if len(channels) == 2 else 0
+    script: list[tuple[bytes, list[bytes]]] = []
+    if revision is not None:
+        script.append((b"?", [b"?\r" + revision.encode("ascii") + b"\r"]))
+    from bitscope.capture import _mixed_warm_up_registers
+
+    for k in range(captures):
+        # Of two exchanges, the first is the driver's free-running warm-up.
+        staged = (
+            _mixed_warm_up_registers(model, plan, registers) if k < captures - 1 else registers
+        )
+        configure = encode_writes(staged) + b">UD"
+        reported = plan.nsamples if address is None else address
+        status = f"{int(cause):x}\r{timestamp:x}\r{reported:x}\r".encode("ascii")
+        script.append((configure, [configure, status]))
+        if k < captures - 1:
+            # The warm-up dumps two samples of channel 0 --- the dump, not the
+            # capture, settles the channel order (2026-12-20).
+            dumps = [(0, "warm-up", 2, [0])]
+        else:
+            dumps = [(i, c, per, analog_samples[k][c]) for i, c in enumerate(channels)]
+            dumps.append((128, "logic", plan.nsamples, logic_samples[k]))
+        for dump_chan, _name, count, values in dumps:
+            dump = (
+                encode_writes(
+                    {
+                        "SampleAddress": (end - plan.nsamples) % 6144,
+                        "DumpMode": 0,
+                        "DumpChan": dump_chan,
+                        "DumpCount": count,
+                        "DumpRepeat": 1,
+                        "DumpSend": 1,
+                        "DumpSkip": 0,
+                    }
+                )
+                + b">"
+            )
+            data = list(itertools.islice(itertools.cycle(values), count))
+            script.append((dump, [dump]))
+            script.append((b"A", [b"A", bytes(v & 0xFF for v in data)]))
+    return script
+
+
 def resolve_hardware_port(explicit: str | None, serial: str | None) -> str:
     """Resolve the hardware tier's device node: port, else serial, else discovery.
 
@@ -358,6 +541,51 @@ def port(request: pytest.FixtureRequest) -> str:
     return resolve_hardware_port(
         request.config.getoption("--port"), request.config.getoption("--serial")
     )
+
+
+@pytest.fixture
+def logic_bench(request: pytest.FixtureRequest) -> None:
+    """Skip unless the Phase 9 logic wiring is declared present.
+
+    Declared rather than detected, like :func:`both_grounded`: a static-high
+    pin and an open one look alike to a probe that does not know which is
+    which. The wiring is in ARCHITECTURE, "Logic capture, measured".
+    """
+    if not request.config.getoption("--logic-bench"):
+        pytest.skip("needs --logic-bench: AWG to L0, +3.3 V to L1 and L6, via 1 kohm")
+
+
+@pytest.fixture
+def mixed_bench(request: pytest.FixtureRequest) -> None:
+    """Skip unless the mixed bench (on top of the logic and UART benches) is declared."""
+    if not request.config.getoption("--mixed-bench"):
+        pytest.skip(
+            "needs --mixed-bench: the loopback on A, the logic and UART benches, "
+            "and Uno TX -> 1k -> CHB"
+        )
+
+
+@pytest.fixture(scope="module")
+def uart_burst(request: pytest.FixtureRequest):
+    """Yield the Uno UART fixture, skipping unless ``--uart-bench`` names its port.
+
+    A Uno that is there but not running the sketch is a failure, not a skip:
+    the flag declares the bench ready. The error names the upload command.
+    """
+    import importlib.util
+
+    port = request.config.getoption("--uart-bench")
+    if not port:
+        pytest.skip("needs --uart-bench=<uno port>: bench/arduino/uart_burst, D1 -> 1k -> L4")
+    path = pathlib.Path(__file__).resolve().parent.parent / "bench" / "uart_burst.py"
+    spec = importlib.util.spec_from_file_location("bench_uart_burst", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fixture = module.UartBurst(port)
+    try:
+        yield fixture
+    finally:
+        fixture.close()
 
 
 @pytest.fixture

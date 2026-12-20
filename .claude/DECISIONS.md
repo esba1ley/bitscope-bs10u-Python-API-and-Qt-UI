@@ -5,6 +5,61 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0035 — Mixed capture ships what the hardware allows, with L6 and L7 limited
+
+**Status:** Accepted · 2026-12-20
+
+**Context:** The bench owner wanted both analog channels and all eight logic
+inputs captured together, triggered on either analog channel or any logic
+input. In analog modes the comparator triggers use bits 7 and 6 of the same
+trigger pattern that selects L7 and L6 in logic mode. What those bits meant
+in mixed mode was unknown until measured.
+
+**Decision:** The bench owner ruled on 2026-12-19, before the measurements:
+if bits 6 and 7 are the comparators in mixed mode, refuse L6 and L7 as
+triggers there; and if the bench blocks anything, ship what works and record
+the limit. The bench then showed (ARCHITECTURE, "Mixed capture, measured"):
+- bits 6 and 7 are the comparators for triggering;
+- in the captured data, under an analog trigger, they also hold the
+  comparator outputs.
+
+So:
+- `capture_mixed` refuses L6 and L7 triggers by name;
+- after an analog trigger, `LogicTrace.unavailable_pins` lists L6 and L7,
+  and `pin()` and VCD export refuse them;
+- a logic trigger or free-running captures all eight.
+
+**Consequences:**
+- A mixed capture can trigger on CHA, CHB or L0..L5, and loses L6 and L7
+  only when the trigger is analog.
+- Code that reads a pin from a mixed trace must expect a `ValueError` for
+  L6 or L7 after an analog trigger, rather than receiving comparator bits
+  as if they were pins.
+
+---
+
+## D-0034 — 5 V logic on D0..D3 (L0..L3) needs no divider
+
+**Status:** Accepted · 2026-12-19
+
+**Context:** PLAN Phase 9 required a divider on L0..L3 for any 5 V source
+"until 5 V on them is confirmed". The pin map's `ANALG` option (D0..D3 only)
+suggested those inputs reach analog-capable pins on the dsPIC. Nothing had
+exercised them at 5 V: the UART fixture uses L4.
+
+**Decision:** The pinout card shipped with the unit (a vendor source,
+RESEARCH_RESULTS §7) rates every logic pin "Do not exceed 12V". The bench
+owner ruled on 2026-12-19 that this settles it. 5 V sources go to any of
+D0..D7 directly, keeping the 1 kΩ series resistor, which protects against a
+pin that is accidentally an output and is not a level shifter.
+
+**Consequences:** The divider requirement is retired; PLAN is amended in place.
+5 V on L0..L3 is now permitted, not measured. The first bench that puts 5 V
+there is still worth one glance at the readings. The `ANALG` path on D0..D3
+(Phase 6's unexplored 12-bit input) is untouched by this ruling.
+
+---
+
 ## D-0033 — Reference clock transfers to `time.monotonic()`, its rate measured by an NTP bracket
 
 **Status:** Accepted · 2026-11-21
@@ -1051,6 +1106,11 @@ and no aarch64 build was ever produced.
 - **`TraceOption`'s power-on value?** *70* (0x46), not zero (2026-09-12).
   Captured in the full power-on snapshot,
   `tests/fixtures/power_on_registers.txt`.
+- **Does a timed-out analog shot capture keep its pre-trigger rate?** *Yes*
+  (raised and settled 2026-12-18). Uniform at `primary_clock / 8` across the
+  whole record at 8, 10 and 20 MSa/s. The driver had labelled such captures
+  with the requested rate; it now reports the rate they had. ARCHITECTURE,
+  "Shot modes sample the pre-trigger region at a fixed rate"; JOURNAL C-46.
 
 ## Open questions
 
@@ -1081,6 +1141,10 @@ and no aarch64 build was ever produced.
   `[13]` and serial cell/baud registers `[3d]`--`[3f]`, and the distributor's
   spec lists "Serial I/O" on the control interface. Working hypothesis: GPO and
   GPI are that serial port's TX and RX. Scheduled as Phase 10.
+- **Should `stop_waveform` park the output at 0 V?** It halts the clock, which
+  freezes the pin at its last sample --- 3.3 V about half the time (ARCHITECTURE,
+  "Stopping the waveform generator"). Driving it low changes driver behaviour,
+  so it needs a decision. Raised 2026-12-18.
 - **`STREAM` mode throughput ceiling in Python.** Unmeasured. May force a native
   inner loop for continuous capture; does not affect triggered capture, so it
   cannot block v1.0.

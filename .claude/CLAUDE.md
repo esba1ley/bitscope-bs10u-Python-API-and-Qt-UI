@@ -40,8 +40,8 @@ and how they surfaced. Read its corrections log before repeating an inference fr
 because those inferences went wrong.
 
 **Status.** The driver works and is exercised against real hardware; a Qt GUI is
-being built on top of it. Phases 0--3 and 8 are complete, 4 and 5 partial, 7 in
-progress, and 9--11 (v1.1) planned, with issues numbered in `.claude/ISSUES.md`.
+being built on top of it. Phases 0--3, 8 and 9 are complete, 4 and 5 partial, 7 in
+progress, and 10--11 (v1.1) planned, with issues numbered in `.claude/ISSUES.md`.
 `PLAN.md` is the authority --- read the milestone table there rather than
 trusting a summary here, which is exactly the drift this file has already
 suffered from once.
@@ -79,6 +79,13 @@ pytest -q tests/test_vm.py::test_reset  # one test
 pytest -q -m hardware                  # only HIL tests; requires a BS10U attached
 pytest -q -m hardware --loopback-channel=B   # ... with the generator jumpered to B
 pytest -q -m hardware --serial <serial>      # ... choosing one of several units
+pytest -q -m hardware --logic-bench          # ... with the Phase 9 logic wiring:
+                                             #     AWG->1k->L0, +3.3V->1k->L1 and L6
+pytest -q -m hardware --uart-bench=<uno>     # ... with the Uno UART fixture:
+                                             #     uart_burst sketch, D1->1k->L4
+pytest -q -m hardware --logic-bench --uart-bench=<uno> --mixed-bench
+                                             # ... mixed capture: all of the above,
+                                             #     GEN on CHA, Uno TX->1k->CHB too
 
 # The hardware tier reads unit 1's calibration only with the units file selected
 # (relative path: run from the repo root). It checks the converter, clock and
@@ -102,6 +109,12 @@ make -C docs/uml                       # render the UML 2.0 diagrams to SVG
 make -C docs/uml check                 # verify the Graphviz PlantUML will use
 
 python3 spike/shoot_gui_figures.py     # re-shoot docs/_static/gui_*.png (needs hardware)
+python3 spike/plot_logic_figures.py --serial <serial> --uno <port>
+                                       # re-shoot logic_*.png, uart_decode.png and
+                                       # mixed_capture.png (mixed bench; docs/bench.rst)
+make -C docs/wiring && make -C docs/wiring check   # redraw / verify wiring diagrams
+SIGROK_CLI=~/sr_macosx/bin/sigrok-cli pytest -q tests/test_vcd.py   # also run the sigrok-cli
+                                       # VCD cross-check (skipped without it)
 
 # Calibrate and record in the units file (every mode; see docs/calibration.rst):
 python3 spike/calibrate_absolute.py channel --zero --channel A --serial <serial> \
@@ -115,6 +128,15 @@ spent a week showing `(uncalibrated)` axes retired on 2026-09-20 and a window
 default removed in D-0024, illustrating the defect while the prose beside them
 described the fix. The script drives the real window against the instrument with
 the style and palette pinned, so a re-shoot differs only where the GUI does.
+The same holds for the logic and UART figures (`spike/plot_logic_figures.py`):
+re-shoot them when capture or decoding output changes.
+
+**Wiring diagrams follow `docs/wiring/benches.py`.** It is the one table of how
+every bench is wired. Change a bench there, never in a diagram or in prose
+alone, then `make -C docs/wiring`. The docs build does not redraw them; the
+docs consistency tests run `make -C docs/wiring check` (stale or unrenderable
+SVGs fail) when schemdraw is installed, and fail if a wiring-dependent pytest
+option has no diagram.
 
 Diagrams are PlantUML in `docs/uml/`. **Pin Graphviz; do not trust `PATH`** --
 a miniforge `dot` can shadow the MacPorts one, PlantUML rejects it, and the

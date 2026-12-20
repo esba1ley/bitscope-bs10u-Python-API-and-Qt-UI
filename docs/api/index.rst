@@ -19,6 +19,12 @@ and is deliberately not importable from the driver.
    analysis.log_resample
    scope.Trace
    scope.TraceSet
+   scope.LogicTrace
+   scope.MixedTrace
+   uart.decode_uart
+   uart.UartFrame
+   vcd.write_vcd
+   vcd.to_vcd
 
    vm.VirtualMachine
    vm.encode_writes
@@ -36,6 +42,8 @@ and is deliberately not importable from the driver.
    units.resolve_model
    units.write_unit_constants
    capture.capture
+   capture.capture_logic
+   capture.capture_mixed
    capture.plan_capture
    calibrate.ConverterCalibration
    calibrate.calibration_for
@@ -58,6 +66,8 @@ and is deliberately not importable from the driver.
    analysis
    vm
    capture
+   uart
+   vcd
    generator
    calibrate
    transport

@@ -60,6 +60,19 @@ BNC-terminated probes. Confirmed by direct inspection of the unit:
 | 1 | +3.3 V | regulated source, rated 50 mA |
 | 2 | GPI, GPO | general-purpose in / out |
 
+**Physical order** (the pinout card shipped with the unit, 2026-12-19;
+redrawn in `docs/wiring/header.svg`). Top row, from the left: `+5V USB`,
+`CHA`, `CHB`, `GPI`, `D7` … `D0`, `GND`. Bottom row: `+3V3 50mA`, `AGND`,
+`AGND`, `GPO`, eight `GND`, `GEN` (the generator). Each signal's ground is
+directly below it. **The card's `D`*k* is the driver's `L`*k*** (bit *k* of a
+logic sample); consistent with the 2026-12-18 scan.
+
+**Ratings on the card:** analog 1 MΩ / 10 pF, 50 V max; logic 100 kΩ / **20
+pF**, "do not exceed 12 V on any logic pin". The distributor's sheet below
+gives the logic inputs **10 pF**; the two disagree and the card is the
+vendor's. The bench owner ruled that the 12 V rating settles 5 V on L0..L3:
+no divider, 1 kΩ series kept (D-0034).
+
 Vendor specification: 100 MHz analog bandwidth, 40 MSa/s, 12 kB buffer,
 5.0 Mb/s link. The bandwidth figure exceeds the sample rate because repetitive
 signals are captured by equivalent-time sampling.
@@ -845,6 +858,320 @@ trigger: the rate changes at 436, 1035, 2036 and 3037 for trigger positions
 computable rather than a fudge: pre-trigger at `primary_clock / 8`, or `/16`
 chopped, post-trigger at the reported rate, boundary at `trigger_sample`.
 
+**A shot capture that never triggers stays at the pre-trigger rate
+throughout** (2026-12-18, `spike/probe_shot_timeout.py`, generator at 50 kHz
+on channel A, rate from sine crossings over 39 periods; evidence
+`bench/evidence/shot_timeout_2026-12-18T180916.json`):
+
+| Requested | Triggered: pre / post | Untriggered: whole record |
+|---|---|---|
+| 8 MSa/s | 5.00 / 7.98 MSa/s | 5.00 MSa/s |
+| 10 MSa/s | 5.00 / 9.97 MSa/s | 5.00 MSa/s |
+| 20 MSa/s | 5.00 / 19.78 MSa/s | 5.00 MSa/s |
+
+The untriggered record's two halves, split where the trigger would have sat,
+agree within 5 ppm. `capture` therefore reports an `Auto` shot capture as
+uniform at the pre-trigger rate (`pre_trigger_sample_rate_sa_per_s` is
+`None`), and `time_axis` and `uniform_span` follow without a special case.
+Before, it was labelled with the requested rate, so its axis was 1.6--4x too
+short and every frequency estimate 1.6--4x too high (JOURNAL C-46). LogicShot
+does the same at its own pre-trigger rate ("Logic capture, measured").
+`Stop` is unmeasured and still reported piecewise. The post-trigger figures
+reading 0.2--1.1% low are not explained; the earlier table above found them
+exact, with more periods in the region.
+
+### Logic capture, measured (2026-12-18)
+
+Phase 9.0, on unit 1 (`BSVXIUHK`), with `spike/probe_logic.py`. Sources were
+the unit's own: the AWG (0 to 3.3 V square) through 1 kΩ to L0, and +3.3 V
+through a separate 1 kΩ each to L1 and L6; every other L input open. No Uno,
+no dividers. Every capture's raw bytes are in
+`bench/evidence/logic_probe_*_2026-12-18T*.json`, with byte transcripts beside
+them.
+
+**Packing.** A logic dump is **one byte per sample, bit k = Lk** (L0 in the
+LSB). All eleven `scan` captures held only `0x42` and `0x43`, exactly the
+wired pattern. Open inputs read a steady 0, consistent with the 100 kΩ
+pulldown inferred under "The board".
+
+**`DumpChan` and `DigitalEnable` do not change a Raw logic dump.** `DumpChan`
+0, 1, 128, 129, 130, 134 and 135 returned identical data, each exactly the
+bytes requested. `DigitalEnable` 0x00, 0x01, 0x0F and 0xF0 all captured all
+eight inputs. What `DigitalEnable` *does* gate is unknown; it is not capture.
+
+**`TriggerMask` is active-low: 0 = compared, 1 = don't care.** The vendor's
+register table says "1 ⇒ Active"; its own worked example (`TriggerMask 0x7f`
+with `TriggerLogic 0x80`) and `capture.py`'s `0xFF ^ trigger_logic` are right,
+the table's prose is wrong. With L0 toggling and L1, L6 high, only `0xFE`
+triggered; `0x01` and `0x00` never matched (L1, L6 compared against 0), and
+`0xFF` compares nothing, so the condition is never false and the edge filter
+never sees a transition. **`TriggerLogic` gives the edge's direction**: 0x00
+fired on L0 falling, 0x01 on rising. `SpockOption` bit 0 (sampled versus
+comparator) made no difference in logic mode; bit 6 (invert) was not tried.
+
+**The edge sits `2 × TriggerOutro` samples before `TraceIntro`**: 4
+samples at `TriggerOutro = 2`, confirming the vendor's "samples/2" unit.
+*Measured properly 2026-12-19* (`spike/probe_logic.py edges`, three runs,
+`bench/evidence/logic_probe_edges_2026-12-19T*.json`): with intro/outro of
+8/1 and 2/2 register units, the edge is at `TraceIntro − 2·TriggerOutro`
+within ±1 sample, in Logic at 1 and 5 MSa/s and in LogicShot at 20 MSa/s.
+**This is the reverse of analog**, where the edge follows `TraceIntro` by the
+intro filter (C-24). **`TriggerIntro = 1` is not repeatable:** with 1/8 the
+edge landed 0 to 27 samples further before `TraceIntro` than the rule says,
+varying run to run; never use an intro below 2.
+
+**In triggered LogicShot the clock switches at `TraceIntro`, not at the
+edge** (±1 sample, located from the generator's period across the switch).
+The `2·TriggerOutro` samples between edge and switch are taken at the
+pre-trigger rate. A time axis therefore needs two indices: zero at the edge,
+rate change at `TraceIntro`. Analog shot modes switch at the edge (C-30).
+
+**The idle qualifier (`TriggerIntro`) works as documented** (2026-12-19,
+`logic_probe_idle_*`): with L0's ~100 µs low half-period, 150 µs of required
+idle never fired and 50 µs fired, and the edge stayed at `TraceIntro −
+2·TriggerOutro` even with `TraceIntro` 10, shorter than the idle period.
+
+**Free-run cannot be had from the trigger.** `TriggerMask 0xFF` with
+`TriggerIntro 0` (a level trigger on a condition comparing nothing) never
+fired in Logic or LogicShot; both ended `Auto`. A free-running logic capture
+is a timeout capture, so LogicShot free-runs at its 10 MSa/s pre-trigger
+rate (`logic_probe_freerun_*`).
+
+**As built** (`capture_logic`, 2026-12-19): `TriggerLogic` holds each named
+pin's level and `TriggerMask` has 0 for each named pin; the planner writes
+`TraceIntro = edge + TriggerOutro` samples, with the outro filter fixed at 4
+and the intro (the idle qualifier) at 4 to 131,070 samples, so
+`CapturePlan.trigger_sample` and `rate_switch_sample` give the edge and the
+switch. `SpockOption`, `KitchenSinkA` and `AnalogEnable` are 0;
+`DigitalEnable` 0xFF; `LogicControl` and `Map0..7` are never written. All of
+it passes the hardware tier with `--logic-bench` on unit 1.
+
+**`TriggerOutro = 0` never fires**: the vendor requires "one or more", and
+every capture then ends on the timeout (JOURNAL C-45).
+
+**Rates.** Measured against the AWG on L0, which shares the device clock, so
+this checks divisors and mode limits, not the clock's accuracy (see "Primary
+clock"). Resolution is a few hundred ppm (±1 sample over ~19 periods).
+
+| Mode | ticks | Requested | Measured |
+|---|---|---|---|
+| Logic | 16384 ... 5 | 40 MHz / ticks | 40 MHz / ticks |
+| Logic | 4 | 10 MSa/s | **garbage** (1181 "periods" for 19) |
+| LogicFast | 4 | 10 MSa/s | 10 MSa/s |
+| LogicFast | 5 | 8 MSa/s | **10 MSa/s** --- `ClockTicks` ignored |
+| LogicShot | 3 | 13.33 MSa/s | pre 10.06, post 13.36 MSa/s |
+| LogicShot | 2 | 20 MSa/s | pre 10.08, post 20.07 MSa/s |
+| LogicShot | 1 | 40 MSa/s | pre 9.98, post 39.9 MSa/s |
+
+The tick limits agree with the vendor's clock table (`ckLogic` 5--16384,
+`ckLogicFast` 4 only, `ckLogicShot` 1--3). The planner must refuse anything
+outside them; below the limit the device returns plausible-looking bytes, not
+an error. `CAPTURE_MODES` carries exactly these ranges, and `plan_capture`
+plans them with `analog_channels=0, logic=True`; analog `capture()` refuses
+a logic plan, since its registers are analog-only. LogicShot rates are from mean half-periods, which averages out L0's
+duty error.
+
+**LogicShot's pre-trigger region runs at `primary_clock / 4`**, not the
+analog shot modes' `/8` ("Shot modes sample the pre-trigger region at a fixed
+rate"). The post-trigger region runs at the requested rate.
+
+**An untriggered LogicShot capture stays at the pre-trigger rate throughout.**
+The first `rates` run never triggered (`TriggerMask 0x00`): every LogicShot
+capture ended `Auto` and was a uniform ~10 MSa/s, pre- and post-split alike.
+So a logic timebase depends on the cause: piecewise at the trigger for
+`Done`, uniform at the pre-trigger rate for `Auto`. ~~Whether analog shot modes
+do the same is unmeasured; `Scope` builds a piecewise axis for them
+regardless of cause.~~ *Corrected the same day:* `Scope` built a *uniform*
+axis at the requested rate for an untriggered capture, not a piecewise one;
+and AnalogShot does behave the same --- see "Shot modes sample the
+pre-trigger region at a fixed rate".
+
+**A running AWG does not appear on L4.** With L4 open, L4 read 0 with no edges,
+generator stopped and running, in two runs. This retires the assertion that
+the generator takes L4 (PLAN, Phase 5). It cannot exclude L4 being made an
+output held low, which reads the same as the pulldown; Phase 10.
+
+**The AWG square's duty cycle is not a reference.** L0 read high for 0.465,
+0.491 and 0.496 of the time in three runs with the same settings; its period
+was steady throughout. Use the AWG for frequency only.
+
+**Nor, at some frequencies, are its individual edges** (2026-12-19, square,
+8 table samples per cycle, read on L0). At 65 kHz the period ran 148, 148,
+166 samples at 10 MSa/s in a repeating pattern, and 119, 119, 132 at
+8 MSa/s: one period in three a whole DAC sample (~1.8 us) long. At 62.5 kHz
+it ran mostly 157--158 against 160, with an occasional 166--167. At 50 kHz
+and 5 kHz it was a steady 200 and 200 samples, with one isolated 1.1 us
+glitch in several captures. The mean frequency was right throughout, so
+frequency measurements over many periods stand; anything timing single
+edges to under ~2 us should use 50 kHz or 5 kHz, and confirm the period is
+steady first. A guess, not measured: the generator steps a phase
+accumulator and moves an edge by a whole sample when the DAC rate does not
+divide the primary clock.
+
+### UART decoding (2026-12-19)
+
+`bitscope/uart.py`, from the protocol definition (D-0028). Each frame
+re-locks on its start bit's falling edge (the first low sample) and reads
+bits at their centres on `trace.seconds`, so LogicShot's two-rate axis
+needs no special case. The first edge is trusted only after one frame time
+of idle; glitches under half a bit and frames cut off by the record's ends
+are dropped; four samples per bit is the floor.
+
+**Tolerance, measured on ideal back-to-back 8N1 of all 256 values:** the
+transmitter may run 5.25% slow, and 4.0% fast at 10 samples per bit (2.5%
+at 4). It is lopsided because the edge estimate is up to one sample late.
+Timing from the midpoint of the last high and first low samples was tried:
+it cost 1% on the slow side and gained nothing on the fast side, so it was
+reverted.
+
+**On the bench** (Uno running `bench/arduino/uart_burst`, D1 → 1 kΩ → L4):
+known bytes decode exactly at 9600--115200 baud in 8N1, and at 9600 and
+115200 in 8E1 and 8N2. The idle-qualified trigger lands on the first byte's
+start edge. Two facts surfaced on the way, one about the device and one
+about the fixture:
+- **The timeout counter spans the wait *and* the post-trigger record**,
+  about 0.41 s in all (`_timeout_ticks`). A 1.0 s timeout in the design's
+  recipe was refused, and at 9600 baud the 125 ms record leaves 0.25 s for
+  the wait.
+- The Uno's own replies on D1 at 115200 land in the record after a burst,
+  since the UART and the USB bridge share the pin.
+
+### Mixed capture, measured (2026-12-20)
+
+Unit 1, on the mixed bench (`docs/bench.rst`): GEN on CHA and on L0 through
+1 kΩ; +3.3 V on L1 and L6; the Uno's TX through separate 1 kΩ resistors to
+L4 and CHB. Probe: `spike/probe_mixed.py`; follow-ups in
+`spike/mixed_checks/`. Evidence: `bench/evidence/mixed_probe_*`.
+
+**Dump layout** [Certain]:
+- Each mixed capture holds an analog slot and a logic slot. Each slot is a
+  ring of **6144 samples**: one analog channel, or two chopped at 3072 each,
+  or the eight logic inputs.
+- Dumps wrapped at 12288 or 3072 come back spliced; only 6144 gives
+  continuous data (`wrap.py`, 8 of 8).
+- One `SampleAddress`, `(end − n) mod 6144`, serves both slots.
+- `DumpChan` 0 and 1 index the enabled analog channels, as in analog chop.
+  Any `DumpChan` ≥ 128 returns the logic byte, bit k = Lk.
+- Samples are one byte each in every mixed mode.
+
+**Rates** [Certain]:
+- Logic samples at the device rate, `clock / (ticks · scale)`. Each analog
+  channel gets that rate divided by the number of analog channels.
+- Every documented tick bound was measured: Mixed 15–40, MixedFast 8–14,
+  MixedShot 2–5, MixedChop 15–40, MixedFastChop 8–40, MixedShotChop 4–5.
+- `ClockScale` works in Mixed and MixedChop, exact at 2, 10 and 100.
+- **Shot modes** sample the pre-trigger region at `clock / 8` (logic), and a
+  timeout capture is uniform at that rate, as AnalogShot is (C-46). A
+  triggered capture switches to `clock / ticks` at **TraceIntro** in the
+  logic record, within ±2 samples.
+
+**Analog lags logic by 3 logic samples** [Certain, 17 mode and rate
+configurations]:
+- Measured on the Uno's TX edges, seen on both CHB and L4.
+- The lag is constant in samples, not in time, so it is a pipeline offset,
+  not a front-end delay. Mixed at 24 and 40 ticks reads 4. The scatter is
+  one analog sample.
+- Analog sample *j* sits at logic position `j · channels − 3`. That one
+  mapping also places the analog record's rate switch in the shot modes
+  (`shotswitch.py`, 11 of 12 fits within one analog sample).
+
+**Triggers** [Certain]:
+- **Analog (comparator):** the analog driver's encoding (comparator type,
+  source, `KitchenSinkA` enable, `TriggerLogic` bit 7 or 6, mask
+  `0xFF ^ logic`) fires on CHA or CHB in all six modes. L7 open and L6
+  tied high made no difference, and asking for bit 6 = 0 changed nothing.
+  Bits 6 and 7 are the comparators here.
+- **Logic pattern:** fires on L0 in all six modes (18 of 18), but **only
+  with `SpockOption` bit 0 set** (trigger type "hardware comparator"), with
+  the comparators off and mask bits 6 and 7 set. With trigger type
+  "sampled analog" (0), the setting pure logic mode uses, a pattern never
+  fires (`bitmap.py`). Bits 0–5 are L0–L5. Whether bits 6 and 7 can be L6
+  and L7 was not settled: both pins were static. They are refused
+  (D-0034's sibling ruling, the bench owner 2026-12-19).
+- **Level triggers (`TriggerIntro` 0) never fire** in mixed mode, for
+  either kind.
+- **Edge placement follows the logic rule for both kinds:** the edge lands
+  at `TraceIntro − trigger_outro` in the logic record (fast Uno and L0
+  edges ±1; CHA's slow generator edge 1–3 late).
+
+**Channel order** [Certain]:
+- The first two-channel mixed capture after any other mode is often
+  swapped: 15 of 15 after logic or single-channel mixed, 8 of 15 after
+  analog A, 0 of 15 after MacroChop.
+- Every later capture was correct, 66 of 66 (`order.py`, `order2.py`,
+  `parity.py`).
+- End-address parity looked predictive in one run and reversed in the next;
+  it is not the cause.
+- The cure is C-13's: discard one capture on entry.
+- A dual analog `capture()` straight after MixedChop, without its warm-up,
+  was correct 20 of 20. It was planned as MacroChop, and the driver resets
+  the flag anyway.
+- **The warm-up must not wait for the trigger** (C-47). Armed with the
+  caller's trigger, it caught an Uno's single burst, and the capture that
+  counted timed out.
+- **The dump settles the order, not the capture** [Certain, 120 entries,
+  `spike/mixed_checks/warmup_dump.py`]:
+  - a warm-up capture with no dump left 20 of 20 entries swapped;
+  - any dump, even 2 samples of one channel or of logic, left 0 of 20;
+  - C-13's notes say "performing the capture itself" settles the analog
+    phase. For mixed mode that is wrong, and for analog it was never
+    separated from the dump.
+- **The warm-up is therefore:**
+  - a 64-sample capture at ClockScale 1 in the caller's trace mode,
+    free-running on a short timeout;
+  - then a 2-sample dump, about 80 ms in all.
+  - Inheriting the caller's timebase overflowed the timeout counter for
+    two-channel windows past ~0.56 s, and dumping the whole record (~150 ms)
+    armed the real capture after a one-shot burst had passed.
+  - Bench: no swap over 20 entries unprescaled and 20 prescaled; a 1 s
+    two-channel capture with no timeout runs.
+
+**Logic bits 6 and 7 under an analog trigger are the comparators**
+[Certain, 12 captures, `docs/_static/mixed_capture.png` found it]:
+- With a CHB trigger, "L6" (tied high) toggled with the UART on CHB and
+  "L7" (open) with the square on CHA. Both comparators show, though only
+  CHB's was enabled.
+- With a logic trigger or free-running, bits 6 and 7 read the pins.
+- `Scope.capture_mixed` therefore marks L6 and L7 unavailable after an
+  analog trigger: `LogicTrace.pin` refuses them, and VCD export leaves them
+  out.
+- The earlier wiring check missed it: it free-ran with the UART idle, and
+  L6 and the idle comparator both read high.
+
+### VCD export (2026-12-19)
+
+`bitscope/vcd.py` writes a `LogicTrace` as IEEE 1364 VCD for PulseView and
+`sigrok-cli`, which run as separate programs (D-0028). VCD stores times, so
+LogicShot's two-rate axis needs no special case.
+- **The unit** is the largest legal VCD unit no larger than half the shortest
+  sample interval. A whole interval is not enough: unit 1's clock makes 1
+  MSa/s samples 0.99993 µs apart, and on a 1 µs unit two of them round onto
+  one timestamp within about 7000 samples.
+- Only changes are written, plus a final timestamp so the record's length
+  survives. Times start at 0, and the trigger's time is in the header
+  comment.
+- **Verified** by an independent reader in the tests, every sample of every
+  pin round-tripping on uniform, LogicShot and untriggered traces. On the
+  bench, an Uno burst exported, read back and decoded gives the bytes sent.
+- **`sigrok-cli` verified** (0.8.0-git, built from source by the bench owner):
+  - a real Uno burst exported to VCD decodes to the bytes sent;
+  - a synthetic burst at +2.1% baud is covered by a test that runs when
+    `SIGROK_CLI` points at the binary;
+  - evidence: `bench/evidence/vcd_uno_burst_115200_8N1_2026-12-19.vcd`.
+- **sigrok's naming:** sigrok names channels `<scope>.<name>`, so
+  `bitscope.uno_tx`. It also suggests downsampling, since the half-interval
+  unit is finer than the changes; that's harmless.
+- **PulseView verified** (built from source): the same file, started with
+  `pulseview -D -c` and imported as Value Change Dump, with the UART
+  decoder on `bitscope.uno_tx` at 115200, reads 0x20..0x5F then `DONE\r\n`
+  (the bench owner, 2026-12-19).
+- **Incident, likely cause:** after sigrok's tools first ran with the
+  BitScope attached, the unit streamed `0xFF` continuously, ignored the
+  driver's `!` reset, and recovered only on a USB power cycle. PulseView
+  auto-scans for devices at startup unless given `-D` (`--dont-scan`, per
+  its own help). A scan writing bytes the VM read as commands is the likely
+  cause; not reproduced, deliberately.
+
 ### Capture mode appears to affect measured amplitude --- it does not
 
 **Superseded 2026-09-21.** This section previously reported a 2.3 dB amplitude
@@ -980,6 +1307,14 @@ where a fresh `Scope` reports `generator_running == False` and a GUI shows its
 own defaults. Anything that displays generator state must write that state on
 open rather than assume it. See `JOURNAL.md` C-17.
 
+**A stopped generator holds its pin at the last sample, which may be 3.3 V**
+(2026-12-18, observed on L0 through 1 kΩ). Halting the clock freezes the
+output; it does not return it to 0 V. Two consecutive `l4` runs found L0 high
+after one `stop_waveform` and low after the next. Restarting from the high
+level gave a ragged start: L0 stayed low ~370 µs and dropped a pulse before
+settling. Whether `stop_waveform` should also drive the output to 0 V is an
+open question in `DECISIONS.md`.
+
 ### The converter window (Phase 4)
 
 **There are no discrete analog ranges.** `ConverterLo` and `ConverterHi` each
@@ -1041,6 +1376,10 @@ external regulated rail. `ConverterCalibration.is_absolute` reports `True`.
 `counts_per_volt` is a reciprocal and scales as `1/k` where the volts-valued
 constants scale as `k`. Scaling it the same way would have doubled the error
 instead of removing it.
+
+**The rail went through 1 kΩ** into CHB's 1 MΩ, grounded to the AGND below
+it (the bench owner, 2026-12-19), so the anchor read the rail 0.1 % low: a
+bias, but twenty times smaller than the rail's own tolerance, and inside it.
 
 **Uncertainty ~2 %, and it is entirely the reference's.** The rail is an
 Arduino's 3.3 V regulator output: nominal, not calibrated. The correction came

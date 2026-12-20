@@ -40,7 +40,8 @@ Identification
 Front panel
 -----------
 
-All I/O is on a single **26-pin header**. There is no BNC connector and no
+All I/O is on a single **26-pin header**; its layout, and how each hardware
+test is wired to it, are in :doc:`bench`. There is no BNC connector and no
 switched attenuator on this model; the SP01A accessory is a passive adapter for
 BNC-terminated probes.
 

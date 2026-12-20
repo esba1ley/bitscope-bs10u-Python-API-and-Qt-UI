@@ -909,6 +909,42 @@ def test_a_shot_mode_post_trigger_span_measures_the_right_frequency(scope, loopb
     assert measured == pytest.approx(plan.actual_frequency_hz, rel=0.02)
 
 
+def test_an_untriggered_shot_mode_capture_measures_the_right_frequency(scope, loopback_channel):
+    """A timed-out shot capture is uniform at the pre-trigger rate, and says so.
+
+    Measured 2026-12-18 at 8, 10 and 20 MSa/s: an AnalogShot capture that
+    never triggers stays at primary_clock / 8 throughout. Reported at the
+    requested rate, a 50 kHz tone read 100 kHz at 10 MSa/s. JOURNAL C-46.
+    """
+    from bitscope.analysis import estimate_frequency_crossings
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    plan = scope.generate(50000.0, waveform=Waveform.SINE, min_samples=20)
+    try:
+        # 4000 samples over 0.4 ms selects AnalogShot at ticks 4. A level far
+        # above the 0..3.3 V signal clamps to full scale and never fires.
+        trace = scope.capture(
+            channels=(loopback_channel,),
+            duration_s=0.4e-3,
+            samples=4000,
+            volts=(-1.0, 4.5),
+            trigger_level_v=50.0,
+            timeout_s=0.05,
+        )[loopback_channel]
+    finally:
+        scope.stop_generator()
+
+    assert trace.cause is TraceStatus.Auto
+    assert trace.uniformly_sampled
+    clock = scope.model["primary_clock_rate_hz"]
+    assert trace.sample_rate_hz == pytest.approx(clock / 8, rel=1e-6)
+    volts, rate = trace.uniform_span()
+    assert len(volts) == len(trace.volts)
+    measured = estimate_frequency_crossings(volts, rate)
+    assert measured == pytest.approx(plan.actual_frequency_hz, rel=0.02)
+
+
 def test_both_channels_report_the_same_voltage_for_one_source(scope, both_grounded):
     """One source must read the same on both channels.
 
@@ -1032,3 +1068,460 @@ def test_the_context_manager_closes(port, loopback_channel):
         ]
     assert len(trace) > 0
     assert not instrument.generator_running
+
+
+# -- logic capture (Phase 9) ---------------------------------------------------
+#
+# Needs --logic-bench: generator through 1 kohm to L0, +3.3 V through 1 kohm
+# each to L1 and L6, the other inputs open. Facts relied on are in
+# ARCHITECTURE, "Logic capture, measured".
+
+
+@pytest.fixture
+def square_on_l0(scope, logic_bench):
+    """Run a 5 kHz, 0 to 3.3 V square on the generator for one test."""
+    from bitscope.generator import Waveform
+
+    plan = scope.generate(5000.0, Waveform.SQUARE, 0.0, 3.3, min_samples=8)
+    try:
+        yield plan.actual_frequency_hz
+    finally:
+        scope.stop_generator()
+
+
+def _rising_edges(levels):
+    import numpy as np
+
+    return np.flatnonzero(np.diff(levels.astype(int)) == 1) + 1
+
+
+def _edge_near(levels, index, rising=True):
+    import numpy as np
+
+    hits = np.flatnonzero(np.diff(levels.astype(int)) == (1 if rising else -1)) + 1
+    return int(hits[np.argmin(np.abs(hits - index))])
+
+
+def test_the_static_logic_pins_read_as_wired(scope, logic_bench, request):
+    """L1 and L6 tied high, the rest open --- except L4 under --uart-bench.
+
+    With the UART fixture wired, L4 carries the Uno's TX, which idles high.
+    """
+    uno_on_l4 = request.config.getoption("--uart-bench") is not None
+    if uno_on_l4:
+        # Fails with the upload command if the Uno is not running the sketch,
+        # rather than letting L4 read as a misleading wiring fault.
+        request.getfixturevalue("uart_burst")
+    trace = scope.capture_logic(timeout_s=0.02)
+    for name in ("L1", "L6", *(("L4",) if uno_on_l4 else ())):
+        assert trace.pin(name).all(), f"{name} should be high but read low somewhere"
+    for name in ("L2", "L3", "L5", "L7", *(() if uno_on_l4 else ("L4",))):
+        assert not trace.pin(name).any(), f"{name} is open but read high somewhere"
+
+
+@pytest.mark.parametrize("falling", [False, True])
+def test_an_l0_trigger_puts_the_edge_at_the_trigger_index(scope, square_on_l0, falling):
+    """The edge lands at trigger_index to within the +/-1 sample measured."""
+    from bitscope.capture import TraceStatus
+
+    trace = scope.capture_logic(trigger="L0", trigger_falling=falling, timeout_s=0.2)
+    assert trace.cause is TraceStatus.Done
+    edge = _edge_near(trace.pin("L0"), trace.trigger_index, rising=not falling)
+    assert abs(edge - trace.trigger_index) <= 1
+    assert trace.seconds[trace.trigger_index] == 0.0
+
+
+def test_a_pattern_with_the_static_pins_triggers_and_a_contrary_one_times_out(
+    scope, square_on_l0
+):
+    from bitscope.capture import TraceStatus
+
+    agrees = scope.capture_logic(trigger={"L0": 1, "L1": 1}, timeout_s=0.1)
+    assert agrees.cause is TraceStatus.Done
+    contrary = scope.capture_logic(trigger={"L0": 1, "L1": 0}, timeout_s=0.1)
+    assert contrary.cause is TraceStatus.Auto
+    assert not contrary.triggered
+
+
+@pytest.mark.parametrize(
+    ("duration_s", "samples", "awg_hz"),
+    [(4e-3, 4000, 5000.0), (2e-4, 4000, 50000.0)],  # Logic 1 MSa/s; LogicShot 20 MSa/s
+)
+def test_l0_frequency_is_right_in_logic_and_in_triggered_logic_shot(
+    scope, logic_bench, duration_s, samples, awg_hz
+):
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+
+    plan = scope.generate(awg_hz, Waveform.SQUARE, 0.0, 3.3, min_samples=8)
+    try:
+        trace = scope.capture_logic(
+            trigger="L0", duration_s=duration_s, samples=samples, timeout_s=0.2
+        )
+    finally:
+        scope.stop_generator()
+    assert trace.cause is TraceStatus.Done
+    span, rate = trace.uniform_span()
+    rising = _rising_edges((span >> 0) & 1)
+    assert rising.size >= 3
+    measured = rate * (rising.size - 1) / (rising[-1] - rising[0])
+    assert measured == pytest.approx(plan.actual_frequency_hz, rel=0.02)
+
+
+@pytest.mark.parametrize(("idle_s", "fires"), [(150e-6, False), (50e-6, True)])
+def test_the_idle_qualifier_against_l0s_half_period(scope, square_on_l0, idle_s, fires):
+    """L0 is low for ~100 us per period: 150 us of idle never comes, 50 us does."""
+    trace = scope.capture_logic(trigger="L0", trigger_idle_s=idle_s, timeout_s=0.1)
+    assert trace.triggered is fires
+
+
+def test_repeated_captures_honour_the_hold_off(scope, square_on_l0):
+    import itertools
+    import time
+
+    triggers = []
+    for trace in scope.capture_logic_repeatedly(
+        holdoff_s=0.3, count=3, trigger="L0", timeout_s=0.2
+    ):
+        assert trace.triggered
+        triggers.append(time.monotonic() - float(trace.seconds[-1]))
+    gaps = [b - a for a, b in itertools.pairwise(triggers)]
+    # -20 ms: the trigger time is estimated through the 16 ms latency timer.
+    assert all(gap >= 0.3 - 0.02 for gap in gaps), gaps
+    # And not much more: the window, one late status reply, one re-arm, and at
+    # most one 200 us period of L0 waiting for the next edge.
+    assert all(gap <= 0.3 + 0.15 for gap in gaps), gaps
+
+
+def test_a_pattern_already_true_when_armed_never_fires(scope, logic_bench):
+    """An edge, not a level: L1 is tied high, so "L1 becomes 1" never happens."""
+    from bitscope.capture import TraceStatus
+
+    trace = scope.capture_logic(trigger={"L1": 1}, timeout_s=0.1)
+    assert trace.cause is TraceStatus.Auto
+    assert not trace.triggered
+
+
+def test_the_logic_shot_time_axis_switches_rate_where_the_device_does(scope, logic_bench):
+    """The generator period straddling the rate switch must come out right.
+
+    LogicShot samples the trigger filter at 10 MSa/s and changes rate after it
+    (measured 2026-12-19). With the switch put at the edge instead, that period
+    reads 4 x (100 - 25) ns = 0.3 us wrong. Only the straddling period is used:
+    the generator's edges jitter by ~1-2 us at some frequencies and glitch now
+    and then at 50 kHz (ARCHITECTURE, "Logic capture, measured"), so a whole-
+    record grid would test the generator, not the axis.
+    """
+    import numpy as np
+
+    from bitscope.capture import TraceStatus
+    from bitscope.generator import Waveform
+    from bitscope.scope import time_axis
+
+    plan = scope.generate(50000.0, Waveform.SQUARE, 0.0, 3.3, min_samples=8)
+    try:
+        # 1 tick: 40 MSa/s after the switch, 10 MSa/s before it.
+        trace = scope.capture_logic(
+            trigger="L0",
+            duration_s=4000 / 40e6,
+            samples=4000,
+            trigger_position=0.5,
+            timeout_s=0.2,
+        )
+    finally:
+        scope.stop_generator()
+    assert trace.cause is TraceStatus.Done
+    switch = trace.rate_switch_index
+    assert switch == trace.trigger_index + 4
+    rising = _rising_edges(trace.pin("L0"))
+    before = rising[rising <= switch].max()
+    after = rising[rising > switch].min()
+    period_s = 1.0 / plan.actual_frequency_hz
+
+    def straddling_error_s(seconds):
+        return abs(float(seconds[after] - seconds[before]) - period_s)
+
+    assert straddling_error_s(trace.seconds) < 0.15e-6
+    wrong = time_axis(
+        len(trace), trace.trigger_index, trace.sample_rate_hz, trace.pre_trigger_sample_rate_hz
+    )
+    assert straddling_error_s(wrong) > 0.15e-6, "the check cannot see the switch"
+    assert np.all(np.diff(trace.seconds) > 0)
+
+
+# -- UART decoding against the Uno fixture (Phase 9) -------------------------
+#
+# Needs --uart-bench=<uno port>: bench/arduino/uart_burst, D1 -> 1 kohm -> L4.
+
+
+def _uno_burst(scope, uno, baud, config, first, count):
+    """Capture one burst with the documented recipe; return the trace and its frames."""
+    from bitscope.uart import decode_uart
+
+    parity = "even" if config == "8E1" else "none"
+    stop_bits = 2 if config == "8N2" else 1
+    frame_bits = 1 + 8 + (parity != "none") + stop_bits
+    uno.send(baud, config, first, count, delay_ms=150)
+    trace = scope.capture_logic(
+        trigger="L4",
+        trigger_falling=True,
+        trigger_idle_s=2 * frame_bits / baud,
+        trigger_position=0.02,
+        duration_s=12000 / (10 * baud),
+        samples=12000,
+        timeout_s=0.25,
+    )
+    uno.wait_done()
+    frames = decode_uart(trace, "L4", baud, parity=parity, stop_bits=stop_bits)
+    # The sketch's own "DONE" reply follows the burst on the same pin.
+    return trace, frames[:count]
+
+
+@pytest.mark.parametrize(
+    ("baud", "config"),
+    [(b, "8N1") for b in (9600, 19200, 38400, 57600, 115200)]
+    + [(b, c) for c in ("8E1", "8N2") for b in (9600, 115200)],
+)
+def test_the_uno_burst_decodes_exactly(scope, uart_burst, baud, config):
+    from bitscope.capture import TraceStatus
+    from bitscope.uart import frames_to_bytes
+
+    trace, frames = _uno_burst(scope, uart_burst, baud, config, first=0x20, count=64)
+    assert trace.cause is TraceStatus.Done
+    assert frames_to_bytes(frames) == bytes(range(0x20, 0x60))
+    assert not any(f.parity_error or f.framing_error for f in frames)
+
+
+def test_the_recipe_locks_onto_the_first_byte(scope, uart_burst):
+    from bitscope.uart import frames_to_bytes
+
+    trace, frames = _uno_burst(scope, uart_burst, 115200, "8N1", first=0x41, count=8)
+    assert frames_to_bytes(frames) == b"ABCDEFGH"
+    assert abs(frames[0].start_index - trace.trigger_index) <= 1
+    assert frames[0].start_s == pytest.approx(0.0, abs=2 / trace.sample_rate_hz)
+
+
+def test_the_full_byte_range_crosses_the_wire(scope, uart_burst):
+    from bitscope.uart import frames_to_bytes
+
+    received = b""
+    for first in range(0, 256, 64):  # ~100 frames fit one record at 10 per bit
+        _trace, frames = _uno_burst(scope, uart_burst, 115200, "8N1", first=first, count=64)
+        received += frames_to_bytes(frames)
+    assert received == bytes(range(256))
+
+
+def test_an_exported_uno_burst_decodes_after_reading_back(scope, uart_burst):
+    """A real capture survives VCD: read back, rebuilt and decoded, it gives the bytes sent."""
+    import numpy as np
+
+    from bitscope.scope import LogicTrace
+    from bitscope.uart import decode_uart, frames_to_bytes
+    from bitscope.vcd import to_vcd
+    from tests.vcd_reader import read_vcd
+
+    trace, _frames = _uno_burst(scope, uart_burst, 115200, "8N1", first=0x20, count=64)
+    vcd = read_vcd(to_vcd(trace, names={"L4": "uno_tx"}))
+    ticks = np.round((trace.seconds - trace.seconds[0]) / vcd.unit_s).astype(int)
+    line = np.array([vcd.level("uno_tx", int(t)) for t in ticks], dtype=np.uint8)
+    rebuilt = LogicTrace(
+        samples=line << 4,
+        seconds=trace.seconds,
+        sample_rate_hz=trace.sample_rate_hz,
+        trigger_index=trace.trigger_index,
+        cause=trace.cause,
+        pre_trigger_sample_rate_hz=trace.pre_trigger_sample_rate_hz,
+        rate_switch_index=trace.rate_switch_index,
+    )
+    frames = decode_uart(rebuilt, "L4", 115200)[:64]
+    assert frames_to_bytes(frames) == bytes(range(0x20, 0x60))
+
+
+# -- mixed analog and logic ---------------------------------------------------
+# Needs --mixed-bench on top of --logic-bench and --uart-bench: the generator
+# on CHA (directly) and L0 (1 kohm), +3.3 V on L1 and L6, the Uno's TX on L4
+# and CHB through separate 1 kohm resistors. Facts relied on are in
+# ARCHITECTURE, "Mixed capture, measured".
+
+#: (channels, ticks) covering every mixed mode; samples are logic samples.
+MIXED_MODES = [
+    (("B",), 40),  # Mixed
+    (("B",), 11),  # MixedFast
+    (("B",), 2),  # MixedShot
+    (("A", "B"), 24),  # MixedChop
+    (("A", "B"), 8),  # MixedFastChop
+    (("A", "B"), 4),  # MixedShotChop
+]
+
+
+def _crossing_times(seconds, signal, threshold, falling):
+    import numpy as np
+
+    high = np.asarray(signal) >= threshold
+    step = np.diff(high.astype(int))
+    index = np.flatnonzero(step == (-1 if falling else 1)) + 1
+    return np.asarray(seconds)[index]
+
+
+def _nearest_offsets(t_a, t_b):
+    """For each time in ``t_b``, the signed offset of the nearest time in ``t_a``."""
+    import numpy as np
+
+    if not len(t_a) or not len(t_b):
+        return np.array([])
+    d = np.asarray(t_a)[None, :] - np.asarray(t_b)[:, None]
+    return d[np.arange(len(t_b)), np.abs(d).argmin(axis=1)]
+
+
+def _mixed_uno_burst(scope, uno, channels, ticks, trigger, samples=6000, **kwargs):
+    uno.send(115200, "8N1", 0x20, 64, delay_ms=150)
+    trace = scope.capture_mixed(
+        channels=channels,
+        duration_s=samples * ticks / 40e6,
+        samples=samples,
+        trigger=trigger,
+        trigger_position=0.05,
+        timeout_s=0.25,
+        **kwargs,
+    )
+    uno.wait_done()
+    return trace
+
+
+def test_mixed_channels_and_pins_read_as_wired(scope, mixed_bench, uart_burst, square_on_l0):
+    trace = scope.capture_mixed(duration_s=4000 * 24 / 40e6, samples=4000, timeout_s=0.05)
+    a, b = trace.analog["A"].volts, trace.analog["B"].volts
+    assert a.max() - a.min() > 2.5, "CHA should carry the 0 to 3.3 V square"
+    assert b.min() > 4.0, "CHB should sit at the Uno's idle-high TX, about 5 V"
+    for name in ("L1", "L4", "L6"):
+        assert trace.logic.pin(name).all(), f"{name} should be high"
+    for name in ("L2", "L3", "L5", "L7"):
+        assert not trace.logic.pin(name).any(), f"{name} is open but read high"
+    assert trace.logic.pin("L0").any() and not trace.logic.pin("L0").all()
+
+
+@pytest.mark.parametrize("trigger", ["A", "L0"])
+def test_a_mixed_trigger_on_the_generator_lands_on_its_edge(
+    scope, mixed_bench, square_on_l0, trigger
+):
+    """CHA (comparator) and L0 (pattern) both fire, with the edge at t = 0."""
+    from bitscope.capture import TraceStatus
+
+    kwargs = {"trigger_level_v": 1.65} if trigger == "A" else {}
+    trace = scope.capture_mixed(
+        duration_s=4000 * 24 / 40e6,
+        samples=4000,
+        trigger=trigger,
+        trigger_position=0.5,
+        timeout_s=0.2,
+        **kwargs,
+    )
+    assert trace.cause is TraceStatus.Done
+    logic_period = 1 / trace.logic.sample_rate_hz
+    l0 = _crossing_times(trace.logic.seconds, trace.logic.pin("L0"), 0.5, falling=False)
+    cha = _crossing_times(trace.analog["A"].seconds, trace.analog["A"].volts, 1.65, False)
+    # L0's edge is fast; CHA's is the generator's slow one through the comparator.
+    assert abs(l0[abs(l0).argmin()]) <= 2 * logic_period
+    assert abs(cha[abs(cha).argmin()]) <= 4 * logic_period
+
+
+@pytest.mark.parametrize(("channels", "ticks"), [(("B",), 40), (("A", "B"), 15)])
+def test_a_chb_trigger_lands_on_the_start_bit_with_l6_high(
+    scope, mixed_bench, uart_burst, channels, ticks
+):
+    """The CHB comparator fires; L6, tied high, shares its trigger bit and must not matter."""
+    from bitscope.capture import TraceStatus
+
+    trace = _mixed_uno_burst(
+        scope, uart_burst, channels, ticks, "B", trigger_falling=True, trigger_level_v=2.5
+    )
+    assert trace.cause is TraceStatus.Done
+    logic_period = 1 / trace.logic.sample_rate_hz
+    l4 = _crossing_times(trace.logic.seconds, trace.logic.pin("L4"), 0.5, falling=True)
+    assert abs(l4[abs(l4).argmin()]) <= 2 * logic_period
+
+
+@pytest.mark.parametrize(("channels", "ticks"), MIXED_MODES)
+def test_mixed_chb_and_l4_edges_line_up(scope, mixed_bench, uart_burst, channels, ticks):
+    """The same UART edge on CHB and L4, within the measured lag's +/-1 sample."""
+    import numpy as np
+
+    trace = _mixed_uno_burst(
+        scope, uart_burst, channels, ticks, "L4", trigger_falling=True, trigger_idle_s=2e-4
+    )
+    assert trace.logic.triggered
+    logic_period = 1 / trace.logic.sample_rate_hz
+    chb = trace.analog["B"]
+    offsets = np.concatenate(
+        [
+            _nearest_offsets(
+                _crossing_times(chb.seconds, chb.volts, 2.5, falling),
+                _crossing_times(trace.logic.seconds, trace.logic.pin("L4"), 0.5, falling),
+            )
+            for falling in (True, False)
+        ]
+    )
+    offsets = offsets[np.abs(offsets) < 20 * logic_period]
+    assert offsets.size >= 6, "too few UART edges in the capture to compare"
+    assert abs(np.median(offsets)) <= 1.5 * logic_period
+
+
+def test_mixed_uart_agrees_between_chb_and_l4(scope, mixed_bench, uart_burst):
+    import numpy as np
+
+    from bitscope.scope import LogicTrace
+    from bitscope.uart import decode_uart, frames_to_bytes
+
+    trace = _mixed_uno_burst(
+        scope, uart_burst, ("A", "B"), 15, "L4", trigger_falling=True, trigger_idle_s=2e-4
+    )
+    sent = bytes(range(0x20, 0x60))
+    from_l4 = frames_to_bytes(decode_uart(trace.logic, "L4", 115200))
+    chb = trace.analog["B"]
+    as_logic = LogicTrace(
+        samples=((chb.volts > 2.5).astype(np.uint8) << 4),
+        seconds=chb.seconds,
+        sample_rate_hz=chb.sample_rate_hz,
+        trigger_index=chb.trigger_index,
+        cause=chb.cause,
+    )
+    from_chb = frames_to_bytes(decode_uart(as_logic, "L4", 115200))
+    # The window holds the first ~30 bytes of the burst.
+    assert from_l4[:16] == sent[:16]
+    assert from_chb[:16] == sent[:16]
+
+
+@pytest.mark.parametrize("duration_s", [4000 * 24 / 40e6, 0.05])  # unprescaled, prescaled
+def test_mixed_entry_never_transposes(scope, mixed_bench, uart_burst, square_on_l0, duration_s):
+    """After logic or one-channel mixed, the warm-up keeps CHA and CHB in place.
+
+    The warm-up is a short unprescaled capture whatever the caller asks for,
+    so the prescaled case checks that it still settles a slow capture.
+    """
+    for trial in range(20):
+        if trial % 2:
+            scope.capture_logic(timeout_s=0.02)
+        else:
+            scope.capture_mixed(channels=("A",), duration_s=2e-3, samples=2000, timeout_s=0.02)
+        trace = scope.capture_mixed(duration_s=duration_s, samples=4000, timeout_s=0.1)
+        a, b = trace.analog["A"].volts, trace.analog["B"].volts
+        assert a.max() - a.min() > 2.5 and b.min() > 4.0, f"swapped on trial {trial}"
+
+
+def test_l6_and_l7_are_pins_under_a_logic_trigger_and_withheld_under_an_analog_one(
+    scope, mixed_bench, uart_burst, square_on_l0
+):
+    """An analog trigger puts the comparators in bits 6 and 7 (2026-12-20).
+
+    With the UART busy on CHB and the square on CHA, both would show.
+    """
+    trace = _mixed_uno_burst(
+        scope, uart_burst, ("A", "B"), 15, "L4", trigger_falling=True, trigger_idle_s=2e-4
+    )
+    assert trace.logic.unavailable_pins == ()
+    assert trace.logic.pin("L6").all(), "L6 is tied high"
+    assert not trace.logic.pin("L7").any(), "L7 is open"
+    trace = _mixed_uno_burst(
+        scope, uart_burst, ("A", "B"), 15, "B", trigger_falling=True, trigger_level_v=2.5
+    )
+    assert trace.logic.unavailable_pins == ("L6", "L7")

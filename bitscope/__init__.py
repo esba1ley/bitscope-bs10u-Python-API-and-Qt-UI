@@ -43,6 +43,7 @@ from bitscope.capture import (
     TraceMode,
     TraceStatus,
     capture,
+    capture_logic,
     decode_samples,
     plan_capture,
 )
@@ -79,14 +80,24 @@ from bitscope.models import (
     identify,
 )
 from bitscope.registers import REGISTERS, Register, register
-from bitscope.scope import AmbiguousDeviceError, NoDeviceError, Scope, Trace, TraceSet
+from bitscope.scope import (
+    AmbiguousDeviceError,
+    LogicTrace,
+    MixedTrace,
+    NoDeviceError,
+    Scope,
+    Trace,
+    TraceSet,
+)
 from bitscope.transport import FakeLink, Link, RecordingLink, SerialLink, Transport
+from bitscope.uart import UartFrame, decode_uart, frames_to_bytes
 from bitscope.units import (
     default_units_path,
     load_units,
     resolve_model,
     write_unit_constants,
 )
+from bitscope.vcd import to_vcd, write_vcd
 from bitscope.vm import VirtualMachine, encode_read, encode_writes
 
 __version__ = "0.1.0"
@@ -118,6 +129,8 @@ __all__ = [
     "KitchenSinkA",
     "KitchenSinkB",
     "Link",
+    "LogicTrace",
+    "MixedTrace",
     "NoDeviceError",
     "PersistenceAccumulator",
     "Provenance",
@@ -133,6 +146,7 @@ __all__ = [
     "TraceSet",
     "TraceStatus",
     "Transport",
+    "UartFrame",
     "UnitsFileError",
     "UnknownRegisterError",
     "UnsafeCommandError",
@@ -143,14 +157,17 @@ __all__ = [
     "WaveformPlan",
     "calibration_for",
     "capture",
+    "capture_logic",
     "corrections_for",
     "decode_samples",
+    "decode_uart",
     "default_units_path",
     "encode_read",
     "encode_writes",
     "estimate_frequency",
     "estimate_frequency_crossings",
     "fit_sinusoid",
+    "frames_to_bytes",
     "harmonics",
     "identify",
     "intended_samples",
@@ -166,8 +183,10 @@ __all__ = [
     "square_table",
     "start_waveform",
     "stop_waveform",
+    "to_vcd",
     "tone_sum_table",
     "triangle_table",
     "window_of",
     "write_unit_constants",
+    "write_vcd",
 ]
