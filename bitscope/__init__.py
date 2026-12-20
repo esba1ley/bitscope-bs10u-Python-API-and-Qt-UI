@@ -89,6 +89,7 @@ from bitscope.scope import (
     TraceSet,
 )
 from bitscope.transport import FakeLink, Link, RecordingLink, SerialLink, Transport
+from bitscope.uart import UartFrame, decode_uart, frames_to_bytes
 from bitscope.units import (
     default_units_path,
     load_units,
@@ -142,6 +143,7 @@ __all__ = [
     "TraceSet",
     "TraceStatus",
     "Transport",
+    "UartFrame",
     "UnitsFileError",
     "UnknownRegisterError",
     "UnsafeCommandError",
@@ -155,12 +157,14 @@ __all__ = [
     "capture_logic",
     "corrections_for",
     "decode_samples",
+    "decode_uart",
     "default_units_path",
     "encode_read",
     "encode_writes",
     "estimate_frequency",
     "estimate_frequency_crossings",
     "fit_sinusoid",
+    "frames_to_bytes",
     "harmonics",
     "identify",
     "intended_samples",
