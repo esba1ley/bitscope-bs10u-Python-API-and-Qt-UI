@@ -23,6 +23,7 @@ clock and cannot settle it.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import time
 from collections.abc import Mapping, Sequence
@@ -1421,6 +1422,10 @@ def capture_logic(
 #: offset (measured 2026-12-20; ARCHITECTURE, "Mixed capture, measured").
 MIXED_ANALOG_LAG_SAMPLES = 3
 
+#: Samples the entry warm-up dumps. Any dump settles the channel order; the
+#: data is discarded (2026-12-20).
+WARM_UP_DUMP_SAMPLES = 2
+
 #: ``vm.last_analog_channels`` after a two-channel mixed capture. Not an int,
 #: so :func:`capture` still takes its dual-channel warm-up after one.
 MIXED_TWO_CHANNEL_STATE = "mixed:2"
@@ -1570,15 +1575,22 @@ def _mixed_warm_up_registers(
     nothing and ending on a short timeout. Armed with the caller's trigger,
     the warm-up caught a one-shot event --- an Uno's single burst --- and left
     the capture that counted waiting for one that never came (2026-12-20).
-    Any capture in the mode settles the phase.
+    Any capture in the mode settles the phase, so it is also short: 64
+    samples, unprescaled. Inheriting a slow caller's timebase overflowed the
+    timeout counter for any window past about 0.56 s (final review,
+    2026-12-20).
     """
+    short = dataclasses.replace(plan, clock_scale=1, nsamples=64, trace_intro=0, trace_outro=64)
     warm = dict(registers)
     warm.update(
+        ClockScale=1,
+        TraceIntro=0,
+        TraceOutro=64,
         SpockOption=0,
         TriggerLogic=0x00,
         TriggerMask=0xFF,
         KitchenSinkA=0,
-        Timeout=_timeout_ticks(model, plan, 0.001),
+        Timeout=_timeout_ticks(model, short, 0.001),
     )
     return warm
 
@@ -1602,9 +1614,14 @@ class MixedCapture:
     cause: TraceStatus
 
 
-def _analog_index(logic_index: int, channels: int) -> int:
-    """Return the analog sample that shows what logic sample ``logic_index`` shows."""
-    return math.floor((logic_index + MIXED_ANALOG_LAG_SAMPLES) / channels + 0.5)
+def _analog_index(logic_index: int, channels: int, length: int) -> int:
+    """Return the analog sample that shows what logic sample ``logic_index`` shows.
+
+    Clamped to the record: an edge in the last logic samples would otherwise
+    map one past the end of the analog record.
+    """
+    index = math.floor((logic_index + MIXED_ANALOG_LAG_SAMPLES) / channels + 0.5)
+    return min(index, length - 1)
 
 
 def capture_mixed(
@@ -1700,11 +1717,42 @@ def capture_mixed(
     # not leave a state that lets the next capture skip its warm-up.
     vm.last_analog_channels = None
     if entering:
-        warm = _mixed_warm_up_registers(model, plan, registers)
-        _mixed_once(vm, model, plan, warm, "none", requested)
+        _mixed_warm_up(vm, plan, _mixed_warm_up_registers(model, plan, registers))
     result = _mixed_once(vm, model, plan, registers, kind, requested)
     vm.last_analog_channels = MIXED_TWO_CHANNEL_STATE if len(requested) == 2 else None
     return result
+
+
+def _mixed_warm_up(vm: VirtualMachine, plan: CapturePlan, registers: dict[str, float]) -> None:
+    """Run the settling capture and dump two samples of it, then discard them.
+
+    **It is the dump that settles the channel order, not the capture**
+    (2026-12-20, ``spike/mixed_checks/warmup_dump.py``): with no dump, 20 of
+    20 entries came back swapped; with any dump --- two samples of one
+    channel, or of the logic slot --- none of 20. Dumping the whole record,
+    as the first warm-up did, cost about 150 ms, enough to arm the real
+    capture after a one-shot event had come and gone.
+    """
+    with vm.transaction(then=b">UD"):
+        vm.set_registers(**registers)
+    while True:
+        code, _timestamp = vm.trace_status()
+        if code != TraceStatus.Wait:
+            break
+    address = vm.read_reply_int()
+    address -= address % 2
+    with vm.transaction(then=b">"):
+        vm.set_registers(
+            **_dump_registers(
+                plan,
+                address=address,
+                buffer_width=plan.mode.slot_samples,
+                dump_channel=0,
+                per_channel=WARM_UP_DUMP_SAMPLES,
+            )
+        )
+    vm.analog_dump_binary()
+    vm.read_bytes(WARM_UP_DUMP_SAMPLES)
 
 
 def _mixed_once(
@@ -1755,7 +1803,9 @@ def _mixed_once(
             cause=cause,
             plan=plan,
             sample_width=1,
-            trigger_index=_analog_index(plan.trigger_sample, n_analog) if triggered else None,
+            trigger_index=(
+                _analog_index(plan.trigger_sample, n_analog, per_channel) if triggered else None
+            ),
             clock_ticks=plan.clock_ticks,
             clock_scale=plan.clock_scale,
             sample_rate_sa_per_s=analog_rate,
@@ -1763,7 +1813,7 @@ def _mixed_once(
             pre_trigger_sample_rate_sa_per_s=analog_pre if triggered else None,
             notes=list(notes),
             rate_switch_index=(
-                _analog_index(plan.rate_switch_sample, n_analog)
+                _analog_index(plan.rate_switch_sample, n_analog, per_channel)
                 if triggered and analog_pre
                 else None
             ),

@@ -1448,6 +1448,10 @@ Hardware tier: 102 passed, 2 skipped with every bench wired.
   this work, and the change wants its own bench check.
 - Whether end-address parity has anything to do with C-13. Probably not,
   given the reversal; untested for pure analog chop.
+- Whether a dump alone also settles C-13's analog phase. The mixed finding
+  says the dump, not the capture, does it. If the same holds for analog,
+  `capture()`'s warm-up could shrink to one short capture and a 2-sample
+  dump.
 
 ## Corrections log
 
@@ -1467,15 +1471,23 @@ and every one-channel test passed. The difference was the warm-up. The
 protocol tests could not see it: they script both exchanges, and a script has
 no events to consume.
 
-**The fix.** The warm-up free-runs on a short timeout in the same mode and
-timebase. Settling the phase needs only a capture in the mode, not a
-triggered one. A protocol test pins the warm-up's registers; the 20-entry
-bench test still sees no swap.
+**The fix, in three attempts:**
+1. **A warm-up that free-runs on a short timeout in the caller's timebase.**
+   The final review then found it could not enter two-channel mode for any
+   window past ~0.56 s: its timeout overflowed the counter.
+2. **A short, unprescaled warm-up with no dump.** It left 20 of 20 entries
+   swapped, because the dump, not the capture, settles the order.
+3. **A short warm-up plus a 2-sample dump.** About 80 ms. The full dump had
+   taken ~150 ms, which raced the Uno's burst.
+
+The bench tests pass. Each step had a test that failed first.
 
 **The reusable part.** A step added to fix device state was given the
 caller's settings because they were to hand, not because it needed them.
-Give such a step the least it needs. `capture()`'s own warm-up does the
-same, and is open.
+Give such a step the least it needs. But find out what "the least" is by
+measuring: "it is the capture that settles it" was inherited from C-13's
+prose, and was wrong. `capture()`'s own warm-up arms with the caller's
+trigger and dumps everything; it is open.
 
 ### C-46 · Timed-out shot captures were labelled with a rate they never had
 

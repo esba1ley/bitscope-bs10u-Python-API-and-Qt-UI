@@ -218,8 +218,14 @@ def test_free_run_reports_no_trigger_even_if_the_device_says_done():
 # -- warm-up (C-13) -----------------------------------------------------------
 
 
-def test_two_channel_entry_discards_a_warm_up_capture():
-    """The first two-channel mixed capture after another mode is often swapped."""
+def test_two_channel_entry_runs_a_warm_up_with_a_two_sample_dump():
+    """The first two-channel mixed capture after another mode is often swapped.
+
+    Measured: the dump settles it, not the capture --- with no dump 20 of 20
+    swapped, with any dump none. Dumping the whole record took about 150 ms,
+    enough to miss a one-shot event, so the warm-up dumps two samples. The
+    script holds exactly that exchange.
+    """
     _vm, result = _run(
         dict(
             analog_samples=[{"A": [0x01], "B": [0x02]}, {"A": [0x10], "B": [0x20]}],
@@ -480,3 +486,30 @@ def test_vcd_leaves_out_pins_that_were_not_captured(monkeypatch):
     assert vcd.names == ["L0", "L1", "L2", "L3", "L4", "L5"]
     with pytest.raises(ValueError, match="comparator"):
         to_vcd(trace.logic, pins=["L6"], date="fixed")
+
+
+# -- final-review fixes ---------------------------------------------------------
+
+
+def test_a_slow_two_channel_capture_can_enter_with_no_timeout():
+    """The warm-up must not inherit the caller's timebase.
+
+    It did, so its own short timeout overflowed the counter for any window
+    past about 0.56 s, even with timeout_s=None (final review).
+    """
+    from bitscope.capture import _mixed_warm_up_registers
+
+    plan, registers, _kind = _setup(trigger="A", period_s=5.0, nsamples=4000, timeout_s=None)
+    assert plan.clock_scale > 1
+    warm = _mixed_warm_up_registers(MODEL, plan, registers)
+    assert warm["TraceMode"] == registers["TraceMode"]
+    assert warm["ClockScale"] == 1
+    assert warm["TraceIntro"] + warm["TraceOutro"] <= 64
+    assert 0 < warm["Timeout"] <= 0xFFFF
+
+
+def test_an_analog_trigger_index_never_points_past_the_end():
+    _vm, result = _run(trigger="L0", trigger_position=1.0)
+    for name in ("A", "B"):
+        analog = result.analog[name]
+        assert analog.trigger_index < len(analog.samples)

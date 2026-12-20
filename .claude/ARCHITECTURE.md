@@ -1108,8 +1108,23 @@ configurations]:
   the flag anyway.
 - **The warm-up must not wait for the trigger** (C-47). Armed with the
   caller's trigger, it caught an Uno's single burst, and the capture that
-  counted timed out. The warm-up now free-runs on a short timeout in the
-  same mode and timebase; the 20-entry bench test still sees no swap.
+  counted timed out.
+- **The dump settles the order, not the capture** [Certain, 120 entries,
+  `spike/mixed_checks/warmup_dump.py`]:
+  - a warm-up capture with no dump left 20 of 20 entries swapped;
+  - any dump, even 2 samples of one channel or of logic, left 0 of 20;
+  - C-13's notes say "performing the capture itself" settles the analog
+    phase. For mixed mode that is wrong, and for analog it was never
+    separated from the dump.
+- **The warm-up is therefore:**
+  - a 64-sample capture at ClockScale 1 in the caller's trace mode,
+    free-running on a short timeout;
+  - then a 2-sample dump, about 80 ms in all.
+  - Inheriting the caller's timebase overflowed the timeout counter for
+    two-channel windows past ~0.56 s, and dumping the whole record (~150 ms)
+    armed the real capture after a one-shot burst had passed.
+  - Bench: no swap over 20 entries unprescaled and 20 prescaled; a 1 s
+    two-channel capture with no timeout runs.
 
 **Logic bits 6 and 7 under an analog trigger are the comparators**
 [Certain, 12 captures, `docs/_static/mixed_capture.png` found it]:

@@ -1491,14 +1491,19 @@ def test_mixed_uart_agrees_between_chb_and_l4(scope, mixed_bench, uart_burst):
     assert from_chb[:16] == sent[:16]
 
 
-def test_mixed_entry_never_transposes(scope, mixed_bench, uart_burst, square_on_l0):
-    """After logic or one-channel mixed, the warm-up keeps CHA and CHB in place."""
+@pytest.mark.parametrize("duration_s", [4000 * 24 / 40e6, 0.05])  # unprescaled, prescaled
+def test_mixed_entry_never_transposes(scope, mixed_bench, uart_burst, square_on_l0, duration_s):
+    """After logic or one-channel mixed, the warm-up keeps CHA and CHB in place.
+
+    The warm-up is a short unprescaled capture whatever the caller asks for,
+    so the prescaled case checks that it still settles a slow capture.
+    """
     for trial in range(20):
         if trial % 2:
             scope.capture_logic(timeout_s=0.02)
         else:
             scope.capture_mixed(channels=("A",), duration_s=2e-3, samples=2000, timeout_s=0.02)
-        trace = scope.capture_mixed(duration_s=4000 * 24 / 40e6, samples=4000, timeout_s=0.05)
+        trace = scope.capture_mixed(duration_s=duration_s, samples=4000, timeout_s=0.1)
         a, b = trace.analog["A"].volts, trace.analog["B"].volts
         assert a.max() - a.min() > 2.5 and b.min() > 4.0, f"swapped on trial {trial}"
 

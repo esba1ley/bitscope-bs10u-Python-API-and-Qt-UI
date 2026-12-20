@@ -468,8 +468,13 @@ def script_mixed_capture(
         reported = plan.nsamples if address is None else address
         status = f"{int(cause):x}\r{timestamp:x}\r{reported:x}\r".encode("ascii")
         script.append((configure, [configure, status]))
-        dumps = [(i, c, per, analog_samples[k][c]) for i, c in enumerate(channels)]
-        dumps.append((128, "logic", plan.nsamples, logic_samples[k]))
+        if k < captures - 1:
+            # The warm-up dumps two samples of channel 0 --- the dump, not the
+            # capture, settles the channel order (2026-12-20).
+            dumps = [(0, "warm-up", 2, [0])]
+        else:
+            dumps = [(i, c, per, analog_samples[k][c]) for i, c in enumerate(channels)]
+            dumps.append((128, "logic", plan.nsamples, logic_samples[k]))
         for dump_chan, _name, count, values in dumps:
             dump = (
                 encode_writes(
