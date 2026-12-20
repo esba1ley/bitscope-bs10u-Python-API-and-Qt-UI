@@ -129,7 +129,7 @@ trace = scope.capture_logic(
     trigger_idle_s=2 * frame_s,          # first start bit after a quiet line
     trigger_position=0.02,
     duration_s=12000 / (10 * baud), samples=12000,
-    timeout_s=1.0,
+    timeout_s=0.4,   # was 1.0: the device's counter reaches ~0.41 s (found on the bench)
 )
 frames = decode_uart(trace, "L4", baud)
 ```
@@ -165,8 +165,9 @@ samples per bit.
   `send_burst(port, baud, config, first, count, delay_ms)` opens the Uno
   port, sends the command, waits for `OK`, and returns a handle the test
   closes after `DONE`. The test arms `capture_logic` inside the `delay_ms`
-  window. The window is 300 ms: re-arming takes ~50 ms, and the margin
-  covers USB scheduling.
+  window. *Amended on the bench:* the window is 150 ms, inside the 0.4 s
+  timeout. The sketch's `DONE` reply also goes out on D1, so it lands in the
+  record after the burst; tests compare only the first `count` frames.
 - **Uno reset on open:** opening the port resets the Uno (DTR). The driver
   waits up to 3 s for the banner before the first command, and keeps the port
   open across a test module (a fixture).

@@ -57,3 +57,31 @@ Plot and print the numbers the docs quote:
 `--ntp` is for runs whose bracket was taken outside the transfer script, such
 as the 2026-11-21 run; a bracket recorded by `--ntp-server` is read from the
 transfer evidence.
+
+## UART burst
+
+`arduino/uart_burst` sends a counting byte pattern on the Uno's TX pin at a
+chosen baud and framing, for the UART decoder's hardware tests (D-0028). It
+shares the Uno with `reference_clock`: upload whichever the session needs.
+
+Upload, and put the reference clock back afterwards:
+
+    arduino-cli compile -b arduino:avr:uno bench/arduino/uart_burst
+    arduino-cli upload -p <port> -b arduino:avr:uno bench/arduino/uart_burst
+    arduino-cli upload -p <port> -b arduino:avr:uno bench/arduino/reference_clock
+
+Wiring: Uno D1 (TX) through 1 kohm to BitScope L4; Uno GND to BitScope GND.
+L4 needs no divider (only L0..L3 might reach analog pins; PLAN Phase 9). The
+logic-bench wiring on L0, L1 and L6 can stay.
+
+Protocol, on USB at 115200 8N1: the sketch prints `BITSCOPE-UART v1` at
+reset, then answers `SEND <baud> <8N1|8E1|8N2> <first> <count> <delay_ms>`
+with `OK`. It switches the UART, holds TX high for `delay_ms`, sends
+`first, first+1, ...` (mod 256), switches back and prints `DONE`. The Uno
+has one UART, and D1 also feeds its USB bridge, so the host sees the burst
+as noise between `OK` and `DONE`, and the BitScope sees `DONE` after the
+burst. D1 is held high across each switch so the line never floats low.
+
+By hand: `python3 bench/uart_burst.py --port <port> --baud 9600 --config 8E1`.
+In the tests: `pytest -m hardware --uart-bench=<port>`. A Uno without the
+banner fails the tests with the upload command.

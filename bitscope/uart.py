@@ -23,7 +23,7 @@ falling, after the line has been quiet for two frames::
     trace = scope.capture_logic(
         trigger="L4", trigger_falling=True, trigger_idle_s=2 * frame_s,
         trigger_position=0.02, duration_s=12000 / (10 * baud), samples=12000,
-        timeout_s=1.0,
+        timeout_s=0.4,  # the device's timeout counter reaches about 0.41 s
     )
     frames = decode_uart(trace, "L4", baud)
     print(frames_to_bytes(frames))
