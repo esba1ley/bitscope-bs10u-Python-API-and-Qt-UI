@@ -171,3 +171,40 @@ def test_the_header_table_matches_the_card():
     assert bottom[:4] == ("+3V3", "AGND", "AGND", "GPO")
     assert bottom[4:12] == ("GND",) * 8
     assert bottom[-1] == "GEN"
+
+
+def test_the_wiring_check_fails_when_drawing_fails():
+    """A check that cannot draw must not report the diagrams up to date."""
+    import subprocess
+
+    result = subprocess.run(
+        ["make", "-s", "-C", str(WIRING), "check", "PYTHON=false"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0, result.stdout
+    assert "up to date" not in result.stdout
+
+
+def test_building_the_docs_does_not_redraw_the_wiring():
+    """The SVGs are committed so a docs build needs no schemdraw (dry run only)."""
+    import subprocess
+
+    plan = subprocess.run(
+        ["make", "-n", "-C", str(DOCS), "html"], capture_output=True, text=True
+    ).stdout
+    assert "benches.py" not in plan
+
+
+def test_the_wiring_svgs_are_current():
+    """Every committed diagram matches a fresh render of docs/wiring/benches.py."""
+    import subprocess
+    import sys
+
+    pytest.importorskip("schemdraw")
+    result = subprocess.run(
+        ["make", "-s", "-C", str(WIRING), "check", f"PYTHON={sys.executable}"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

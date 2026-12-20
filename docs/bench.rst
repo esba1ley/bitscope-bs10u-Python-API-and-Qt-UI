@@ -104,7 +104,7 @@ Clock reference
 ---------------
 
 .. figure:: wiring/clock.svg
-   :alt: Arduino Uno D9 through 1 kilohm to CHA; Uno GND to the AGND below CHA.
+   :alt: Arduino Uno D9 through 1 kilohm to CHA; Uno GND to the BitScope's GND.
    :width: 100%
 
 For ``bench/clock_transfer.py`` and ``bench/measure_reference.py``: an Uno
@@ -115,11 +115,11 @@ Absolute volts
 --------------
 
 .. figure:: wiring/absolute_volts.svg
-   :alt: An Arduino Uno's 3.3 V pin to CHB; Uno GND to the AGND below CHB.
+   :alt: An Arduino's 3.3 V pin to CHB; its GND to the AGND below CHB.
    :width: 100%
 
 For ``spike/calibrate_absolute.py``: a known DC source on CHB, then moved to
-CHA (:doc:`calibration`, steps 5 and 6). Unit 1 used an Uno's 3.3 V regulator
+CHA (:doc:`calibration`, steps 5 and 6). Unit 1 used an Arduino's 3.3 V regulator
 rail, good to about 2%; a meter reading is better. The channel zeros (step
 4) need each input tied to the AGND below it, as in
 :ref:`both-grounded <bench-both-grounded>`.

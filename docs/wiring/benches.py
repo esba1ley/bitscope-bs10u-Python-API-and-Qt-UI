@@ -183,21 +183,23 @@ SETUPS: dict[str, Setup] = {
         "An Uno's 10 kHz timer output, transferred from host time, on CHA.",
         (
             Connection(End(f"{UNO} D9"), End.pin("CHA"), 1000),
-            Connection(End(f"{UNO} GND"), End.pin("AGND", ground_under("CHA"))),
+            Connection(End(f"{UNO} GND"), End.pin("GND", (1, 13))),
         ),
-        "Upload reference_clock first (bench/README.md). The Uno's USB goes to the host.",
+        "Upload reference_clock first (bench/README.md). The Uno's USB goes to the host. "
+        "bench/README.md records 'Uno GND to BitScope GND'; which GND pin was used is "
+        "not recorded.",
     ),
     "absolute_volts": Setup(
         "Absolute volts",
         ("spike/calibrate_absolute.py",),
         "A known DC source on one channel, then the other (docs/calibration.rst).",
         (
-            Connection(End(f"{UNO} 3.3V"), End.pin("CHB")),
-            Connection(End(f"{UNO} GND"), End.pin("AGND", ground_under("CHB"))),
+            Connection(End("Arduino 3.3V"), End.pin("CHB")),
+            Connection(End("Arduino GND"), End.pin("AGND", ground_under("CHB"))),
         ),
-        "Unit 1 used an Uno's 3.3 V regulator rail (about 2%); a meter reading is "
-        "better. Anchor on CHB, then move the source to CHA. Whether unit 1's rail "
-        "had a series resistor is not recorded; at 1 MΩ input, 1 kΩ would not matter.",
+        "Unit 1 used an Arduino's 3.3 V regulator rail (about 2%); a meter reading is "
+        "better. Anchor on CHB, then move it to CHA. Unrecorded for unit 1: which ground "
+        "pin, and any series resistor (at 1 MΩ input, 1 kΩ would not matter).",
     ),
 }
 

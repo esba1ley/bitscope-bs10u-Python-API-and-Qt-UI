@@ -128,8 +128,10 @@ re-shoot them when capture or decoding output changes.
 
 **Wiring diagrams follow `docs/wiring/benches.py`.** It is the one table of how
 every bench is wired. Change a bench there, never in a diagram or in prose
-alone; `make -C docs/wiring check` fails on a stale SVG, and the docs
-consistency tests fail if a wiring-dependent pytest option has no diagram.
+alone, then `make -C docs/wiring`. The docs build does not redraw them; the
+docs consistency tests run `make -C docs/wiring check` (stale or unrenderable
+SVGs fail) when schemdraw is installed, and fail if a wiring-dependent pytest
+option has no diagram.
 
 Diagrams are PlantUML in `docs/uml/`. **Pin Graphviz; do not trust `PATH`** --
 a miniforge `dot` can shadow the MacPorts one, PlantUML rejects it, and the
