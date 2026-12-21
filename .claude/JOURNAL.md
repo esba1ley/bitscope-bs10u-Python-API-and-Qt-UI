@@ -1623,6 +1623,10 @@ before anything is published.
 
 A test pins the workflow to `main` and to the strict flags.
 
+Pages was enabled with `gh api` (source: GitHub Actions). **Released v1.0.1
+as the session's final step**, to carry the workflow onto `main`: patch bump on
+`develop`, `--no-ff` merge into `main`, annotated tag `v1.0.1`.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
