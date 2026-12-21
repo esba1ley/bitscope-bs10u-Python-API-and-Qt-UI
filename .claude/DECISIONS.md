@@ -844,7 +844,7 @@ else is done: the API, the tests, the docs, and the 3.11/3.12/3.13 matrix. But
 --- the voltage scale rests on an assumed generator amplitude and the time base
 on a clock rate inherited from a BS05.
 
-**Decision.** Do not tag `v1.0.0` until both report `True`.
+**Decision.** Do not tag `v1.0.0` until both report `True`. *Satisfied: both report `True` for unit 1 since 2026-09-20, volts to about ±0.5 % since 2026-12-21 (D-0036); v1.0.0 tagged 2026-12-21.*
 
 **Rationale.** A 1.0 is a claim about fitness, and an instrument driver whose
 volts and seconds are both explicitly uncalibrated does not meet it. The
@@ -951,6 +951,26 @@ proceeds on feature branches off `develop`; tagging v1.0 stays a separate
 judgement for the bench owner about the 2 % voltage axis (see `docs/status.rst`,
 "Why v1.0 is not tagged"), and nothing in v1.1 changes the analog path that
 judgement is about. Sequence and tracking: D-0027.
+
+**Amendment (2026-12-21): ~~v1.0 is analog capture only~~ — v1.0 shipped what
+was finished.** By the time the bench owner judged the voltage axis good enough
+for 1.0 (about ±0.5 %, D-0036), `develop` also held per-unit calibration
+(Phase 8) and logic capture, UART, VCD and mixed capture (Phase 9), each
+complete and bench-verified, plus the GUI (Phase 7, open). Three options were
+weighed:
+- tag `develop` as v1.0.0;
+- call it v1.1.0;
+- tag an older, analog-only commit.
+
+The last would have shipped without the meter calibration and the warm-up
+fixes, so knowingly worse code to match a label.
+
+**Decision:** v1.0.0 is `develop` as it stood. The GUI is an optional extra
+labelled a preview, since Phase 7 is open. Phases 10–11 are the first v1.1
+work.
+
+**Consequence:** the 1.0 promise covers logic and mixed capture too, every
+part of it tested on hardware.
 
 ---
 

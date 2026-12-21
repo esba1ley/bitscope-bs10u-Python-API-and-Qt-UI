@@ -4,10 +4,16 @@ Ordered by **risk retirement**, not by architectural layer. Each phase states wh
 it must produce and what uncertainty it closes. A phase is not done until its exit
 criteria hold.
 
-Scope of v1.0 is **analog capture only** (D-0009). Logic capture, the waveform
+~~Scope of v1.0 is **analog capture only** (D-0009). Logic capture, the waveform
 generator as a first-class feature, clock generation and streaming are v1.1+.
 v1.1 work (Phases 8--11) proceeds on branches while v1.0 stays untagged
-(D-0009 amendment, D-0027).
+(D-0009 amendment, D-0027).~~ *Amended 2026-12-21 (D-0009):* **v1.0.0 shipped
+what was finished and bench-verified when it was tagged**:
+- analog capture, calibrated per unit to an external meter (Phases 0--5, 8);
+- logic capture, UART decoding, VCD export and mixed capture (Phase 9);
+- the GUI as an optional extra, a **preview**, since Phase 7 is still open.
+
+Phases 10--11 are the first v1.1 work.
 
 ---
 
@@ -301,7 +307,7 @@ meter".
 
 ---
 
-## Phase 5 — Instrument API, packaging, v1.0  ◑ PARTIAL (2026-09-13)
+## Phase 5 — Instrument API, packaging, v1.0  ✅ COMPLETE (2026-12-21)
 
 **Entry:** Phases 3 and 4 complete.
 
@@ -360,6 +366,25 @@ reading was taken 2026-12-21 (D-0036): volts are now about ±0.5 %.* Whether tha
 is what a 1.0 should ship is the bench owner's call, not a criterion this plan
 can mark met on its own.
 
+**Criterion 3 met 2026-12-21.** The bench owner judged about ±0.5 % in volts
+good enough for 1.0, and chose to release `develop` as it stood (D-0009
+amended).
+
+Before tagging:
+- **The wheel was built and installed into a clean environment.** That
+  needed `PYTHONPATH` unset: the bench host's own setting put the repository
+  on the path, so pip "found" the package without installing the wheel.
+- **From that environment, the package imported without Qt and captured from
+  the instrument.**
+- **Two release defects were fixed**, test-first:
+  - `.bumpversion.cfg` rewrote only itself, and would have tagged the wrong
+    commit;
+  - the `bitscope-scope` command, installed without the `[gui]` extra, died
+    in a traceback instead of naming the extra.
+
+**v1.0.0 released**: an annotated tag on the `--no-ff` merge of `develop` into
+`main`.
+
 ### The bench session, when the gear is out
 
 1. **Voltage.** Tie a DC source to a channel, measure it with a multimeter, then
@@ -379,8 +404,8 @@ can mark met on its own.
    calibrated against the host's NTP-disciplined clock first, and on macOS that
    means `time.time()`, not `time.monotonic()`. The estimator matters equally:
    see D-0019.
-3. Re-run the matrix, rebuild the docs, and tag `v1.0.0`. **Blocked on step 1
-   only.**
+3. ~~Re-run the matrix, rebuild the docs, and tag `v1.0.0`. **Blocked on step 1
+   only.**~~ **Done 2026-12-21.**
 
 While the gear is out, this is also the session that unblocks all eight logic
 channels (Phase 6), since the external source removes the constraint that L4 is
@@ -421,7 +446,8 @@ Not scheduled. In rough order of expected value:
 
 ## Phase 7 — Real-time GUI  ◑ IN PROGRESS (2026-09-13)
 
-**Entry:** a driver that captures in volts and seconds (Phase 5). Deliberately
+*Shipped in v1.0.0 (2026-12-21) as a **preview**:* the `[gui]` extra, usable but
+with this phase still open. **Entry:** a driver that captures in volts and seconds (Phase 5). Deliberately
 **not** gated on v1.0: the GUI reads whatever the driver reports and surfaces
 `volts_are_absolute` / `seconds_are_absolute`, so calibration lands as data
 without a GUI change.

@@ -40,8 +40,9 @@ and how they surfaced. Read its corrections log before repeating an inference fr
 because those inferences went wrong.
 
 **Status.** The driver works and is exercised against real hardware; a Qt GUI is
-being built on top of it. Phases 0--4, 8 and 9 are complete, 5 partial, 7 in
-progress, and 10--11 (v1.1) planned, with issues numbered in `.claude/ISSUES.md`.
+being built on top of it. **v1.0.0 is released** (2026-12-21). Phases 0--5, 8 and 9
+are complete, 7 (the GUI, shipped as a preview) in progress, and 10--11 (v1.1)
+planned, with issues numbered in `.claude/ISSUES.md`.
 `PLAN.md` is the authority --- read the milestone table there rather than
 trusting a summary here, which is exactly the drift this file has already
 suffered from once.
@@ -62,9 +63,8 @@ external reference", **never** as "accurate":
 
 How a unit is identified and resolved: ARCHITECTURE, "Unit identity".
 
-Tagging v1.0 is therefore no longer blocked on a measurement --- it is a
-judgement about whether a voltage axis good to about 0.5 % is what a 1.0 should
-ship. That call is the bench owner's; do not make it here.
+The bench owner judged that good enough for 1.0, and v1.0.0 was tagged on
+2026-12-21. Release mechanics are under "Commands".
 
 ## Commands
 
@@ -118,6 +118,14 @@ python3 spike/plot_logic_figures.py --serial <serial> --uno <port>
 make -C docs/wiring && make -C docs/wiring check   # redraw / verify wiring diagrams
 SIGROK_CLI=~/sr_macosx/bin/sigrok-cli pytest -q tests/test_vcd.py   # also run the sigrok-cli
                                        # VCD cross-check (skipped without it)
+
+# Release (GitFlow; the version lives in three files, kept in step by
+# .bumpversion.cfg and checked by tests/test_version.py). Bump on develop, then
+# merge to main and tag the merge commit by hand, annotated --- bump2version is
+# configured not to tag, and its dry run prints "Would tag" even so:
+~/miniforge3/envs/esb312/bin/bump2version --dry-run --verbose <major|minor|patch>
+~/miniforge3/envs/esb312/bin/bump2version <major|minor|patch>   # commits on develop
+git switch main && git merge --no-ff develop && git tag -a vX.Y.Z -m "<summary>"
 
 # Calibrate and record in the units file (every mode; see docs/calibration.rst):
 python3 spike/calibrate_absolute.py channel --zero --channel A --serial <serial> \
@@ -300,8 +308,9 @@ for cross-checking a suspect *encoding* where the vendor page is terse.
 - **The core is synchronous. Do not introduce asyncio** (D-0008). Upstream is
   async for GUI/server reasons that do not apply here; a single blocking serial
   device gains nothing from an event loop and loses REPL ergonomics.
-- **v1.0 is analog capture only** (D-0009). The AWG is built only as far as
-  calibration needs it. Logic capture, GPI/GPO and clock generation are v1.1+.
+- ~~**v1.0 is analog capture only** (D-0009).~~ **v1.0.0 shipped what was finished**
+  (D-0009, amended 2026-12-21): analog, logic, UART, VCD and mixed capture,
+  with the GUI as a preview extra. GPI/GPO and two-unit capture are v1.1.
 - **This is a permissive derivation, not clean-room** (D-0002). The register table
   is inherited from `scopething` as data, with attribution; transport, encoder,
   capture sequencing and calibration are written here. Any module carrying derived

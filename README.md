@@ -18,31 +18,37 @@ published ASCII virtual-machine protocol over that serial port.
 
 ## Status
 
-**Phases 0-5 done or partial; GUI work under way.** Triggered analog capture
-works on both channels and returns
-volts and seconds. Two axes are self-consistent but **not yet traceable**: the
-voltage scale rests on an assumed generator amplitude, and the time base on an
-inherited clock rate. Each closes with one measurement — see `.claude/PLAN.md`.
+**v1.0.0**, the first release. It contains:
 
-| Phase | | |
-|---|---|---|
-| 0 | Bench contact | ✅ complete |
-| 1 | Transport and virtual machine | ✅ complete |
-| 2 | Identification and per-model constants | ✅ complete |
-| 3 | Triggered analog capture | ✅ complete |
-| 4 | Calibration to volts | ◑ partial — scale not yet traceable |
-| 5 | Instrument API, v1.0 | in progress |
+- **Triggered analog capture** on both channels, in volts and seconds,
+  **calibrated per unit**. The bench unit's volts are referred to a multimeter,
+  to about ±0.5 %; its seconds to an NTP-transferred crystal, to about ±25 ppm.
+- **Logic capture** of all eight inputs, with pattern triggers and hold-offs;
+  **UART decoding**; **VCD export**, which PulseView and sigrok-cli read; and
+  **mixed capture** of analog and logic on one time axis.
+- **A Qt GUI**, an optional extra and a **preview**: usable, but its controls
+  may change.
 
-See `.claude/PLAN.md` for the phases and their exit criteria.
+What is planned next (GPI/GPO, two-unit capture) is in `.claude/PLAN.md`, with
+each phase's exit criteria.
 
 ## Install
 
+From a checkout:
+
 ```sh
-pip install -e ".[dev]"
+pip install .            # the driver
+pip install ".[gui]"     # with the GUI (bitscope-scope)
+pip install -e ".[dev]"  # for development: tests, lint, docs
 ```
 
-Requires Python 3.11+, `pyserial` and `numpy`. The suite is green on 3.11,
-3.12 and 3.13, hardware tier included.
+Requires Python 3.11+, with `pyserial`, `numpy` and `ruamel.yaml`; the GUI adds
+`PySide6` and `pyqtgraph`. The suite is green on 3.11, 3.12 and 3.13, hardware
+tier included.
+
+A unit reads as **uncalibrated** until it has an entry in a units file
+(`docs/calibration.rst`); the bench unit's is `bench/units.yaml`, selected with
+`BITSCOPE_UNITS`.
 
 ## Use
 
@@ -86,6 +92,8 @@ preserving their original fragmentation.
 - `.claude/ARCHITECTURE.md` — layering, the virtual machine, confirmed hardware behaviour
 - `.claude/DECISIONS.md` — what was decided and what is still open
 - `.claude/JOURNAL.md` — engineering log, including a corrections log
+- `docs/` — the published documentation (`make -C docs html`): using the
+  driver, calibration, the GUI, and how every hardware test bench is wired
 - `docs/uml/` — UML 2.0 diagrams (`make -C docs/uml`)
 
 ## Licence
