@@ -1,0 +1,66 @@
+# Build the Sphinx documentation and publish it to GitHub Pages.
+#
+# Publishes from main only, so the site matches the latest release (GitFlow:
+# main carries tagged releases). Run by hand from the Actions tab with
+# workflow_dispatch if a deploy needs repeating.
+#
+# The build is the same strict build as `make -C docs strict` (-n -W
+# --keep-going), so the site cannot be published from docs that fail locally.
+# It calls sphinx-build directly rather than make: the make target first
+# re-renders the UML diagrams with PlantUML and a pinned macOS Graphviz, and
+# their SVGs are committed, so CI needs neither.
+
+name: docs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # The GUI's API page imports PySide6; on Linux its QtWidgets/QtGui need
+      # these shared libraries even with no display.
+      - name: Qt runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+
+      - name: Install the package with docs and GUI dependencies
+        run: python -m pip install ".[dev,gui]"
+
+      - name: Build the documentation (strict)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m sphinx -b html -n -W --keep-going docs docs/_build/html
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/_build/html
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

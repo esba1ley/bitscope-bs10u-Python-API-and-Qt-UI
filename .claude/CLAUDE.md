@@ -106,6 +106,8 @@ ruff check .                           # lint
 ruff format .                          # format
 
 make -C docs html                      # docs (also renders the UML first)
+                                       # published to GitHub Pages from main by
+                                       # .github/workflows/docs.yml (strict build)
 make -C docs strict                    # docs with -n -W; must stay warning-free
 
 make -C docs/uml                       # render the UML 2.0 diagrams to SVG
