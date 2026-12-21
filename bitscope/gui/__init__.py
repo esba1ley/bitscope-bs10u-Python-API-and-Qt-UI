@@ -32,8 +32,20 @@ def main(argv: list[str] | None = None) -> int:
     Returns
     -------
     int
-        Process exit status.
+        Process exit status: 2 when the GUI's dependencies are missing.
     """
-    from bitscope.gui.app import main as run
+    import sys
 
+    try:
+        from bitscope.gui.app import main as run
+    except ImportError as err:
+        # The console script is always installed; PySide6 and pyqtgraph only
+        # with the extra. Say so, rather than end in a traceback.
+        missing = getattr(err, "name", None) or "a GUI dependency"
+        print(
+            f"bitscope-scope needs the GUI extra ({missing} is not installed):\n"
+            "    pip install 'bitscope[gui]'",
+            file=sys.stderr,
+        )
+        return 2
     return run(argv)

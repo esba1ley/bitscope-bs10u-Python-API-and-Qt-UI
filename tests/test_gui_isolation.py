@@ -67,3 +67,23 @@ def test_the_driver_does_not_mention_qt_outside_the_gui_package():
         if any(name in line for name in ("PySide6", "PyQt", "pyqtgraph"))
     ]
     assert not offenders, "Qt referenced outside bitscope/gui:\n  " + "\n  ".join(offenders)
+
+
+def test_the_gui_command_without_qt_says_how_to_install_it():
+    """``bitscope-scope`` installed without the extra must not die in a traceback.
+
+    Found installing the wheel into a clean environment for v1.0: the entry
+    point is always installed, the GUI's dependencies only with ``[gui]``.
+    Blocking PySide6 in a fresh interpreter stands in for not having it.
+    """
+    code = (
+        "import sys\n"
+        "sys.modules['PySide6'] = None\n"
+        "sys.modules['pyqtgraph'] = None\n"
+        "from bitscope.gui import main\n"
+        "sys.exit(main([]))\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Traceback" not in result.stderr
+    assert "bitscope[gui]" in result.stderr

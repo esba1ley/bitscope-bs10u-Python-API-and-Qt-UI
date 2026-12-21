@@ -36,8 +36,8 @@ is in ``.claude/PLAN.md``.
        the capture window. Both channels' gains and offsets are measured.
    * - 5
      - Instrument API, v1.0
-     - **Partial.** :class:`~bitscope.scope.Scope` is done and the 3.11/3.12/3.13
-       matrix is green. ``v1.0.0`` is **not tagged** (D-0013).
+     - **Complete.** :class:`~bitscope.scope.Scope` is done and the 3.11/3.12/3.13
+       matrix is green. **Complete:** ``v1.0.0`` released 2026-12-21.
    * - 6
      - Beyond v1.0
      - Unscheduled: the generator as a feature, ``STREAM`` mode, a live
@@ -48,8 +48,8 @@ is in ``.claude/PLAN.md``.
        runs against the instrument --- both channels, timebase, window,
        trigger, generator and measurements --- with optional spectrum,
        waterfall and X/Y displays, and a persistence trail and measurement
-       cursors on each display that draws a curve. Packaging and documentation
-       are what remain. See :doc:`gui`.
+       cursors on each display that draws a curve. Ships in v1.0.0 as a
+       **preview**; packaging and documentation are what remain. See :doc:`gui`.
    * - 8
      - Per-unit calibration
      - **Complete.** Constants are keyed by each unit's USB serial in a units
@@ -88,8 +88,8 @@ across Python 3.11, 3.12 and 3.13. ``pytest -q`` reports the current count ---
 it is deliberately not quoted here, because a number written into prose is
 stale by the next commit.
 
-Why v1.0 is not tagged
-----------------------
+What v1.0's calibration means
+-----------------------------
 
 For the bench unit, both axes are now referred to references outside the
 instrument, and both flags report ``True`` --- with its units-file entry
@@ -108,9 +108,13 @@ entry reports ``False`` for both:
 **Read these flags as "anchored outside the instrument", never as "accurate".**
 Each constant's note carries its own uncertainty.
 
-What remains before tagging is therefore a judgement, not a missing
-measurement: whether a voltage axis good to about 0.5 % is what a 1.0 should
-ship.
+With volts at about ± 0.5 %, the bench owner judged the instrument ready, and
+``v1.0.0`` was released on 2026-12-21. It contains everything finished and
+bench-verified by then:
+
+- analog capture;
+- logic capture, UART decoding, VCD export and mixed capture;
+- the GUI as an optional preview.
 
 Settled
 -------

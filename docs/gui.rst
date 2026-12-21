@@ -7,6 +7,13 @@ curve displays. It is an **extra**, not part of the driver. Importing
 ``bitscope`` does not import Qt, so the headless driver keeps working on a
 machine with no GUI stack at all.
 
+.. note::
+
+   **The GUI is a preview in v1.0.0.** It runs against the instrument and
+   its figures here are photographs of it, but its phase of the plan is
+   still open: expect its controls and layout to change in later releases,
+   unlike the driver's API.
+
 .. code-block:: sh
 
    pip install -e '.[gui]'

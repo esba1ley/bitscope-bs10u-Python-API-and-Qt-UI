@@ -1577,6 +1577,30 @@ is recorded in PLAN as not done.
 The hardware tier's calibration tests pass with the units file. The loopback
 tests need GEN back on CHA, and were run once the bench was rewired.
 
+## 2026-12-21 — v1.0.0
+
+The bench owner judged volts at about ±0.5 % good enough for 1.0. They
+chose to release `develop` as it stood, recorded as D-0009 amended: analog
+capture, per-unit meter calibration, logic, UART, VCD and mixed capture, and
+the GUI as a preview extra.
+
+**Release preparation found three things:**
+- **`.bumpversion.cfg` rewrote only itself.** A bump would have left
+  `pyproject.toml` and `bitscope.__version__` at 0.1.0. It was also set to
+  tag the bump commit on `develop`, lightweight. Fixed, and pinned by
+  `tests/test_version.py`.
+- **A "clean" install wasn't clean.** The bench host's own `PYTHONPATH`
+  includes the repository, so pip reported the package installed without
+  installing the wheel. With it unset, the wheel installed into a fresh
+  environment imported without Qt and captured from the instrument.
+- **The GUI command without its extra ended in a raw traceback.** It now
+  names `bitscope[gui]` and exits 2, which a test pins.
+
+Released v1.0.0 as the session's final step:
+1. bump2version to 1.0.0 on `develop`;
+2. `develop` merged into `main` with `--no-ff`;
+3. an annotated tag `v1.0.0` on that merge commit.
+
 ## Corrections log
 
 Kept deliberately. The root causes are more reusable than the facts.
