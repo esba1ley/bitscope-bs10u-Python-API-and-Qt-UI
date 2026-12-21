@@ -734,27 +734,23 @@ def capture(
 
     Notes
     -----
-    **The dual-channel interleave quirk.** With both analog channels enabled
-    the samples interleave in a shared buffer, and the *first* such capture
-    after a single-channel one lands on the wrong interleave phase about a
-    quarter of the time --- returning each channel's samples under the other's
-    name. Measured on a BS10U, 2026-09-13: 8 of 30 first captures transposed,
-    0 of 30 second captures, and never the second in a run whose first was
-    wrong. Re-dumping the same trace one sample later recovers the correct
-    assignment exactly, so it is a phase error and not an index error.
+    **The dual-channel channel-order quirk.** With both analog channels
+    enabled the samples interleave in a shared buffer, and the *first* such
+    capture after another mode can come back with each channel's samples
+    under the other's name. How often depends on the mode and on what ran
+    before: MacroChop swapped 5 to 19 entries in 20 with no warm-up, and
+    AnalogChop and AnalogFastChop never did (2026-12-20). Re-dumping one
+    sample later recovers the right assignment, so it is a phase error, not
+    an index error.
 
-    Nothing the host reads predicts the phase, and no reset settles it: ``!``,
-    ``K``, ``U`` and rewriting the dump registers all leave the rate unchanged.
-    What settles it is a **dump**, not a capture (measured 2026-12-20,
-    ``spike/probe_dual_warm_up.py``): in MacroChop, a short capture alone left
-    15 of 30 entries swapped, a short capture and a 2-sample dump none.
-    AnalogChop never swapped in 30. So on entering dual-channel mode this
-    function runs a short **free-running** warm-up --- 64 samples, unprescaled,
-    in the planned mode --- dumps two samples of it, and discards them. It costs
-    about 80 ms in AnalogChop and 50 ms in MacroChop, paid only on the
-    transition. Repeating the caller's own capture, as it once did, armed the
-    caller's trigger --- consuming a one-shot event (C-47) --- and cost a slow
-    capture's whole length again.
+    No reset settles it; a **dump** does, not a capture. So on entering
+    dual-channel mode this function runs a short **free-running** warm-up ---
+    32 + 32 samples, unprescaled, in the planned mode --- dumps two samples of
+    it, and discards them: about 52 ms, on the transition only, and 0 swaps in
+    410 measured entries. Repeating the caller's own capture, as it once did,
+    armed the caller's trigger --- consuming a one-shot event (C-47) --- and
+    cost a slow capture's whole length again. Evidence: ARCHITECTURE,
+    "Dual-channel capture".
 
     The reverse transition is unaffected: a single-channel capture following a
     dual one was correct in 30 of 30 trials on each channel.
@@ -775,10 +771,14 @@ def capture(
         "analog_filter": analog_filter,
     }
     requested, _trigger_channel = _requested_channels(channels, trigger)
-    if len(requested) == 2 and vm.last_analog_channels != 2:
+    settled = vm.last_analog_channels == 2
+    # Clear the state before the first write, as capture_mixed does: an
+    # interrupted capture may leave the device in another mode, and must not
+    # let the next dual capture skip its warm-up.
+    vm.last_analog_channels = None
+    if len(requested) == 2 and not settled:
         # Settle the channel order, then take the capture that counts.
         _dual_warm_up(vm, channels=channels, **settings)
-        vm.last_analog_channels = 2
     result = _capture_once(vm, channels=channels, **settings)
     vm.last_analog_channels = len(requested)
     return result
@@ -811,20 +811,31 @@ def _warm_up_registers(
     """Return the registers for the discarded capture that settles channel order.
 
     The caller's mode, but free-running and short: 32 + 32 samples,
-    unprescaled, ending on a short timeout. Armed with the caller's trigger, a
-    warm-up consumed a one-shot event (C-47); at the caller's timebase it
-    cost a slow capture's whole length, and overflowed the timeout counter
-    past ~0.56 s. ``TraceIntro`` 0 would make a MacroChop capture take 177 ms
-    against 20 ms (measured 2026-12-20).
+    unprescaled, with the shortest edge filter, ending on a short timeout.
+    Each of those replaces something of the caller's that cost a one-shot
+    event or the capture itself (C-47; ARCHITECTURE, "Dual-channel capture"):
+    - the caller's trigger, armed, consumed the event;
+    - the caller's timebase cost a slow capture's whole length, and in mixed
+      modes overflowed the timeout counter past ~0.56 s;
+    - the caller's idle filter, copied, stretched it by up to ~130 ms;
+    - ``TraceIntro`` 0 makes a MacroChop capture take ~177 ms, against ~20 ms.
     """
     short = dataclasses.replace(
-        plan, clock_scale=1, nsamples=64, trace_intro=32, trace_outro=32
+        plan,
+        clock_scale=1,
+        nsamples=64,
+        trace_intro=32,
+        trace_outro=32,
+        trigger_intro=4,
+        trigger_outro=4,
     )
     warm = dict(registers)
     warm.update(
         ClockScale=1,
         TraceIntro=32,
         TraceOutro=32,
+        TriggerIntro=2,
+        TriggerOutro=2,
         SpockOption=0,
         TriggerLogic=0x00,
         TriggerMask=0xFF,
@@ -906,6 +917,9 @@ def _dual_warm_up(
         awg_running=awg_running,
         analog_filter=analog_filter,
     )
+    # The caller's timeout is not the warm-up's, so check it here: a request
+    # the real capture will refuse must not send anything first.
+    _timeout_ticks(model, plan, timeout_s)
     _settle_channel_order(vm, plan, _warm_up_registers(model, plan, registers))
 
 
@@ -1237,11 +1251,9 @@ def _capture_once(
     # half the effective rate. DumpChan indexes the *enabled* set, not the
     # physical channel, so capturing B alone still dumps from channel 0.
     #
-    # The first dual-channel capture after a single-channel one lands on the
-    # wrong interleave phase about a quarter of the time, transposing the two
-    # channels. The alignment above is not at fault and no reset settles it;
-    # capture() discards one capture on entry to dual-channel mode instead.
-    # See capture()'s notes and JOURNAL C-13.
+    # The first dual-channel capture after another mode can land on the wrong
+    # channel order. The alignment above is not at fault; capture() runs a
+    # short dumped warm-up on entry instead. See capture()'s notes.
     per_channel = plan.nsamples // len(requested)
     trigger_index = plan.trigger_sample // len(requested) if cause is TraceStatus.Done else None
 

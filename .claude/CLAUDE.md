@@ -188,13 +188,16 @@ ls /dev/cu.usbserial-*
 - **Register state survives a host disconnect.** A generator left running keeps
   running into the next session. Anything that *displays* device state must
   write that state on open rather than infer it.
-- **Dual-channel capture needs a warm-up on entry**, or the two channels come
-  back transposed (JOURNAL C-13; MacroChop and the mixed modes, about half
-  the time). **It is a dump that settles the order, not a capture**: the
-  warm-up is a short free-running capture plus a 2-sample dump. Never arm a
-  warm-up with the caller's trigger, which consumed a one-shot event (C-47),
-  and never give it `TraceIntro` 0, which makes MacroChop take ~177 ms.
-  `capture()` and `capture_mixed()` do this for you.
+- **Dual-channel capture needs a warm-up on entry**, or the two channels can
+  come back transposed (JOURNAL C-13). This happens in MacroChop and the
+  mixed chop modes, never in AnalogChop. **How often depends on the previous
+  capture**: 0 to 20 of 20, so a no-warm-up baseline or a bench test from the
+  wrong history proves nothing. **It is a dump that settles the order, not a
+  capture**: the warm-up is a 32 + 32 sample free-running capture plus a
+  2-sample dump, ~52 ms. Never arm a warm-up with the caller's trigger, which
+  consumed a one-shot event (C-47), and never give it `TraceIntro` 0, which
+  makes MacroChop take ~177 ms. `capture()` and `capture_mixed()` do this
+  for you; numbers in ARCHITECTURE, "Dual-channel capture".
 - **Only one process may talk to the instrument at a time.** macOS lets a second
   process open `/dev/cu.*` happily, and the two then interleave reads of the same
   byte stream. The symptom is `ReplyTimeoutError: wanted 2 replies, got 1`, which

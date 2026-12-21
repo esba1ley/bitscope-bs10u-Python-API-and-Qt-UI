@@ -1,0 +1,1 @@
+{"driver free-run": {"swapped": 20, "trials": 20, "trace_intro": 4}, "driver trigger A": {"swapped": 20, "trials": 20, "trace_intro": 1004}, "driver trigger L0": {"swapped": 20, "trials": 20, "trace_intro": 1004}, "probe arm (as order.py)": {"swapped": 20, "trials": 20, "trace_intro": 1000}}

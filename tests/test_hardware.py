@@ -1493,16 +1493,15 @@ def test_mixed_uart_agrees_between_chb_and_l4(scope, mixed_bench, uart_burst):
 
 @pytest.mark.parametrize("duration_s", [4000 * 24 / 40e6, 0.05])  # unprescaled, prescaled
 def test_mixed_entry_never_transposes(scope, mixed_bench, uart_burst, square_on_l0, duration_s):
-    """After logic or one-channel mixed, the warm-up keeps CHA and CHB in place.
+    """After a logic capture, the warm-up keeps CHA and CHB in place.
 
-    The warm-up is a short unprescaled capture whatever the caller asks for,
-    so the prescaled case checks that it still settles a slow capture.
+    Whether entry swaps depends on the previous capture: after a logic capture
+    ending on a 0.05 s timeout, 20 of 20 swapped with no warm-up; after one
+    ending on 0.02 s, none (2026-12-20). So the 0.05 s history is the one with
+    power. The prescaled case checks the short warm-up settles a slow capture.
     """
     for trial in range(20):
-        if trial % 2:
-            scope.capture_logic(timeout_s=0.02)
-        else:
-            scope.capture_mixed(channels=("A",), duration_s=2e-3, samples=2000, timeout_s=0.02)
+        scope.capture_logic(timeout_s=0.05)
         trace = scope.capture_mixed(duration_s=duration_s, samples=4000, timeout_s=0.1)
         a, b = trace.analog["A"].volts, trace.analog["B"].volts
         assert a.max() - a.min() > 2.5 and b.min() > 4.0, f"swapped on trial {trial}"
@@ -1532,19 +1531,18 @@ def test_l6_and_l7_are_pins_under_a_logic_trigger_and_withheld_under_an_analog_o
 # which idles high --- so swapped channels show at once.
 
 
-@pytest.mark.parametrize(
-    ("duration_s", "mode"),
-    [(2000 * 20 / 40e6, "AnalogChop"), (2000 * 100 / 40e6, "MacroChop")],
-)
-def test_dual_analog_entry_never_transposes(
-    scope, mixed_bench, uart_burst, square_on_l0, duration_s, mode
-):
-    """MacroChop swapped 16 of 30 entries with no warm-up (2026-12-20)."""
+def test_macro_chop_entry_never_transposes(scope, mixed_bench, uart_burst, square_on_l0):
+    """MacroChop entry keeps CHA and CHB in place.
+
+    With no warm-up it swapped 19 of 20 entries after a 0.05 s logic capture
+    (2026-12-20). AnalogChop and AnalogFastChop never swapped, so a test of
+    them would pass with or without the fix.
+    """
     for trial in range(20):
-        scope.capture(("A",), duration_s=1e-3, samples=1000, timeout_s=0.02)
-        traces = scope.capture(("A", "B"), duration_s=duration_s, samples=2000, timeout_s=0.05)
+        scope.capture_logic(timeout_s=0.05)
+        traces = scope.capture(("A", "B"), duration_s=2000 * 100 / 40e6, samples=2000)
         a, b = traces["A"].volts, traces["B"].volts
-        assert a.max() - a.min() > 2.5 and b.min() > 4.0, f"{mode} swapped on trial {trial}"
+        assert a.max() - a.min() > 2.5 and b.min() > 4.0, f"swapped on trial {trial}"
 
 
 def test_a_dual_entry_catches_a_one_shot_burst(scope, mixed_bench, uart_burst):

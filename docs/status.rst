@@ -155,13 +155,14 @@ both channels enabled, following a single-channel one, landed on the wrong
 interleave phase in about a quarter of attempts --- returning each channel's
 samples under the other's name. No reset settles the phase (``!``, ``K``, ``U``
 and rewriting the dump registers all left the rate unchanged at 8--11 in 30).
-Re-measured on 2026-12-20: it happens in the slow 16-bit MacroChop mode, about
-half the time, and never in AnalogChop. What settles it is *reading data back*:
-a short capture alone left 15 of 30 swapped, and the same capture with a
-two-sample dump none. :func:`~bitscope.capture.capture` now runs that short,
-free-running warm-up on entry to dual-channel mode, at a cost of 50--80 ms. It
-cannot consume the caller's trigger, which the earlier warm-up --- a repeat of
-the caller's own capture --- did with one-shot signals.
+Re-measured on 2026-12-20: it happens in the slow 16-bit MacroChop mode and in
+the two-channel mixed modes, never in AnalogChop or AnalogFastChop. How often
+depends on what was captured before, from never to every time. What settles it
+is *reading data back*, not capturing. :func:`~bitscope.capture.capture` now
+runs a short free-running capture and reads back two samples on entry to
+two-channel mode: about 52 ms, and no swap in 410 measured entries. It cannot
+consume the caller's trigger, which the earlier warm-up --- a repeat of the
+caller's own capture --- did with one-shot signals.
 
 **Does a USB power cycle restore register defaults?** Yes. ``!`` does not ---
 it resynchronises the command interpreter only --- but a power cycle restores
