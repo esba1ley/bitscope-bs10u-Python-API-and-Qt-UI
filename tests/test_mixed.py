@@ -513,3 +513,18 @@ def test_an_analog_trigger_index_never_points_past_the_end():
     for name in ("A", "B"):
         analog = result.analog[name]
         assert analog.trigger_index < len(analog.samples)
+
+
+def test_the_warm_up_does_not_inherit_a_long_idle_filter():
+    """The warm-up's edge filter is short whatever the caller's idle is.
+
+    A long trigger_idle_s copied into it stretched the warm-up to ~130 ms,
+    enough to arm the real capture after a one-shot event (C-47 again).
+    """
+    from bitscope.capture import _mixed_warm_up_registers
+
+    plan, registers, _kind = _setup(trigger="L4", trigger_idle_s=0.05)
+    assert registers["TriggerIntro"] > 1000
+    warm = _mixed_warm_up_registers(MODEL, plan, registers)
+    assert (warm["TriggerIntro"], warm["TriggerOutro"]) == (2, 2)
+    assert warm["Timeout"] * 256 / CLOCK_HZ < 0.002

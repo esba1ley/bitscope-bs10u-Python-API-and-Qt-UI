@@ -1,0 +1,1 @@
+{"logic timeout 0.02": {"swapped": 0, "trials": 20}, "logic timeout 0.05": {"swapped": 20, "trials": 20}, "logic timeout 0.02 again": {"swapped": 0, "trials": 20}, "analog A capture, then logic 0.02": {"swapped": 10, "trials": 20}}

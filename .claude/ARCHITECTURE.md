@@ -776,25 +776,54 @@ returns the next, tracking the previous channel count in
 the transition only. A minimal warm-up capture is *slower* than a full one
 (291 ms against 105 ms), so shrinking it gains nothing.~~
 
-*Corrected 2026-12-20* (`spike/probe_dual_warm_up.py`, 30 entries per case;
-mixed modes first, ARCHITECTURE "Mixed capture, measured"):
-- **It is the dump that settles the order, not the capture.** In MacroChop:
-  - no warm-up: 16 of 30 swapped;
-  - a short free-running capture alone: 15 of 30 swapped;
-  - the same plus a 2-sample dump: 0 of 30;
-  - the old full warm-up: 0 of 30, because it dumped everything.
-- **AnalogChop never swapped**, even with no warm-up (0 of 30). The quirk
-  is MacroChop's here.
-- **"Minimal is slower" was `TraceIntro = 0`.** That alone makes a MacroChop
-  capture take ~177 ms, against 20 ms with 32 pre-trigger samples.
-- **The old warm-up was harmful.** It repeated the caller's capture, which
-  armed the caller's trigger and consumed a one-shot event (C-47). It also
-  cost a slow capture's whole length again.
-- **`capture()` now warms up with a 32 + 32 sample, unprescaled,
-  free-running capture in the planned mode, plus a 2-sample dump**, the same
-  shape as the mixed warm-up. Bench: 20 entries each into AnalogChop and
-  MacroChop, none swapped. A dual capture entered fresh and triggered on CHB
-  catches an Uno's one burst; the old driver missed it.
+*Corrected 2026-12-20.* Every number below says which warm-up and which entry
+history it came from, because both turned out to matter. Evidence is in
+`bench/evidence/dual_warm_up_*` and `mixed_probe_entry_*`; scripts are
+`spike/probe_dual_warm_up.py` and `spike/mixed_checks/entry_*.py`.
+
+- **Whether entry swaps depends on the previous capture's history**
+  [Certain]. Entry into MixedChop with no warm-up:
+  - after a logic capture ending on a 0.02 s timeout: 0 of 20 swapped,
+    twice;
+  - after one ending on 0.05 s: 20 of 20;
+  - after an analog capture, then the logic capture: 10 of 20.
+
+  A no-warm-up baseline is therefore a property of the history, not the
+  mode. That is why September's 8–11 of 30, Phase 9's 15 of 15 and the
+  first probe's 16 of 30 disagree.
+- **Which modes swap at all**, with no warm-up, over the 0.02 s and 0.05 s
+  histories (20–30 entries each):
+  - MacroChop: 5–19 of 20;
+  - MixedChop, MixedShotChop: 8–20 of 20;
+  - **AnalogChop and AnalogFastChop: never**;
+  - AnalogShotChop and MixedFastChop: 0 of 30, under the non-swapping 0.02 s
+    history only.
+- **A dump settles the order, not a capture.** These measurements used the
+  first probe's hand-built warm-up, with `TraceIntro` 0:
+  - MacroChop, a short capture alone: 15 of 30 swapped; with a 2-sample
+    dump, 0 of 30;
+  - mixed (`warmup_dump.py`): no dump, 20 of 20 swapped; any dump, 0 of 20.
+- **`TraceIntro` 0 makes a MacroChop capture slow**: ~177 ms however short,
+  against ~20 ms with 32 pre-trigger samples. That explains September's
+  "minimal is slower". It is why the shipped warm-up is 32 + 32.
+- **The shipped warm-up** is:
+  - a 32 + 32 sample capture, unprescaled, free-running, with the
+    shortest edge filter;
+  - then a 2-sample dump.
+
+  It runs from `_warm_up_registers` and `_settle_channel_order`, in
+  `capture()` and `capture_mixed()` alike, and was measured itself
+  (`probe_dual_warm_up.py`, second version):
+  - **0 of 410 entries swapped** across all seven two-channel modes, under
+    both the swapping and the non-swapping histories;
+  - **52 ms** per entry, in every mode.
+- **The old warm-up**, a repeat of the caller's own capture, settled the
+  order because it dumped everything. But it armed the caller's trigger and
+  so consumed a one-shot event (C-47), and it cost a slow capture's whole
+  length again.
+- **Bench tests** enter from the 0.05 s logic history, the one that swaps.
+  Each fails with the warm-up disabled. A dual capture entered fresh and
+  triggered on CHB catches an Uno's single burst; the old driver missed it.
 
 The underlying cause --- why the first capture after the mode change lands on
 the wrong interleave phase --- remains unexplained, and no register reporting
@@ -1129,22 +1158,20 @@ configurations]:
 - **The warm-up must not wait for the trigger** (C-47). Armed with the
   caller's trigger, it caught an Uno's single burst, and the capture that
   counted timed out.
-- **The dump settles the order, not the capture** [Certain, 120 entries,
-  `spike/mixed_checks/warmup_dump.py`]:
-  - a warm-up capture with no dump left 20 of 20 entries swapped;
-  - any dump, even 2 samples of one channel or of logic, left 0 of 20;
-  - C-13's notes say "performing the capture itself" settles the analog
-    phase. For mixed mode that is wrong, and for analog it was never
-    separated from the dump.
-- **The warm-up is therefore:**
-  - a 64-sample capture at ClockScale 1 in the caller's trace mode,
-    free-running on a short timeout;
-  - then a 2-sample dump, about 80 ms in all.
-  - Inheriting the caller's timebase overflowed the timeout counter for
-    two-channel windows past ~0.56 s, and dumping the whole record (~150 ms)
-    armed the real capture after a one-shot burst had passed.
-  - Bench: no swap over 20 entries unprescaled and 20 prescaled; a 1 s
-    two-channel capture with no timeout runs.
+- **The dump settles the order, not the capture**
+  (`spike/mixed_checks/warmup_dump.py`).
+- **The warm-up shipped for both mixed and analog**, its evidence, and the
+  finding that **whether entry swaps depends on the previous capture's
+  history** are in "Dual-channel capture" above, the one home for those
+  numbers. The 15 of 15 above came from one history; others swap less, or
+  not at all.
+- Two earlier versions were replaced:
+  - inheriting the caller's timebase overflowed the timeout counter for
+    two-channel windows past ~0.56 s;
+  - dumping the whole record (~150 ms) armed the real capture after a
+    one-shot burst had passed.
+
+  A 1 s two-channel capture with no timeout runs.
 
 **Logic bits 6 and 7 under an analog trigger are the comparators**
 [Certain, 12 captures, `docs/_static/mixed_capture.png` found it]:

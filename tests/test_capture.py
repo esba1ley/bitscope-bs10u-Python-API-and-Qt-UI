@@ -473,8 +473,12 @@ def test_a_dual_entry_over_the_link_runs_the_warm_up_then_the_capture():
     assert vm.last_analog_channels == 2
 
 
-def test_a_slow_dual_capture_warms_up_without_its_timeout_overflowing():
-    """The old warm-up repeated the caller's capture, timeout and all."""
+def test_a_slow_dual_capture_warms_up_free_running_and_unprescaled():
+    """The old warm-up repeated the caller's slow, triggered capture.
+
+    With timeout_s=None it would have waited for the caller's trigger; now a
+    5 s request warms up with a short unprescaled capture that ends on its own.
+    """
     from tests.conftest import script_capture, vm_from_script
 
     request = dict(channels=("A", "B"), period_s=5.0, nsamples=2000, timeout_s=None)
@@ -936,3 +940,29 @@ def test_the_analog_guard_against_a_logic_plan_names_the_logic_call(monkeypatch)
         capture(vm, channels=("A",))
     assert "not built yet" not in str(refused.value)
     assert "capture_logic" in str(refused.value)
+
+
+def test_an_interrupted_capture_clears_the_dual_channel_state():
+    """A capture that dies after its writes leaves the dual state clear.
+
+    After dual captures, an interrupted single-channel capture leaves the
+    device in single mode, so the next dual capture must warm up.
+    """
+    from tests.conftest import vm_from_script
+
+    vm, _link = vm_from_script([(b"?", [b"?\rBS001003\r"])])
+    vm.last_analog_channels = 2
+    with pytest.raises(Exception, match="unscripted"):
+        capture(vm, channels=("A",))
+    assert vm.last_analog_channels is None
+
+
+def test_a_dual_capture_whose_timeout_cannot_fit_sends_nothing():
+    """The warm-up has its own timeout, so the caller's is checked first."""
+    from tests.conftest import vm_from_script
+
+    vm, link = vm_from_script([(b"?", [b"?\rBS001003\r"])])
+    vm.model()
+    with pytest.raises(ConfigurationError, match="timeout"):
+        capture(vm, channels=("A", "B"), timeout_s=10.0)
+    assert link.exhausted

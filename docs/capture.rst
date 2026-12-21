@@ -27,14 +27,15 @@ to masquerade as one another.
 
 .. note::
 
-   **Capturing both channels costs an extra capture on the first one.** The two
-   channels interleave in a shared buffer, and the first dual-channel capture
-   after a single-channel one lands on the wrong interleave phase about a
-   quarter of the time, transposing them. No reset settles the phase; taking a
-   capture does, so :func:`~bitscope.capture.capture` discards one and returns
-   the next. The cost --- roughly 105 ms --- is paid on the transition only, not
-   on a run of dual captures, and the reverse transition costs nothing. See
-   ``.claude/JOURNAL.md`` C-13.
+   **The first two-channel capture costs about 50 ms more.** The two channels
+   interleave in a shared buffer, and the first two-channel capture after
+   another kind can come back with the channels swapped --- in the slow 16-bit
+   mode, often. No reset prevents it, but reading back data does, so
+   :func:`~bitscope.capture.capture` first runs a short capture of its own,
+   reads two samples of it and discards them. It cannot catch or miss your
+   trigger, and it is paid only on the change of mode, not on a run of
+   two-channel captures. :meth:`~bitscope.scope.Scope.capture_mixed` does the
+   same.
 
 Planning is separated from execution. :func:`~bitscope.capture.plan_capture`
 resolves a requested window into a capture mode and timebase without touching the
