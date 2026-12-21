@@ -121,7 +121,7 @@ whether per-unit calibration constants live on the device. Do not write.
 
 - A model table keyed on the revision string, populated from measurement rather
   than from `scopething`'s `BS000501` block.
-- The EEPROM question is answered either way and recorded in DECISIONS.md.
+- The EEPROM question is answered either way and recorded as a decision.
 - Every constant is annotated with how it was determined: measured, probed, or
   inherited-unverified.
 
@@ -583,7 +583,7 @@ channel to two.
 
 **Four Qt failure modes were hit building it,** all of the same family --- code
 that looks correct, runs, and is wrong about *which thread* something happens
-on. They are written up in `JOURNAL.md` C-14 because none of them announced
+on. They are written up in C-14 because none of them announced
 itself:
 
 - `QMetaObject.invokeMethod` with a slot name resolves at run time and returns

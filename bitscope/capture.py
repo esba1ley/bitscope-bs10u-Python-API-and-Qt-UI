@@ -755,7 +755,7 @@ def capture(
     The reverse transition is unaffected: a single-channel capture following a
     dual one was correct in 30 of 30 trials on each channel.
 
-    See ``.claude/JOURNAL.md`` C-13 for how this was found.
+    See C-13 in ``.claude/journal/`` for how this was found.
     """
     settings = {
         "period_s": period_s,

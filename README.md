@@ -93,8 +93,9 @@ The published documentation, built from `main` (the latest release) on every
 release: **<https://esba1ley.github.io/bitscope-bs10u-Python-API-and-Qt-UI/>**
 
 - `.claude/ARCHITECTURE.md` — layering, the virtual machine, confirmed hardware behaviour
-- `.claude/DECISIONS.md` — what was decided and what is still open
-- `.claude/JOURNAL.md` — engineering log, including a corrections log
+- `.claude/decisions/` — what was decided and what is still open, one file per decision
+- `.claude/journal/` — engineering log, one file per entry, including the corrections
+- `.claude/STATUS.md` — where the work stands
 - `docs/` — the published documentation (`make -C docs html`): using the
   driver, calibration, the GUI, and how every hardware test bench is wired
 - `docs/uml/` — UML 2.0 diagrams (`make -C docs/uml`)

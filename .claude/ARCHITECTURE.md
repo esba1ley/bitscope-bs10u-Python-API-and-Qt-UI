@@ -6,7 +6,7 @@
 > diagrams are the detailed view.
 
 > **This file owns the measurements.** Every number established on the bench
-> belongs here, with the evidence that produced it. `DECISIONS.md` says *why* a
+> belongs here, with the evidence that produced it. `decisions/` says *why* a
 > choice was made and cites this file rather than repeating a table;
 > `PLAN.md` records outcomes in a line and points here for the detail. See
 > "One fact, one home" in `CLAUDE.md`.
@@ -1352,7 +1352,7 @@ This matters beyond a tidy shutdown, because **register state survives a host
 disconnect**. A generator left running keeps running into the next session,
 where a fresh `Scope` reports `generator_running == False` and a GUI shows its
 own defaults. Anything that displays generator state must write that state on
-open rather than assume it. See `JOURNAL.md` C-17.
+open rather than assume it. See C-17.
 
 **A stopped generator holds its pin at the last sample, which may be 3.3 V**
 (2026-12-18, observed on L0 through 1 kΩ). Halting the clock freezes the
@@ -1360,7 +1360,7 @@ output; it does not return it to 0 V. Two consecutive `l4` runs found L0 high
 after one `stop_waveform` and low after the next. Restarting from the high
 level gave a ragged start: L0 stayed low ~370 µs and dropped a pulse before
 settling. Whether `stop_waveform` should also drive the output to 0 V is an
-open question in `DECISIONS.md`.
+open question in `decisions/`.
 
 ### The converter window (Phase 4)
 
@@ -1850,7 +1850,7 @@ Both would otherwise be rejected mid-run, stopping acquisition over a setting.
 **Limits from the instrument are rounded inwards** to the precision each
 control displays. A spin box showing two decimals rounds its range to the
 nearest hundredth, which turned the real top of range, 9.9555 V, into a
-selectable 9.96 V the device cannot reach --- see `JOURNAL.md` C-15.
+selectable 9.96 V the device cannot reach --- see C-15.
 
 **Connecting bounds the input window; it does not choose one.** The channel
 panel opens on `-1 … +4.5 V` and keeps it, the spin boxes' `setRange` pulling a
@@ -1858,7 +1858,7 @@ selection that has become unreachable back inside. Selecting the widest window
 is the **Widest** button's job alone. Until 2026-09-28 `set_limits` did it on
 every connect, which put the default capture in the converter's saturation knee
 (see "Converter saturation" above): a unipolar 0 … 3.3 V source displayed as
-−0.247 … +3.146 V, its span 2.9 % wide. D-0024, `JOURNAL.md` C-34.
+−0.247 … +3.146 V, its span 2.9 % wide. D-0024, C-34.
 
 **Measured end to end**, 2026-09-13: 67 captures with no errors while changing
 waveform, timebase, window, trigger position and channel count mid-run.
@@ -1922,8 +1922,7 @@ Changing depth, fade or half-life restyles in place.
 as one operation, with the lines' own signals blocked. In separate steps the
 transform disagrees with the line coordinates for a moment, and `from_plot`
 being `10**decades` while a line still holds a raw hertz value raises
-`OverflowError` --- inside a signal handler, where Qt swallows it (`JOURNAL.md`
-C-36).
+`OverflowError` --- inside a signal handler, where Qt swallows it (C-36).
 
 **Axis provenance is per axis, and the two views answer differently.**
 `ScopeView` has one Y axis carrying every channel, so it takes the conservative
@@ -1935,8 +1934,7 @@ from `InstrumentInfo`. Until 2026-09-28 `XYView` had neither behaviour: its
 labels were string literals fixed at construction, so it called the scale
 untraceable however the traces were calibrated.
 
-**Two pyqtgraph behaviours worth knowing before touching these** (`JOURNAL.md`
-C-18). Log mode transforms the *data* to log10 and the axis then shows
+**Two pyqtgraph behaviours worth knowing before touching these** (C-18). Log mode transforms the *data* to log10 and the axis then shows
 exponents, so an axis in log mode must carry no units and no SI prefix, and
 anything positioned by raw frequency must be converted first. And
 `WaterfallBuffer.image` is always `depth` rows with the newest **last** and

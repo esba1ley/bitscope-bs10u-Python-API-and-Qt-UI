@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+@STATUS.md
+
 ## What this project is
 
 A Python driver for the **BitScope BS10U Pocket Analyzer**, replacing the
@@ -26,16 +28,20 @@ than restating it --- a number copied into three files goes stale in two.
 |---|---|---|
 | `RESEARCH_RESULTS.md` | Why this project exists: hardware identification, the vendor's collapse, licensing, prior art, sources. Discovery, before any code. | Anything measured on the bench afterwards. |
 | `.claude/ARCHITECTURE.md` | How it is built, and **every measured fact about the device**, with its evidence. The canonical home for numbers. | Why a choice was made; that is a decision. |
-| `.claude/DECISIONS.md` | What was decided, the context, and the consequences. Amended in place when a decision changes, so the correction shows. | Measurement tables. Cite ARCHITECTURE. |
+| `.claude/decisions/` | What was decided, the context, and the consequences: one file per decision, never edited once merged. A changed decision is a new entry that lists the old one under `supersedes:` (`rules/governance.md`). | Measurement tables. Cite ARCHITECTURE. |
 | `.claude/PLAN.md` | The phased plan, exit criteria, and an **Outcome** per phase --- including criteria deliberately *not* met. | Detail. An outcome gives a one-line gist and points at ARCHITECTURE. |
 | `.claude/ISSUES.md` | Issue numbers for branches and commits (there is no remote), each pointing at its PLAN phase. | Scope or criteria; those are PLAN's. |
-| `.claude/JOURNAL.md` | The narrative, and the **corrections log**. | Nothing --- it restates by design, because a correction is only useful with its story attached. |
-| `.claude/specs/` | Design specs and implementation plans for work not yet built, one dated file per change. Deleted or marked superseded once the work lands and ARCHITECTURE/DECISIONS carry it. | Anything already true. A spec describes an intention, not the codebase. |
+| `.claude/journal/` | The narrative, one entry per session, and the **corrections** (`c-<n>-…` entries). | Nothing --- it restates by design, because a correction is only useful with its story attached. |
+| `.claude/STATUS.md` | Where the work stands, for a cold start; rewritten at each session's end. | Anything authoritative; it is derived from the rest. |
+| `.claude/specs/` | Design specs and implementation plans for work not yet built, one dated file per change. Deleted or marked superseded once the work lands and ARCHITECTURE/decisions carry it. | Anything already true. A spec describes an intention, not the codebase. |
 | `docs/` | The published site, written for someone who did not build this. | Internal planning. It may restate conclusions; it is a different audience. |
 
-`.claude/JOURNAL.md` is the engineering log — the narrative of how the project got here,
-the investigative methods that worked, and a **corrections log** of mistakes made
-and how they surfaced. Read its corrections log before repeating an inference from
+`.claude/journal/` is the engineering log — the narrative of how the project got here,
+the investigative methods that worked, and the **corrections**, C-1 to C-49 and on, each
+an entry named `…-c-<n>-<slug>.md`, of mistakes made and how they surfaced. **Cite an
+entry by its number** (D-0022, C-13): the number is in its filename, so
+`ls .claude/decisions .claude/journal | grep -i c-13-` finds it. Read the corrections
+(`ls .claude/journal | grep -- '-c-[0-9]'`) before repeating an inference from
 `bitlib.h`, an upstream data structure, or memory; several entries exist precisely
 because those inferences went wrong.
 
@@ -267,7 +273,7 @@ ls /dev/cu.usbserial-*
 
 `reference/` holds the vendor `bitlib.h` (the 28-function API contract this project
 reimplements) and the verbatim licence. Treat the header as a **specification of
-intent**, not as an ABI to match — see DECISIONS.md D-0004. Its enums are
+intent**, not as an ABI to match — see D-0004. Its enums are
 **family-wide** and describe bench units this model has nothing in common with;
 never read per-model capability out of them. The vendor's own `report.c` probes
 for capability at runtime — do the same.
@@ -355,10 +361,15 @@ worked.
    Several phases here have deliberately unmet criteria; that is information.
 3. **`.claude/ARCHITECTURE.md`** --- anything newly measured or newly known
    about the device, with the evidence.
-4. **`.claude/DECISIONS.md`** --- any decision taken, changed or retired. Amend
-   an existing entry in place rather than rewriting it, so the correction shows.
-5. **`.claude/JOURNAL.md`** --- what happened, including what went wrong. The
-   corrections log is the most reused part of this repository.
+4. **`.claude/decisions/`** --- any decision taken, changed or retired, as a new
+   entry (`claude-decision <slug>`, a slug starting with its D-number). A change
+   to an earlier decision supersedes it; the earlier entry is never edited
+   (`rules/governance.md`). Entries migrated on 2026-12-21 keep the in-place
+   amendments they had then.
+5. **`.claude/journal/`** --- what happened, including what went wrong, at the
+   session's end (`/governance:wrap`). A correction is its own entry, numbered
+   on from the last C-number; the corrections are the most reused part of this
+   repository.
 6. **Review `docs/`.** The part most often skipped:
    - `docs/status.rst`: the phase row, and **move anything answered from "Still
      open" to "Settled"**. Resolved questions sitting in a todo block actively

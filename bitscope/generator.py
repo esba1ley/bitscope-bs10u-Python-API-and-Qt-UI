@@ -264,7 +264,7 @@ def stop_waveform(vm: VirtualMachine) -> None:
     output stayed at 3.298 V peak-to-peak, unchanged. ``Cmd = 2`` with ``Z``
     runs the clock generator and every other command vector tried (0, 1, 3, 4,
     5) halts it; ``Cmd = 0`` is used here for symmetry with the staging writes
-    in :func:`start_waveform`. See ``.claude/JOURNAL.md`` C-17.
+    in :func:`start_waveform`. See C-17 in ``.claude/journal/``.
     """
     # Halt the clock generator first, so the pin stops being driven at once.
     with vm.transaction():

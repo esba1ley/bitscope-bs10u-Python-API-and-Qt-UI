@@ -17,7 +17,7 @@ licence accompanies it (clause 2). Nothing here has been modified.
 
 This header documents the API the vendor library exposed. It is kept as a
 specification of required capability, **not** as an ABI to reproduce — see
-`.claude/DECISIONS.md` D-0004.
+D-0004 in `.claude/decisions/`.
 
 `examples/report.c` is the vendor's own capability-discovery routine: it probes
 each source with `BL_Select(BL_SELECT_SOURCE, j)` and keeps only what the device
