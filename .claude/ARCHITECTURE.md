@@ -1406,6 +1406,73 @@ is exactly where a caller lands by omitting `volts=`. That is how the
 calibration spike came to take its reference reading in the worst spot
 available — see JOURNAL C-28.
 
+### Absolute voltage scale, re-anchored to a meter (2026-12-21)
+
+Phase 4's last step. It supersedes the numbers in the 2026-09-20 section
+below, whose method stands.
+
+**The reference is a multimeter**: a Dick Smith Electronics Q-1450 on its 4 V
+range, ±0.5 % per the bench owner. It read the Arduino's 3.3 V rail **at the
+channel pin**, after the 1 kΩ: 3.284 V. The header was otherwise bare: only
+the source, its ground to the AGND below the channel, and the meter. Done in
+one session, in order, with `spike/calibrate_absolute.py --write`:
+1. both zeros, inputs tied to their AGNDs;
+2. the anchor on CHB;
+3. CHB's gain;
+4. the source moved to CHA, and CHA's gain.
+
+| Constant | Was (rail, 2026-09) | Now (meter) |
+|---|---|---|
+| `converter_scale_v` | 18.5108 | **18.3916** (k = 0.99356) |
+| `converter_offset_v` | -7.6186 | **-7.5695** |
+| `converter_bottom_limit_v` | -5.2259 | **-5.1922** |
+| `counts_per_volt` | 4533.1 | **4562.5** |
+| `converter_window_v` | (-4.9556, 9.5007) | **(-4.9237, 9.4395)** |
+| `channel_a_gain` | 1.00080 (substitution) | **0.99920** |
+| `channel_b_gain` | 1.0, by construction | **1.00224**, measured |
+| `channel_a_offset_v` | -0.0049, derived | **-0.0077 ± 0.005**, measured grounded |
+| `channel_b_offset_v` | +0.0063, inferred from a sine | **-0.0098 ± 0.005**, measured grounded |
+
+**The rail anchor was 0.64 % off**: k = 0.99356, more than the meter's
+±0.5 %, so it's a real correction. It sits well inside the rail's ±2 %, which
+was the claim made for it.
+
+**Accuracy now: about ±0.5 % (the meter's), plus up to ~15 mV that depends on
+the capture window.** Checked against the same 3.284 V across four windows,
+from (-0.5, 4.28) to (0, 9) V:
+- CHB reads −4 to +8 mV off;
+- CHA reads +4 to +14 mV off (0.43 % at the widest window).
+
+**Why a single-point calibration can't do better.** The model maps both
+window registers with one shared scale, though Phase 4 measured their slopes
+1.1 % apart. Every correction moves the window the driver selects, and the
+reading then shifts partly with the window. So corrections land only partly,
+and the residual depends on the window:
+- CHA's zero did not converge on a second pass;
+- each grounded reading moves ~10 mV across windows, which is why both
+  offsets carry ±5 mV (ARCHITECTURE, "A channel's zero is not a single
+  number");
+- the two channels' gain ratio (A/B = 0.997 here, 1.0008 by September's
+  substitution) is not resolvable below ~0.4 %.
+
+Separate maps for the two registers would be a model change, not a
+calibration; not attempted.
+
+**Two things moved the anchor during the session** (JOURNAL C-49):
+- **The meter on the wrong side of the series resistor.** The Arduino side
+  read 3.286 V, the pin 3.284 V: 0.06 %.
+- **Other circuitry on the header.** With the logic and UART benches still
+  attached (the Uno grounded to both GND and AGND, the BitScope's +3.3 V
+  feeding L1 and L6), the same procedure gave k = 0.99813, 0.45 % from the
+  bare-header value. The zeros did not move. The cause is unproven; ground
+  currents are the likely one [Likely].
+
+  **Calibrate on a bare header**, and expect readings taken with other
+  circuitry attached to shift by up to ~0.5 %.
+
+Values from the mistaken and the cluttered runs were removed, not kept as
+history; the units file's history holds only the 2026-09 values.
+
 ### Absolute voltage scale, measured (2026-09-20)
 
 The converter scale is no longer referred to the AWG's own assumed amplitude —
@@ -1428,7 +1495,8 @@ instead of removing it.
 it (the bench owner, 2026-12-19), so the anchor read the rail 0.1 % low: a
 bias, but twenty times smaller than the rail's own tolerance, and inside it.
 
-**Uncertainty ~2 %, and it is entirely the reference's.** The rail is an
+~~**Uncertainty ~2 %, and it is entirely the reference's.**~~ *Re-anchored to
+a meter 2026-12-21, see the section above: the rail was 0.64 % off.* The rail is an
 Arduino's 3.3 V regulator output: nominal, not calibrated. The correction came
 to only **+0.11 %**, so the previously assumed scale was already well inside the
 reference's own tolerance. This anchors the scale externally; it does not sharpen
@@ -1533,10 +1601,10 @@ count ─► ConverterCalibration ─► converter volts ─► ChannelCorrectio
 
 | Constant | Value | Provenance |
 |---|---|---|
-| `channel_a_gain` | 1.00080 | measured, by substitution |
-| `channel_b_gain` | 1.0 | derived — **by construction**, the anchor was taken on B |
-| `channel_a_offset_v` | -0.0049 | derived from `channel_a_zero_counts` |
-| `channel_b_offset_v` | +0.0063 | derived from `channel_b_zero_counts` |
+| `channel_a_gain` | ~~1.00080~~ **0.99920** | measured against a meter, 2026-12-21 (was by substitution) |
+| `channel_b_gain` | ~~1.0~~ **1.00224** | measured against a meter, 2026-12-21 (was **1.0 by construction**) |
+| `channel_a_offset_v` | ~~-0.0049~~ **-0.0077** | measured grounded, ±5 mV, 2026-12-21 |
+| `channel_b_offset_v` | ~~+0.0063~~ **-0.0098** | measured grounded, ±5 mV, 2026-12-21 |
 | `channel_a_zero_counts` | 22496 | measured, channel A tied to ground |
 | `channel_b_zero_counts` | 22464 | derived, inferred from a sine minimum |
 

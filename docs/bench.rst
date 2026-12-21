@@ -136,7 +136,9 @@ Absolute volts
 
 For ``spike/calibrate_absolute.py``: a known DC source on CHB, then moved to
 CHA (:doc:`calibration`, steps 5 and 6). Unit 1 used an Arduino's 3.3 V regulator
-rail through 1 kΩ, good to about 2%; a meter reading is better. The 1 kΩ
-against the 1 MΩ input reads 0.1% low, well inside the rail's tolerance. The channel zeros (step
+rail through 1 kΩ, read by a multimeter **at the channel pin**: the 1 kΩ drops
+about 2 mV, so read the voltage after it, not at the Arduino. Disconnect every
+other bench first, since other circuitry on the header shifted the result by
+0.45 %. The channel zeros (step
 4) need each input tied to the AGND below it, as in
 :ref:`both-grounded <bench-both-grounded>`.

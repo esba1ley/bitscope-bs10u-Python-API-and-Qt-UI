@@ -365,7 +365,7 @@ def test_the_widest_window_is_the_default_capture_range():
     """``widest_window_v`` derives from the calibration's full lo_min/hi_max span.
 
     Its literal equality with the raw converter window predates per-channel
-    correction (D-0022): channel A's gain on this model is ``1.00080``, not
+    correction (D-0022): channel A's gain on this model is ``0.99920``, not
     ``1.0``, so the converter window and the corrected one now differ by a few
     millivolts. The corrected expectation, computed the same way the new
     intersection test does, keeps this test asserting the real property ---
@@ -539,8 +539,8 @@ def test_a_scope_exposes_a_correction_per_channel():
     vm = VirtualMachine(Transport(link), units_path=REPO / "bench" / "units.yaml")
     scope = Scope(vm=vm)
     assert scope.correction("A").is_absolute is True
-    assert scope.correction("A").gain == pytest.approx(1.00080)
-    assert scope.correction("B").gain == pytest.approx(1.0)
+    assert scope.correction("A").gain == pytest.approx(0.99920)
+    assert scope.correction("B").gain == pytest.approx(1.00224)
     assert scope.correction("a").gain == scope.correction("A").gain
 
 

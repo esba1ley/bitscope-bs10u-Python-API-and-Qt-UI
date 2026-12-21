@@ -99,10 +99,9 @@ BS05 at 0.88.
    (D-0032), and it means only that they are referred to something outside the
    instrument.
 
-   **The uncertainty is ~2 %, and it is entirely the reference's:** a nominal
-   LDO output is not a calibrated source. One reading from a trusted meter
-   replaces that 2 % with the meter's accuracy and needs no new model --- only
-   a different scale factor.
+   **That rail was good to ~2 %:** a nominal LDO output is not a calibrated
+   source. On 2026-12-21 a multimeter reading at the channel pin replaced it,
+   finding the rail 0.64 % off; see below.
 
 What is and is not established
 ------------------------------
@@ -113,19 +112,27 @@ applied independently to each end, no discrete ranges, cross-coupling below
 0.3 %. This conclusion was invariant to the generator's assumed amplitude,
 because both ends inherited that assumption equally and it cancelled.
 
-**Settled to ~2 %.** The absolute values, **18.5108 V per unit and −7.6186 V**,
-referred to the external rail on 2026-09-20. They are unit 1's: its entry in
-the units file carries them with their provenance and the reference's tolerance
-(see `Per-unit calibration: the units file`_). Re-anchoring moved the scale by
-only **+0.11 %**, so the previously assumed amplitude was already well inside
-the rail's own tolerance --- the measurement anchored the scale rather than
-sharpening it. Upstream's BS05 figures, 18.333 and −7.517, sit 0.9 % and 1.2 %
-away, still comfortably inside 2 %, so the data remains *consistent* with the
-BS10 sharing the BS05's analog scale and cannot establish a difference either
-way.
+**Settled to about ± 0.5 %.** The absolute values, **18.3916 V per unit and
+−7.5695 V**, were referred on 2026-12-21 to a multimeter (± 0.5 %) reading the
+source at the channel pin, on a header with nothing else connected. They are
+unit 1's: its entry in the units file carries them with their provenance and
+the meter's tolerance (see `Per-unit calibration: the units file`_). The
+earlier anchor, an Arduino's 3.3 V rail, had been **0.64 %** off, inside its
+~2 % tolerance.
 
-**To sharpen it:** one reading from a trusted meter. The model's structure is
-fixed and the anchoring method is unchanged; only the number moves.
+Each channel's gain and offset were measured against the same reading in the
+same session, so neither channel is the reference for the other.
+
+What a single-point calibration cannot remove is about **10--15 mV that
+depends on the capture window**. The model maps both window registers with one
+shared scale, though their slopes differ by about 1 %, and each correction
+moves the window it selects. Checked against the meter across four windows,
+the two channels read between −4 and +14 mV off at 3.284 V.
+
+Upstream's BS05 figures, 18.333 and −7.517, sit 0.3 % and 0.7 % away.
+
+**Calibrate with nothing else on the header.** Measured with the logic and
+UART benches still attached, the scale came out 0.45 % different.
 
 .. _units-file:
 
@@ -208,7 +215,7 @@ What "uncalibrated" means
 A unit with no entry is fully usable. Its unit-level constants are
 :attr:`~bitscope.models.Provenance.TYPICAL`: the clock at the vendor's nominal
 40 MHz, everything else at unit 1's values. Its volts are therefore good to
-about 2 % plus whatever separates it from unit 1, and its seconds to the
+about 0.5 % plus whatever separates it from unit 1, and its seconds to the
 crystal's 100 ppm rating. ``TYPICAL`` is not trusted, so
 ``volts_are_absolute`` and ``seconds_are_absolute`` both report ``False``,
 and the GUI shows an *uncalibrated unit: typical constants* badge.
@@ -322,7 +329,9 @@ command.
           --write --reference "input tied to ground" --uncertainty-rel 0
 
 5. **Anchor the voltage scale on channel B** against a known DC source --- a
-   meter reading, or failing that a regulator rail and its tolerance:
+   meter reading, or failing that a regulator rail and its tolerance. Measure
+   it **at the channel pin**, after any series resistor, and with **nothing
+   else connected to the header**:
 
    .. code-block:: sh
 

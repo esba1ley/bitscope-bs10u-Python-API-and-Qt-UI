@@ -31,7 +31,9 @@ is in ``.claude/PLAN.md``.
        2026-09-20.
    * - 4
      - Calibration to volts
-     - **Partial.** The converter model is settled; the absolute scale is not.
+     - **Complete.** The converter model is settled, and the absolute scale is
+       referred to a multimeter: about ± 0.5 %, plus up to ~15 mV depending on
+       the capture window. Both channels' gains and offsets are measured.
    * - 5
      - Instrument API, v1.0
      - **Partial.** :class:`~bitscope.scope.Scope` is done and the 3.11/3.12/3.13
@@ -98,20 +100,17 @@ entry reports ``False`` for both:
   unit on 2026-09-20 against an NTP-traceable reference, confirming the
   inherited 40 MHz to within **67 ppm**, with a combined uncertainty of about
   25 ppm.
-- ``Trace.volts_are_absolute`` --- the converter scale was referred the same day
-  to an external 3.3 V regulator rail, replacing the AWG amplitude previously
-  assumed, which was circular. Uncertainty about **2 %**, entirely the rail's
-  own tolerance.
+- ``Trace.volts_are_absolute`` --- the converter scale is referred to a
+  multimeter reading at the channel pin (2026-12-21), with each channel's own
+  gain and offset measured against it. Accuracy is about **± 0.5 %**, the
+  meter's, plus up to ~15 mV that depends on the capture window.
 
 **Read these flags as "anchored outside the instrument", never as "accurate".**
-Each constant's note carries its own uncertainty, and 2 % is a long way from a
-calibrated instrument.
+Each constant's note carries its own uncertainty.
 
 What remains before tagging is therefore a judgement, not a missing
-measurement: whether a voltage axis anchored to a nominal regulator rail is
-what a 1.0 should ship. One reading from a trusted meter would settle it, and
-would need no new model --- ``spike/calibrate_absolute.py voltage`` reduces it
-to one command and only a scale factor moves.
+measurement: whether a voltage axis good to about 0.5 % is what a 1.0 should
+ship.
 
 Settled
 -------
@@ -120,10 +119,13 @@ Questions that were open and are now answered:
 
 **The absolute voltage scale.** Referred on 2026-09-20 to an external 3.3 V
 regulator rail rather than to the waveform generator's own assumed amplitude,
-which was circular --- the generator being the thing measured. All five
-converter constants are now ``MEASURED``. The correction was only **+0.11 %**,
-so the assumed scale had been well inside the reference's tolerance all along.
-Accuracy is about 2 %, which is the rail's, not the instrument's.
+which was circular --- the generator being the thing measured. Re-anchored on
+2026-12-21 to a multimeter reading at the channel pin: the rail had been
+**0.64 %** off, inside its ~2 % tolerance. Accuracy is now about **± 0.5 %**,
+the meter's, plus up to ~15 mV that depends on the capture window, because one
+shared scale maps both window registers whose slopes differ by about 1 %. Both
+channels' gains and offsets are measured against the same reading. Calibrate
+with nothing else on the header: other circuitry shifted the result by 0.45 %.
 
 Two candidate references on the same board disagreed by 2.09 %, and the
 disagreement settled which to trust: the converter is linear to 1.1 %, so three

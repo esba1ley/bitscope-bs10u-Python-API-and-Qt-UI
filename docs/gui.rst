@@ -320,7 +320,7 @@ Saying which numbers are trustworthy
 :attr:`~bitscope.scope.Trace.volts_are_absolute` and
 :attr:`~bitscope.scope.Trace.seconds_are_absolute` both report ``True`` for
 the bench unit with its units-file entry selected --- time to about ± 25 ppm,
-volts to ~2 % --- and ``False`` for a unit with no entry (:ref:`units-file`).
+volts to about 0.5 % --- and ``False`` for a unit with no entry (:ref:`units-file`).
 Read either as "referred to a reference outside the instrument", never as
 "accurate"; :doc:`calibration` carries what each one is anchored to and what
 that anchor is worth.
