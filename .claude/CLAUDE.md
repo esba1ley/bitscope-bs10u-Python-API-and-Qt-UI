@@ -119,6 +119,14 @@ make -C docs/wiring && make -C docs/wiring check   # redraw / verify wiring diag
 SIGROK_CLI=~/sr_macosx/bin/sigrok-cli pytest -q tests/test_vcd.py   # also run the sigrok-cli
                                        # VCD cross-check (skipped without it)
 
+# Release (GitFlow; the version lives in three files, kept in step by
+# .bumpversion.cfg and checked by tests/test_version.py). Bump on develop, then
+# merge to main and tag the merge commit by hand, annotated --- bump2version is
+# configured not to tag, and its dry run prints "Would tag" even so:
+~/miniforge3/envs/esb312/bin/bump2version --dry-run --verbose <major|minor|patch>
+~/miniforge3/envs/esb312/bin/bump2version <major|minor|patch>   # commits on develop
+git switch main && git merge --no-ff develop && git tag -a vX.Y.Z -m "<summary>"
+
 # Calibrate and record in the units file (every mode; see docs/calibration.rst):
 python3 spike/calibrate_absolute.py channel --zero --channel A --serial <serial> \
     --write --reference "input tied to ground" --uncertainty-rel 0
