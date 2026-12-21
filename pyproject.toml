@@ -1,0 +1,69 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bitscope"
+version = "1.0.0"
+description = "Driver for the BitScope BS10U Pocket Analyzer"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "Erik S. Bailey", email = "esbailey@me.com" }]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Topic :: System :: Hardware :: Hardware Drivers",
+]
+dependencies = ["pyserial>=3.5", "numpy>=1.24", "ruamel.yaml>=0.18"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5", "sphinx>=7", "sphinx-rtd-theme>=3", "schemdraw>=0.19"]
+gui = ["PySide6>=6.6", "pyqtgraph>=0.13"]
+
+[project.scripts]
+bitscope-scope = "bitscope.gui:main"
+
+[tool.setuptools.packages.find]
+include = ["bitscope*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "hardware: requires a BitScope BS10U attached (deselect with -m 'not hardware')",
+    "gui: requires PySide6 and pyqtgraph (deselect with -m 'not gui')",
+]
+addopts = "-m 'not hardware'"
+
+[tool.ruff]
+line-length = 96
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+# A test's name is its documentation; requiring a docstring on each one adds
+# noise without adding information. Module docstrings are still required.
+"tests/**" = ["D102", "D103"]
+# Spikes are throwaway bench diagnostics, kept for provenance, not for reuse.
+"spike/**" = ["D103"]
+# One-off bench checks kept exactly as they were run, so each script matches
+# the evidence file it wrote; cleaning them up would make the record lie.
+"spike/mixed_checks/**" = ["ALL"]
+# Bench tools are run by hand on the bench; same rationale as spikes.
+"bench/**" = ["D103"]
+# Qt signals are camelCase by convention across the whole toolkit; renaming ours
+# to snake_case would make this package read as foreign to every Qt programmer
+# and would not match the signals we connect to. N815 is wrong here, not the code.
+"bitscope/gui/**" = ["N815"]

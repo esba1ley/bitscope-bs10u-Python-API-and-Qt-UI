@@ -1,0 +1,106 @@
+@startuml component-layers
+title BitScope driver — component structure (UML 2.0)
+
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam component {
+  BackgroundColor #F7F9FB
+  BorderColor #33658A
+}
+skinparam NoteBackgroundColor #FFF8E1
+skinparam NoteBorderColor #C8B900
+
+node "Host (macOS arm64)" {
+
+  component "Consumer\n(REPL / SciPy / notebook)" as Consumer
+
+  package "bitscope.gui\n<<optional extra>>" as GuiPkg {
+    component "app + panels + views\n<<GUI thread>>" as GuiApp
+    component "acquisition\n<<worker thread>>" as Worker
+  }
+
+  package "bitscope" {
+    component "analysis\n<<pure numpy>>" as Analysis
+    component "scope" as Scope
+    component "calibrate" as Calibrate
+    component "capture" as Capture
+    component "generator" as Generator
+    component "vm\n<<caches the unit's model>>" as VM
+    component "units" as Units
+    component "models\n<<TYPICAL fallbacks>>" as Models
+    component "registers" as Registers
+    component "transport" as Transport
+
+    portout " " as pVM
+    VM -- pVM
+  }
+
+  artifact "units file (YAML)\n$BITSCOPE_UNITS, else\n$XDG_CONFIG_HOME/bitscope/units.yaml,\nelse $HOME/.config/bitscope/units.yaml" as UnitsYaml
+
+  component "AppleUSBFTDI\n<<in-kernel VCP>>" as FTDIDriver
+  interface "/dev/cu.usbserial-*" as DevNode
+}
+
+node "BitScope BS10U" {
+  component "FT245RL\n0403:6001" as FT245
+  component "dsPIC33FJ128GP804\nBitScope virtual machine" as DSPIC
+  component "12 KiB capture buffer" as Buffer
+}
+
+Consumer ..> Scope : traces in volts & seconds
+Consumer ..> Analysis : spectra, estimates
+GuiApp ..> Worker : settings (signals)
+Worker ..> GuiApp : traces (queued signals)
+GuiApp ..> Analysis : readouts
+Worker ..> Scope : owns it, on its own thread
+Scope ..> Calibrate
+Scope ..> Capture
+Scope ..> Generator
+Calibrate ..> Capture
+Generator ..> VM
+Capture ..> VM : register reads/writes
+VM ..> Registers : <<use>>
+VM ..> Models : identify(revision)
+VM ..> Units : resolve(serial), once
+Units ..> UnitsYaml : read / write
+Units ..> Models
+Scope ..> Transport : ports(): choose by serial
+VM ..> Transport : echo-verified commands
+Transport ..> DevNode : bytes
+DevNode -- FTDIDriver
+FTDIDriver ..> FT245 : USB bulk, 64 B
+FT245 -- DSPIC
+DSPIC -- Buffer
+
+note right of Transport
+  The load-bearing seam.
+  Above: registers and semantics.
+  Below: bytes, echo and <CR> framing.
+end note
+
+note bottom of DevNode
+  No driver to install, port or sign.
+  Use /dev/cu.*, never /dev/tty.*
+end note
+
+note right of GuiPkg
+  Optional, behind a [gui] extra.
+  Importing bitscope does not import Qt;
+  a test enforces that.
+  The Scope is built **inside** the worker
+  thread and never handed across one.
+end note
+
+note bottom of UnitsYaml
+  Keyed by FTDI serial. No entry:
+  TYPICAL constants, both
+  "absolute" flags False.
+end note
+
+note left of Analysis
+  Free of Qt, so it is equally usable
+  from a REPL and is the part worth
+  testing hardest.
+end note
+
+@enduml

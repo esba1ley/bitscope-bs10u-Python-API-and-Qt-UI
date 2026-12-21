@@ -1,0 +1,53 @@
+@startuml state-link-framing
+title Link framing — protocol state (UML 2.0 state machine)
+
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #F7F9FB
+  BorderColor #33658A
+}
+skinparam NoteBackgroundColor #FFF8E1
+skinparam NoteBorderColor #C8B900
+
+[*] --> Closed
+
+Closed --> Synchronised : SerialLink(port)\n[port matches /dev/cu.*]
+Closed --> Closed : SerialLink(/dev/tty.*)\n/ raise ValueError
+
+state Synchronised {
+  [*] --> Idle
+  Idle --> AwaitingEcho : issue(cmd) / write(cmd)
+  AwaitingEcho --> Idle : read exactly len(cmd)\n[echo == cmd]
+  Idle --> AwaitingReply : read_replies(n)
+  AwaitingReply --> Idle : n fields delimited by <CR> received
+  AwaitingReply --> Idle : deadline expired\n/ raise ReplyTimeoutError
+
+  note right of Idle
+    Bytes past the last <CR> are **retained**
+    in the buffer for the next call —
+    an early reply is normal, not an error.
+  end note
+}
+
+state Desynchronised #FFF0F0
+
+AwaitingEcho --> Desynchronised : [echo != cmd]\n/ raise EchoMismatchError
+AwaitingReply --> Desynchronised : leading field non-empty\n/ raise ReplyTimeoutError
+
+Desynchronised --> Synchronised : reset() / write('!')\n[stream ends with '!']
+Desynchronised --> Desynchronised : reset()\n[no acknowledgement]\n/ raise ResetFailedError
+
+note bottom of Desynchronised
+  Recovery is **framing only**.
+  ""!"" does *not* clear the register file:
+  a written value survives ""!"", a one-second
+  settle, and a second ""!"". Confirmed on
+  hardware — see ARCHITECTURE.md.
+end note
+
+Synchronised --> Closed : close()
+Desynchronised --> Closed : close()
+Closed --> [*]
+
+@enduml

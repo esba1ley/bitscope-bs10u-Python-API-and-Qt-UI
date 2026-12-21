@@ -1,0 +1,78 @@
+@startuml activity-encode-writes
+title encode_writes() — opcode compilation (UML 2.0 activity)
+
+skinparam defaultFontName "Helvetica"
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F7F9FB
+  BorderColor #33658A
+  DiamondBackgroundColor #FFF8E1
+  DiamondBorderColor #C8B900
+}
+skinparam NoteBackgroundColor #FFF8E1
+skinparam NoteBorderColor #C8B900
+
+start
+:expand each register into
+(address, byte) pairs,
+ordered by address;
+note right
+  A U16 at 0x2e becomes
+  (0x2e, lo), (0x2f, hi)
+end note
+
+if (any pairs?) then (no)
+  :return b"";
+  stop
+endif
+
+:data_register := unknown
+address_pointer := unknown;
+
+repeat :take next (address, byte);
+
+  if (first pair?) then (no)
+    :emit "z"
+    (store previous byte,
+    advance pointer);
+    :address_pointer += 1;
+  endif
+
+  if (pointer unknown **or**\naddress > pointer + 3?) then (yes)
+    :emit "<addr>@"
+    (absolute seek);
+    :data_register := address
+    address_pointer := address;
+    note right
+      Three characters, the same cost
+      as ""nnn"", so beyond three steps
+      re-seeding is never worse.
+      ""@"" consumes the data register,
+      which still holds the address.
+    end note
+  else (no)
+    :emit "n" x (address - pointer);
+    :address_pointer := address;
+  endif
+
+  if (byte == data_register?) then (yes)
+    :emit nothing
+    (value already staged);
+  else (no)
+    if (byte == 0?) then (yes)
+      :emit "[";
+    else (no)
+      :emit "<hh>";
+    endif
+    :data_register := byte;
+  endif
+
+repeat while (more pairs?) is (yes)
+->no;
+
+:emit "s"
+(store final byte);
+:return the command;
+stop
+
+@enduml

@@ -1,0 +1,24 @@
+{
+  "date": "2026-11-21",
+  "started": "2026-11-21T21:01:10",
+  "port": "/dev/cu.usbmodem313301",
+  "requested_duration_s": 600.0,
+  "span_s": 597.6743891239166,
+  "marks": 599,
+  "reference": "time.time()",
+  "time_time": {
+    "d9_hz": 10005.902342944824,
+    "d9_hz_sigma": 0.029161337733217593,
+    "ppm_error": 590.2342944823502,
+    "ppm_sigma": 2.9161337733217594,
+    "residual_rms_s": 0.012306021873376899
+  },
+  "monotonic": {
+    "d9_hz": 10006.484322331773,
+    "d9_hz_sigma": 0.0027679232258452815,
+    "ppm_error": 648.4322331772319,
+    "ppm_sigma": 0.2767923225845282,
+    "residual_rms_s": 0.0011679217896746145
+  },
+  "clock_disagreement_ppm": 58.197938694881714
+}

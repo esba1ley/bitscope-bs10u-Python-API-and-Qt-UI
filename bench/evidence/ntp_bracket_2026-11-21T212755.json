@@ -1,0 +1,74 @@
+{
+  "date": "2026-11-21",
+  "server": "time.apple.com",
+  "brackets": "clock_transfer_2026-11-21T212755.json",
+  "taken_by": "a wrapper shell script around that run: five sntp queries before it and five after, each paired with time.time() and time.monotonic(). clock_transfer.py --ntp-server now does the same.",
+  "baseline_s": 1811.2573096752167,
+  "monotonic_ppm": -4.322582146665255,
+  "time_ppm": 3.6718616556186134,
+  "sigma_ppm": 2.4294819643244083,
+  "before": [
+    {
+      "t_time_s": 1795325264.6854699,
+      "t_monotonic_s": 708037.491761166,
+      "offset_s": -0.003687,
+      "error_s": 0.006476
+    },
+    {
+      "t_time_s": 1795325266.813893,
+      "t_monotonic_s": 708039.620144375,
+      "offset_s": -0.004803,
+      "error_s": 0.007375
+    },
+    {
+      "t_time_s": 1795325268.934891,
+      "t_monotonic_s": 708041.741109416,
+      "offset_s": -0.005875,
+      "error_s": 0.009781
+    },
+    {
+      "t_time_s": 1795325271.197505,
+      "t_monotonic_s": 708044.003680291,
+      "offset_s": -0.004142,
+      "error_s": 0.006595
+    },
+    {
+      "t_time_s": 1795325273.284798,
+      "t_monotonic_s": 708046.090933833,
+      "offset_s": -0.004201,
+      "error_s": 0.007179
+    }
+  ],
+  "after": [
+    {
+      "t_time_s": 1795327075.989204,
+      "t_monotonic_s": 709848.780993208,
+      "offset_s": -0.011525,
+      "error_s": 0.006377
+    },
+    {
+      "t_time_s": 1795327078.119516,
+      "t_monotonic_s": 709850.911280208,
+      "offset_s": -0.011161,
+      "error_s": 0.005345
+    },
+    {
+      "t_time_s": 1795327080.237754,
+      "t_monotonic_s": 709853.029489083,
+      "offset_s": -0.010945,
+      "error_s": 0.006673
+    },
+    {
+      "t_time_s": 1795327082.385331,
+      "t_monotonic_s": 709855.177036958,
+      "offset_s": -0.011178,
+      "error_s": 0.006031
+    },
+    {
+      "t_time_s": 1795327084.5045528,
+      "t_monotonic_s": 709857.296231458,
+      "offset_s": -0.01115,
+      "error_s": 0.007531
+    }
+  ]
+}
