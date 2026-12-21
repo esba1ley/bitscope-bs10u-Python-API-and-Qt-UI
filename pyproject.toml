@@ -24,6 +24,10 @@ classifiers = [
 ]
 dependencies = ["pyserial>=3.5", "numpy>=1.24", "ruamel.yaml>=0.18"]
 
+[project.urls]
+Documentation = "https://esba1ley.github.io/bitscope-bs10u-Python-API-and-Qt-UI/"
+Source = "https://github.com/esba1ley/bitscope-bs10u-Python-API-and-Qt-UI"
+
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5", "sphinx>=7", "sphinx-rtd-theme>=3", "schemdraw>=0.19"]
 gui = ["PySide6>=6.6", "pyqtgraph>=0.13"]

@@ -89,6 +89,9 @@ preserving their original fragmentation.
 
 ## Documentation
 
+The published documentation, built from `main` (the latest release) on every
+release: **<https://esba1ley.github.io/bitscope-bs10u-Python-API-and-Qt-UI/>**
+
 - `.claude/ARCHITECTURE.md` — layering, the virtual machine, confirmed hardware behaviour
 - `.claude/DECISIONS.md` — what was decided and what is still open
 - `.claude/JOURNAL.md` — engineering log, including a corrections log
