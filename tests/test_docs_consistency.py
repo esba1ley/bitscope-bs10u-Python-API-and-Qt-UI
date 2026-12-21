@@ -214,3 +214,23 @@ def test_the_wiring_svgs_are_current():
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_the_published_docs_are_built_strictly_from_main():
+    """The Pages workflow publishes from main, with the strict build.
+
+    Its sphinx-build flags must match ``make -C docs strict`` (-n -W), or the
+    published site could be built from docs that fail locally.
+    """
+    from ruamel.yaml import YAML
+
+    workflow = YAML(typ="safe").load((ROOT / ".github" / "workflows" / "docs.yml").read_text())
+    # YAML 1.1 readers turn the bare key `on` into True; ruamel's 1.2 does not.
+    triggers = workflow.get("on", workflow.get(True))
+    assert triggers["push"]["branches"] == ["main"]
+    steps = workflow["jobs"]["build"]["steps"]
+    build = next(s["run"] for s in steps if "sphinx" in s.get("run", ""))
+    for flag in ("-n", "-W", "--keep-going"):
+        assert f" {flag}" in build, flag
+    makefile = (DOCS / "Makefile").read_text()
+    assert "-W --keep-going -n" in makefile
