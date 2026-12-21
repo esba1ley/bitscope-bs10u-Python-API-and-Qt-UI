@@ -2,7 +2,7 @@
 
 This project is a **permissive derivation** of prior open-source work on the
 BitScope virtual-machine protocol, not a clean-room implementation — see
-`.claude/DECISIONS.md` D-0002. Material derived from the projects below carries
+D-0002 in `.claude/decisions/`. Material derived from the projects below carries
 the required notices here, and each derived module names its source in its
 docstring.
 

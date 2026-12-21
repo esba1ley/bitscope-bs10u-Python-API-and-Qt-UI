@@ -243,7 +243,7 @@ than sent to the driver.
    ``QCheckBox``, which accepts clicks only within its indicator and text while
    a form layout stretches it across the row --- so most of what looked like
    the control was dead. Every test passed, because every test set the state
-   rather than clicking it. See ``.claude/JOURNAL.md`` C-16.
+   rather than clicking it. See C-16 in ``.claude/journal/``.
 
 .. note::
 

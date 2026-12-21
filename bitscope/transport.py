@@ -13,7 +13,7 @@ consume exactly ``len(command)`` bytes and compare them to what was sent.
 no gap, so a "read at least N bytes" loop will happily return echo tail and reply
 together, silently swallowing the reply. The symptom -- a correct command that
 appears to return nothing -- points nowhere near the cause. See
-``.claude/JOURNAL.md`` C-5.
+C-5 in ``.claude/journal/``.
 
 Reply framing
 -------------

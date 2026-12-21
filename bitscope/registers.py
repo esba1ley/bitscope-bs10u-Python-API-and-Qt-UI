@@ -3,7 +3,7 @@
 The register table below -- addresses, widths and fixed-point types -- is
 **derived data**, inherited from ``jonathanhogg/scopething`` (Copyright (c) 2016,
 Jonathan Hogg; BSD 2-Clause). See ``THIRD_PARTY_NOTICES.md`` for the verbatim
-licence and ``.claude/DECISIONS.md`` D-0002 for why this project derives rather
+licence and D-0002 in ``.claude/decisions/`` for why this project derives rather
 than reimplements it.
 
 The rest of this package is MIT (D-0010). **This module is the exception**: the
