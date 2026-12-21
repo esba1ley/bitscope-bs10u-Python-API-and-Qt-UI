@@ -210,7 +210,7 @@ ranges up to 9.20 V, but not yet a measurement of this unit's ranges.
 
 ---
 
-## Phase 4 — Calibration to volts  ◑ PARTIAL (2026-09-13)
+## Phase 4 — Calibration to volts  ✅ COMPLETE (2026-12-21)
 
 **Entry:** trustworthy raw counts from Phase 3.
 
@@ -283,6 +283,22 @@ rail's, and one meter reading replaces it with the meter's accuracy; the model
 is fitted and only `k` moves. Numbers and the rejected 5 V reference in
 ARCHITECTURE, "Absolute voltage scale"; the choice is D-0021.
 
+**Complete 2026-12-21** (D-0036). The bench owner chose a meter-referenced
+scale and the per-channel work, in one session on a bare header:
+- the scale referred to a multimeter (±0.5 %) at the channel pin; the rail
+  had been 0.64 % off;
+- both channels' gains and offsets measured. CHB's gain had been 1.0 by
+  construction and its zero inferred from a sine.
+
+Accuracy: about ±0.5 %, plus up to ~15 mV that depends on the capture window.
+
+**Not done:** a model with separate maps for the two window registers, which
+the ~10–15 mV window dependence calls for; a single-point calibration cannot
+remove it. Also, re-measuring Phase 3's analog results on CHA (the
+per-channel spec's deferred "measurement campaign"), now an open item in
+Phase 6. Numbers in ARCHITECTURE, "Absolute voltage scale, re-anchored to a
+meter".
+
 ---
 
 ## Phase 5 — Instrument API, packaging, v1.0  ◑ PARTIAL (2026-09-13)
@@ -338,9 +354,11 @@ setting up any further environment.
 tagged. As of 2026-09-20 **both** axes are referred to references outside the
 instrument: `seconds_are_absolute` and `volts_are_absolute` both report `True`,
 at ~25 ppm and ~2 % respectively. What remains is a judgement rather than a
-missing measurement --- whether a voltage axis anchored to a nominal regulator
-rail is what a 1.0 should ship. One meter reading would settle it. That is the
-bench owner's call, not a criterion this plan can mark met on its own.
+missing measurement --- ~~whether a voltage axis anchored to a nominal regulator
+rail is what a 1.0 should ship. One meter reading would settle it.~~ *The meter
+reading was taken 2026-12-21 (D-0036): volts are now about ±0.5 %.* Whether that
+is what a 1.0 should ship is the bench owner's call, not a criterion this plan
+can mark met on its own.
 
 ### The bench session, when the gear is out
 
@@ -393,6 +411,11 @@ Not scheduled. In rough order of expected value:
   the distributor's spec says resolution is "8/12 bits (switchable)": a slow,
   high-resolution input the driver does not know exists. Unexplored.
 - **A GUI logic view**, once Phase 9's driver API exists (D-0027).
+
+- **Re-measure Phase 3's analog results on CHA.** Frequency response, the
+  capture-mode amplitude table and distortion were measured on one channel.
+  The per-channel calibration spec deferred this as a measurement campaign
+  "tracked separately", and nothing tracked it until 2026-12-21.
 
 ---
 

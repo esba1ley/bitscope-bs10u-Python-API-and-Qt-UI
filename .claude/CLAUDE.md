@@ -40,7 +40,7 @@ and how they surfaced. Read its corrections log before repeating an inference fr
 because those inferences went wrong.
 
 **Status.** The driver works and is exercised against real hardware; a Qt GUI is
-being built on top of it. Phases 0--3, 8 and 9 are complete, 4 and 5 partial, 7 in
+being built on top of it. Phases 0--4, 8 and 9 are complete, 5 partial, 7 in
 progress, and 10--11 (v1.1) planned, with issues numbered in `.claude/ISSUES.md`.
 `PLAN.md` is the authority --- read the milestone table there rather than
 trusting a summary here, which is exactly the drift this file has already
@@ -50,18 +50,21 @@ suffered from once.
 `seconds_are_absolute` report `True` only for a unit with a trusted entry in
 the units file. Unit 1's entry is `bench/units.yaml`, selected with
 `BITSCOPE_UNITS`; **without it, unit 1 reads uncalibrated**, which is correct.
-Its axes were anchored outside the instrument on 2026-09-20. Read the flags as
-"referred to an external reference", **never** as "accurate":
+Its axes are anchored outside the instrument. Read the flags as "referred to an
+external reference", **never** as "accurate":
 
-- time, +/- 25 ppm, against a crystal transferred from the host's NTP clock;
-- volts, **+/- 2%**, against an Arduino's nominal 3.3 V regulator rail.
+- time, +/- 25 ppm, against a crystal transferred from the host's NTP clock
+  (2026-09-20);
+- volts, **about +/- 0.5 %** plus up to ~15 mV depending on the capture window,
+  against a multimeter at the channel pin on a bare header (2026-12-21, D-0036).
+  **Calibrate with nothing else on the header**: other circuitry shifted the
+  anchor 0.45 % (JOURNAL C-49).
 
 How a unit is identified and resolved: ARCHITECTURE, "Unit identity".
 
 Tagging v1.0 is therefore no longer blocked on a measurement --- it is a
-judgement about whether a 2% voltage axis is what a 1.0 should ship. One reading
-from a trusted meter would settle it and needs no new model. That call is the
-bench owner's; do not make it here.
+judgement about whether a voltage axis good to about 0.5 % is what a 1.0 should
+ship. That call is the bench owner's; do not make it here.
 
 ## Commands
 
@@ -214,10 +217,11 @@ ls /dev/cu.usbserial-*
   `ConverterCalibration`. Anything converting counts needs both. Window selection
   takes the **union** over captured channels; `widest_window_v` takes the
   **intersection**. Opposite on purpose (D-0022).
-- **A channel's zero is not a single number.** The grounded reading moves ~8 mV
+- **A channel's zero is not a single number.** The grounded reading moves ~10 mV
   with the capture window and again with the duration, so an offset constant is
-  meaningful only to about that, and only where it was measured. Far inside the
-  ~2% the voltage reference contributes; do not chase it.
+  meaningful only to about that (recorded as +/- 5 mV), and only where it was
+  measured. A second correction pass does not converge: each correction moves
+  the window. Do not chase it.
 - **Shot modes sample the pre-trigger region at a fixed rate**, `primary_clock/8`
   (`/16` chopped), whatever rate is asked for; the post-trigger region runs at
   the requested rate. `Trace.seconds` is piecewise as a result, and anything

@@ -5,6 +5,37 @@ Newest first. Each entry: context, decision, consequences. Status is one of
 
 ---
 
+## D-0036 — Anchor the voltage scale to a meter at the channel pin, on a bare header
+
+**Status:** Accepted · 2026-12-21
+
+**Context:** D-0021 anchored the scale on an Arduino's 3.3 V rail, good to
+about ±2 %. That left Phase 4's absolute-accuracy criterion met only as an
+anchor, and the per-channel calibration unfinished: CHB's gain was 1.0 by
+construction, and its zero was inferred from a sine wave.
+
+**Decision:** The bench owner chose to close Phase 4 with a multimeter
+reference and the per-channel work done. A Dick Smith Electronics Q-1450 is
+used at ±0.5 %. It measures the source **at the channel pin**, after the
+series resistor, with **nothing else on the header**. Order:
+1. both zeros, grounded;
+2. the anchor on CHB;
+3. CHB's gain;
+4. CHA's gain.
+
+**Consequences:**
+- Unit 1's volts are referred to the meter: about ±0.5 %, plus up to ~15 mV
+  depending on the capture window (ARCHITECTURE, "Absolute voltage scale,
+  re-anchored to a meter").
+- Both channels carry measured gains and offsets; neither is 1.0 by
+  construction.
+- Readings taken with other circuitry on the header can differ by up to
+  ~0.5 %.
+- Whether that accuracy is what v1.0 should ship (D-0013) is still the bench
+  owner's judgement, now about ±0.5 % rather than ±2 %.
+
+---
+
 ## D-0035 — Mixed capture ships what the hardware allows, with L6 and L7 limited
 
 **Status:** Accepted · 2026-12-20
@@ -515,7 +546,8 @@ on the nominal 5 V would have given, and the driver now reports that logic high
 as 4.88 V rather than 5.00 V. Anyone expecting 5.00 V there will think the
 driver is wrong; it is the board that is not at 5 V.
 
-The scale is good to about 2 %, entirely the rail's tolerance — this is an
+~~The scale is good to about 2 %, entirely the rail's tolerance~~ *(superseded
+2026-12-21 by D-0036: re-anchored to a meter; the rail was 0.64 % off)* — this is an
 anchor, not a precision calibration, and `is_absolute` should be read as "tied
 to something outside the instrument", never as "accurate". One meter reading
 replaces the 2 % with the meter's accuracy and changes nothing structural: the

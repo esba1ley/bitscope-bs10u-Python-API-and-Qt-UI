@@ -226,8 +226,8 @@ def test_apply_and_unapply_round_trip():
 def test_corrections_are_built_for_both_channels(unit1_model):
     corrections = corrections_for(unit1_model)
     assert sorted(corrections) == ["A", "B"]
-    assert corrections["A"].gain == pytest.approx(1.00080)
-    assert corrections["B"].gain == pytest.approx(1.0)
+    assert corrections["A"].gain == pytest.approx(0.99920)
+    assert corrections["B"].gain == pytest.approx(1.00224)
 
 
 def test_an_unknown_model_gets_identity_corrections():

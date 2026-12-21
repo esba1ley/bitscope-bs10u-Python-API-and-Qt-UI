@@ -1,13 +1,13 @@
 {
   "channel_a_gain": {
-    "note": "channel A's gain relative to the shared converter scale, by substitution 2026-09-20: the same 3.3 V regulator on each channel in turn, 40 s apart against a rail drifting ~0.25 mV in that span. Inherits the ~2% of converter_scale_v's reference. See ARCHITECTURE, 'Absolute voltage scale'",
+    "note": "channel A gain against Dick Smith Electronics Q-1450 DMM, 4 V range, +/-0.5%, at the CHA pin (Arduino 3.3 V rail through 1 kohm); header otherwise bare: applied 3.2840 V, raw 3.2943 V (+/- 0.0004); relative uncertainty 0.005",
     "provenance": "measured",
-    "value": 1.0008
+    "value": 0.9992
   },
   "channel_a_offset_v": {
-    "note": "from channel_a_zero_counts: a grounded channel A read +0.0049 V, so the correction removes it. Taken at a different moment and calibration state from the gains, against a reference that drifts 0.35% over half an hour (JOURNAL C-29)",
-    "provenance": "derived",
-    "value": -0.0049
+    "note": "channel A offset from a grounded input (input tied to the AGND below it; header otherwise bare): read +0.0028 V (+/- 0.0002) through the previous offset. The grounded reading itself moves about 10 mV with the capture window (2026-12-21, after this correction: +2.3 to -6.4 mV over windows -1..1 V to -3..6 V), so the uncertainty is that spread, not one window's 0.1 mV",
+    "provenance": "measured",
+    "value": -0.0077
   },
   "channel_a_zero_counts": {
     "note": "channel A tied to its adjacent ground pin",
@@ -15,14 +15,14 @@
     "value": 22496
   },
   "channel_b_gain": {
-    "note": "1.0 **by construction, not by measurement**: the regulator anchor was taken on channel B, so the shared converter scale is already B's and its correction is definitionally identity. A bench pass measuring both channels against one reference would give both a non-trivial gain and privilege neither",
-    "provenance": "derived",
-    "value": 1.0
+    "note": "channel B gain against Dick Smith Electronics Q-1450 DMM, 4 V range, +/-0.5%, at the CHB pin (Arduino 3.3 V rail through 1 kohm); header otherwise bare: applied 3.2840 V, raw 3.2864 V (+/- 0.0001); relative uncertainty 0.005",
+    "provenance": "measured",
+    "value": 1.00224
   },
   "channel_b_offset_v": {
-    "note": "from channel_b_zero_counts: a grounded channel B read -0.0063 V. Same caveat as channel_a_offset_v",
-    "provenance": "derived",
-    "value": 0.0063
+    "note": "channel B offset from a grounded input (input tied to the AGND below it; header otherwise bare): read +0.0161 V (+/- 0.0002) through the previous offset. The grounded reading itself moves about 10 mV with the capture window (2026-12-21, after this correction: -0.1 to -11.9 mV over windows -1..1 V to -3..6 V), so the uncertainty is that spread, not one window's 0.1 mV",
+    "provenance": "measured",
+    "value": -0.0098
   },
   "channel_b_zero_counts": {
     "note": "inferred from a sine minimum, **not** a grounded input. Re-measure in the next bench pass",
@@ -30,9 +30,9 @@
     "value": 22464
   },
   "converter_bottom_limit_v": {
-    "note": "window bottom once ConverterLo is clamped. Same reference and uncertainty as converter_scale_v",
+    "note": "voltage re-anchor on channel B against Dick Smith Electronics Q-1450 DMM, 4 V range, +/-0.5%, at the CHB pin (Arduino 3.3 V rail through 1 kohm); header otherwise bare; k = 0.99356 over applied 3.284; relative uncertainty 0.005",
     "provenance": "measured",
-    "value": -5.2259
+    "value": -5.1922
   },
   "converter_hi_max": {
     "note": "highest ConverterHi exercised without trouble. Upstream clamps a BS05 at 0.88, so the BS10 usable range extends further -- though 0.95 is the highest tried, not a demonstrated limit",
@@ -45,27 +45,27 @@
     "value": 0.1292
   },
   "converter_offset_v": {
-    "note": "volts at a converter register value of zero; the two registers agree within 0.26%. Moves with converter_scale_v or the window mapping stops agreeing with itself. Same reference and uncertainty",
+    "note": "voltage re-anchor on channel B against Dick Smith Electronics Q-1450 DMM, 4 V range, +/-0.5%, at the CHB pin (Arduino 3.3 V rail through 1 kohm); header otherwise bare; k = 0.99356 over applied 3.284; relative uncertainty 0.005",
     "provenance": "measured",
-    "value": -7.6186
+    "value": -7.5695
   },
   "converter_scale_v": {
-    "note": "volts per unit of ConverterLo/ConverterHi, and the anchor every other voltage constant is referred to. Both registers were swept and found to share this slope within 0.39% with cross-coupling below 0.2%; that *structure* needed no voltage reference. Referred 2026-09-20 to an Arduino's 3.3 V regulator rail, replacing the AWG amplitude previously assumed -- which was circular, the generator being the thing measured. **Uncertainty ~2%**, entirely the rail's own tolerance: a nominal LDO output is not a calibrated source. The correction came to +0.11%, so the assumed value was already well inside that; this anchors the scale externally rather than sharpening it. A meter would replace the 2% with the meter's accuracy. Measured at a window clear of the converter knee, never the widest -- see converter_lo_min. The four decimals carry the fit's internal consistency, not an accuracy claim",
+    "note": "voltage re-anchor on channel B against Dick Smith Electronics Q-1450 DMM, 4 V range, +/-0.5%, at the CHB pin (Arduino 3.3 V rail through 1 kohm); header otherwise bare; k = 0.99356 over applied 3.284; relative uncertainty 0.005",
     "provenance": "measured",
-    "value": 18.5108
+    "value": 18.3916
   },
   "converter_window_v": {
-    "note": "derived from the retired zero_volt_counts (22490) and counts_per_volt, and **not recomputed** when that constant was split per channel on 2026-09-21 -- the per-channel zeros, 22496 and 22464, bracket it. Nothing reads this at runtime; it is informational. Same reference and uncertainty as converter_scale_v",
+    "note": "voltage re-anchor on channel B against Dick Smith Electronics Q-1450 DMM, 4 V range, +/-0.5%, at the CHB pin (Arduino 3.3 V rail through 1 kohm); header otherwise bare; k = 0.99356 over applied 3.284; relative uncertainty 0.005",
     "provenance": "measured",
     "value": [
-      -4.9556,
-      9.5007
+      -4.9237,
+      9.4395
     ]
   },
   "counts_per_volt": {
-    "note": "a reciprocal, so it scales as 1/k where the volts-valued constants scale as k -- multiplying it would double the error rather than correct it. Same reference and uncertainty as converter_scale_v",
+    "note": "voltage re-anchor on channel B against Dick Smith Electronics Q-1450 DMM, 4 V range, +/-0.5%, at the CHB pin (Arduino 3.3 V rail through 1 kohm); header otherwise bare; k = 0.99356 over applied 3.284; relative uncertainty 0.005",
     "provenance": "measured",
-    "value": 4533.1
+    "value": 4562.5
   },
   "primary_clock_rate_hz": {
     "note": "measured 2026-09-20 against a 10 kHz square wave from an Arduino crystal, itself transferred from the host's NTP-disciplined clock. +67 ppm from the 40 MHz inherited from upstream, which it confirms rather than overturns; combined uncertainty ~25 ppm (+/- 1000 Hz), dominated by the reference crystal's thermal drift. Rounded to the hundred: the measurement does not support more figures. See ARCHITECTURE.md, 'Primary clock'",

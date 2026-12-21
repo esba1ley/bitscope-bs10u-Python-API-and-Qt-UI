@@ -18,7 +18,7 @@ that serial port.
    seconds. Calibration is **per unit**: a unit's axes are referred to outside
    references only once its own constants are in a units file
    (:ref:`units-file`), and read as uncalibrated until then. The bench unit's
-   are, to about 2 % in volts and 25 ppm in time --- anchored, not accurate.
+   are, to about 0.5 % in volts and 25 ppm in time --- anchored, not accurate.
    ``v1.0.0`` is not yet tagged. See :doc:`status`.
 
 .. toctree::

@@ -34,8 +34,11 @@ REPO = Path(__file__).parent.parent
 
 
 def test_unit1_constants_are_frozen():
-    """The resolved unit-1 model reproduces every pre-migration constant exactly.
+    """The resolved unit-1 model reproduces every frozen constant exactly.
 
+    Frozen at the Phase 8 migration, and re-frozen deliberately after the
+    2026-12-21 meter calibration (D-0036): a change to unit 1's constants must
+    be made on purpose, by regenerating the fixture, never by accident.
     Compares the model *resolved* from ``bench/units.yaml``, since the revision's
     own constants are now TYPICAL. ``set(frozen) == UNIT_CONSTANTS`` keeps the
     fixture complete: a constant added to the unit-level set must be frozen too.

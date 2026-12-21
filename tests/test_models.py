@@ -144,13 +144,13 @@ def test_provisional_values_are_not_trusted():
 def test_the_voltage_scale_is_referred_to_an_external_reference(unit1_model):
     """It rested on the AWG's own assumed amplitude, which was circular.
 
-    Now referred to an Arduino's 3.3 V rail --- good to about 2%, that being
-    the rail's tolerance rather than anything this driver can improve. See
-    ARCHITECTURE, "Absolute voltage scale".
+    Referred to an Arduino's 3.3 V rail (2026-09-20, about 2 %), then to a
+    multimeter at the channel pin (2026-12-21, about 0.5 %; D-0036). See
+    ARCHITECTURE, "Absolute voltage scale, re-anchored to a meter".
     """
     model = unit1_model
-    assert model.require("converter_scale_v") == pytest.approx(18.5108)
-    assert model.require("counts_per_volt") == pytest.approx(4533.1)
+    assert model.require("converter_scale_v") == pytest.approx(18.3916)
+    assert model.require("counts_per_volt") == pytest.approx(4562.5)
 
 
 def test_each_channel_carries_its_own_zero(unit1_model):
@@ -166,18 +166,17 @@ def test_each_channel_carries_its_own_zero(unit1_model):
 
 
 def test_each_channel_carries_its_own_gain(unit1_model):
-    """Each channel keeps its own gain, and they are not equally evidenced.
+    """Each channel keeps its own gain, both measured against one reference.
 
-    Channel B's 1.0 is by construction, not by measurement: the regulator
-    anchor was taken on B, so the shared scale is already B's. Channel A's
-    1.00080 came from substitution --- the same source on each channel in
-    turn.
+    Until 2026-12-21 channel B's was 1.0 by construction, the anchor having
+    been taken on B. Both are now measured against the same meter reading,
+    so neither channel is the reference for the other (D-0036).
     """
     model = unit1_model
-    assert model.require("channel_a_gain") == pytest.approx(1.00080)
-    assert model.require("channel_b_gain") == pytest.approx(1.0)
+    assert model.require("channel_a_gain") == pytest.approx(0.99920)
+    assert model.require("channel_b_gain") == pytest.approx(1.00224)
     assert model.constants["channel_a_gain"].provenance is Provenance.MEASURED
-    assert model.constants["channel_b_gain"].provenance is Provenance.DERIVED
+    assert model.constants["channel_b_gain"].provenance is Provenance.MEASURED
 
 
 def test_provisional_is_distinct_from_derived():

@@ -129,8 +129,9 @@ See :doc:`generator` for shapes, limits and measured behaviour.
 
    Both flags are **per unit**, and report ``True`` only for a unit whose
    entry in the units file says so. For unit 1, ``trace.volts_are_absolute``
-   reports ``True``: its converter scale is anchored to an external regulated
-   rail, whose own ~2 % tolerance every reported voltage inherits.
+   reports ``True``: its converter scale is referred to a multimeter, whose
+   ± 0.5 % every reported voltage inherits, plus up to ~15 mV that depends on
+   the capture window.
    ``trace.seconds_are_absolute`` reports ``True``: its primary clock was
    measured to about ± 25 ppm against a reference transferred from the host's
    NTP-disciplined clock. A unit with no entry --- including unit 1, if the
