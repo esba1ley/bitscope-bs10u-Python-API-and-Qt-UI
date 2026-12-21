@@ -100,7 +100,7 @@ from bitscope.units import (
 from bitscope.vcd import to_vcd, write_vcd
 from bitscope.vm import VirtualMachine, encode_read, encode_writes
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "CAPTURE_MODES",
